@@ -316,7 +316,6 @@ body.app:not([data-mode="results"]):not([data-mode="browse"]) .site-foot { displ
 body[data-mode="results"] .hero-foot, body[data-mode="browse"] .hero-foot { display: none; }
 body[data-mode="results"] .hero, body[data-mode="browse"] .hero { min-height: 0; display: block; }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); gap: 48px; align-items: center; }
-.hero .eyebrow { color: var(--accent); }
 .hero h1 { margin: 0 0 16px; font-size: clamp(38px, 5.2vw, 60px); font-weight: 600; line-height: 1.02; letter-spacing: -0.03em; color: var(--dark-ink); }
 .hero .lead { color: var(--dark-muted); margin: 0 0 22px; max-width: 520px; font-size: 17px; }
 .hero .trait-search.big { max-width: 560px; margin: 0 0 12px; background: var(--surface); border-radius: 14px; padding: 6px; grid-template-columns: 1fr auto; gap: 6px; }
