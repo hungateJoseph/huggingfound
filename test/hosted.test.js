@@ -65,6 +65,20 @@ test("the about page is served, links the developer's GitHub, and names this sit
   for (const p of ["/", "/privacy.html"]) assert.match(await (await get(p)).text(), /href="\/about\.html"/, p);
 });
 
+test("a link to the site unfurls with a title, a description and a picture", async () => {
+  const page = await (await get("/")).text();
+  assert.match(page, /<meta property="og:title" content="Find a free model\. Run it anywhere\.">/);
+  assert.match(page, /<meta property="og:image" content="https:\/\/huggingfound\.com\/og\.png">/, "an absolute address, as the unfurlers want");
+  assert.match(page, /<meta name="twitter:card" content="summary_large_image">/);
+  const img = await get("/og.png");
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get("content-type"), "image/png");
+  assert.match(img.headers.get("cache-control"), /immutable/);
+  const bytes = Buffer.from(await img.arrayBuffer());
+  assert.equal(bytes.readUInt32BE(16), 2400, "width as declared");
+  assert.equal(bytes.readUInt32BE(20), 1254, "height as declared");
+});
+
 test("nothing that runs, downloads, chats or changes settings is reachable", async () => {
   // What never happens on the server itself, signed in or not.
   for (const p of ["/api/chat", "/api/scan", "/api/voices/gather", "/api/unload", "/api/upload"]) {
