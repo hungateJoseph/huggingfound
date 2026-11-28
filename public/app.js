@@ -8754,4 +8754,12 @@ $("#clear-token").addEventListener("click", async () => {
 });
 
 setMode("home");
-load().catch((err) => notice(`HuggingFound could not start: ${err.message}`, "bad"));
+load().then(() => {
+  // /?q=words runs that search at once: the demo page sends people here for a model to set up on their own computer.
+  const asked = new URLSearchParams(location.search).get("q");
+  if (asked) {
+    $("#trait").value = asked;
+    history.replaceState(null, "", location.pathname);
+    $("#trait-form").requestSubmit();
+  }
+}).catch((err) => notice(`HuggingFound could not start: ${err.message}`, "bad"));

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Try a model in your browser · HuggingFound</title>
+  <meta name="description" content="Pick coding, writing or images, pick one of three free models, and talk to it right in this browser tab. Nothing to install.">
+  <meta name="theme-color" content="#121417">
+  <link rel="icon" href="icon.svg">
+  <link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="demo.css">
+</head>
+<body class="trial">
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="icon.svg" alt="" width="28" height="28"><span>HuggingFound</span></a>
+      <div class="top-right"><a class="back" href="/">Back to the site</a></div>
+    </div>
+  </header>
+
+  <main class="wrap trial-main">
+    <section class="trial-head">
+      <p class="eyebrow">Demo</p>
+      <h1 id="try-title">Try a model in your browser.</h1>
+      <p class="lead" id="try-lead">Nothing to install. The model downloads once into this browser's cache and runs on your graphics chip. The full site finds thousands more and runs the big ones on your computer or on a GPU rented by the hour.</p>
+      <p class="t-note warn small" id="try-gpu" hidden></p>
+    </section>
+
+    <nav class="crumbs" id="crumbs" aria-label="Steps"></nav>
+
+    <section id="step-kind" class="t-step">
+      <h2>What do you want to try?</h2>
+      <div class="pick-grid" id="kinds"></div>
+    </section>
+
+    <section id="step-model" class="t-step" hidden>
+      <h2>Pick a model</h2>
+      <p class="muted small">Three free models, from fastest to strongest. Each runs in this tab; one can also be set up on your computer.</p>
+      <div class="pick-grid" id="models"></div>
+    </section>
+
+    <section id="step-run" class="t-step" hidden>
+      <div class="run-head">
+        <div>
+          <h2 id="run-title"></h2>
+          <p class="muted small" id="run-sub"></p>
+        </div>
+        <div class="run-tools">
+          <a class="ghost-link" id="run-download" href="#" hidden>Download to your computer</a>
+          <button class="ghost" id="run-reset" hidden>New conversation</button>
+        </div>
+      </div>
+      <div class="loading" id="loading">
+        <div class="loading-row"><span id="loading-text">Preparing</span><span id="loading-pct" class="mono"></span></div>
+        <div class="track"><i id="loading-fill"></i></div>
+        <p class="muted small" id="loading-note"></p>
+      </div>
+      <p class="t-note bad small" id="run-error" hidden></p>
+
+      <div class="t-chat" id="chat" hidden>
+        <div class="t-messages" id="messages"></div>
+        <p class="starters" id="starters"></p>
+        <form class="ask" id="ask">
+          <textarea id="ask-text" rows="2" placeholder="Ask something" autocomplete="off"></textarea>
+          <div class="ask-side"><button class="primary" type="submit" id="ask-send">Send</button><button class="ghost" type="button" id="ask-stop" hidden>Stop</button></div>
+        </form>
+        <p class="muted small t-stats" id="chat-stats"></p>
+      </div>
+
+      <div class="images" id="images" hidden>
+        <form class="ask" id="draw">
+          <textarea id="draw-text" rows="2" placeholder="Describe a picture" autocomplete="off"></textarea>
+          <div class="ask-side"><button class="primary" type="submit" id="draw-go">Make it</button></div>
+        </form>
+        <p class="starters" id="draw-starters"></p>
+        <p class="muted small" id="draw-note"></p>
+        <div class="gallery" id="gallery"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <span class="muted small">HuggingFound</span>
+    <a class="muted small" href="/">Find more models</a>
+    <a class="muted small" href="/about.html">About the developer</a>
+    <a class="muted small" href="/privacy.html">Privacy</a>
+  </footer>
+  <script type="module" src="demo.js"></script>
+</body>
+</html>
