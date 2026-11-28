@@ -923,13 +923,56 @@ def ltx_twin(pipe):
         return state["twin"]
     from diffusers import LTX2ImageToVideoPipeline
 
-    twin = LTX2ImageToVideoPipeline.from_pipe(pipe)
+    return keep_twin(pipe, LTX2ImageToVideoPipeline.from_pipe(pipe))
+
+
+def keep_twin(pipe, twin):
+    """A twin pipeline set up like the loaded one and remembered for the next clip."""
     with contextlib.suppress(Exception):
         twin.set_progress_bar_config(disable=True)
     if state.get("mode") == "staged":
         twin.enable_model_cpu_offload()
     state["twin"], state["twin_of"] = twin, pipe
     return twin
+
+
+# ---- Wan ---------------------------------------------------------------------------
+# Wan 2.2's TI2V-5B makes clips from words alone and from a picture with the
+# same weights: its image-to-video pipeline lays the picture into the first
+# frame's latent and keeps it there through the passes (the "expanded
+# timesteps" its config asks for). The library's generic image-to-image
+# lookup knows nothing of Wan, so the twin is made here. A Wan model made for
+# words alone has no channels for a picture and says so.
+
+
+def wan_twin(pipe):
+    if state.get("twin_of") is pipe and state.get("twin") is not None:
+        return state["twin"]
+    cfg = {}
+    with contextlib.suppress(Exception):
+        cfg = dict(pipe.config)
+    if not cfg.get("expand_timesteps"):
+        raise ValueError("this Wan model draws from words only; Wan2.2-TI2V-5B, or one of Wan's image-to-video models, animates a picture")
+    from diffusers import WanImageToVideoPipeline
+
+    return keep_twin(pipe, WanImageToVideoPipeline.from_pipe(pipe, expand_timesteps=True, boundary_ratio=cfg.get("boundary_ratio")))
+
+
+def fit_wan_request(pipe, kwargs, image):
+    """The canvas keeps the preset's area but follows the picture's shape, on
+    the grid Wan's VAE and patches want; the pipeline would otherwise stretch
+    the picture onto the preset."""
+    grain = 16
+    with contextlib.suppress(Exception):
+        grain = int(pipe.vae_scale_factor_spatial) * int(pipe.transformer.config.patch_size[1])
+    w, h = int(kwargs.get("width") or 1280), int(kwargs.get("height") or 704)
+    if getattr(image, "width", 0) and getattr(image, "height", 0):
+        area, ratio = w * h, image.width / image.height
+        w, h = math.sqrt(area * ratio), math.sqrt(area / ratio)
+    w, h = max(grain, round(w / grain) * grain), max(grain, round(h / grain) * grain)
+    if (w, h) != (kwargs.get("width"), kwargs.get("height")):
+        say({"progress": 0, "note": f"within what this model makes: canvas {kwargs.get('width')} by {kwargs.get('height')} to {w} by {h}, the picture's shape"})
+        kwargs["width"], kwargs["height"] = w, h
 
 
 def fit_ltx_request(kwargs, params, fps, image=None):
@@ -1256,6 +1299,12 @@ def generate(req):
             pipe = ltx_twin(pipe)
             params = accepted(pipe)
             kwargs["image"] = image
+        elif type(pipe).__name__.startswith("Wan"):
+            # So does Wan 2.2's 5B model, through the family's own.
+            pipe = wan_twin(pipe)
+            params = accepted(pipe)
+            kwargs["image"] = image
+            fit_wan_request(pipe, kwargs, image)
         else:
             # The loaded pipeline draws from words only; its image-to-image
             # twin shares the weights, so nothing is loaded twice.
