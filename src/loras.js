@@ -13,7 +13,24 @@
 // families whose LoRAs the machine can apply.
 export const CIVITAI_BASES = {
   "MiniMaxAI/MiniMax-H3": ["MiniMax H3"],
+  "Wan-AI/Wan2.2-TI2V-5B-Diffusers": ["Wan Video 2.2 TI2V-5B", "Wan Video 2.2 T2V-A14B", "Wan Video 2.2 I2V-A14B"],
 };
+
+// The family and generation in a model's name: "wan 2.2" for Civitai's
+// "Wan Video 2.2 TI2V-5B" and for the Hub's Wan-AI/Wan2.2-TI2V-5B-Diffusers
+// alike, "minimax 3" for MiniMax H3 however it is spelled. A LoRA made for
+// one model of a generation is taken for any model of that generation,
+// rather than only for the one repository named letter for letter.
+export function familyOf(name) {
+  const n = String(name ?? "").split("/").pop().toLowerCase();
+  const family = n.match(/[a-z]+/)?.[0] ?? "";
+  const version = n.match(/\d+\.\d+/)?.[0] ?? n.match(/\d+/)?.[0] ?? "";
+  return family && `${family} ${version}`.trim();
+}
+export const sameFamily = (a, b) => Boolean(familyOf(a)) && familyOf(a) === familyOf(b);
+// What Civitai calls a base model's generation: the names filed under any
+// Hub model of the same family and generation.
+export const civitaiNames = (base) => Object.entries(CIVITAI_BASES).filter(([k]) => k === base || sameFamily(k, base)).flatMap(([, v]) => v);
 
 // A Civitai download address: the one form the machine fetches from there.
 export const CIVITAI_DOWNLOAD = /^https:\/\/civitai\.com\/api\/download\/models\/\d+(\?(type=\w+&)?(format=\w+&)?fileId=\d+)?$/;
@@ -62,8 +79,8 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
   }
 
   async function fromCivitai(base, adult = false) {
-    const names = CIVITAI_BASES[base];
-    if (!names) return [];
+    const names = civitaiNames(base);
+    if (!names.length) return [];
     const out = [];
     for (const [type, kind] of [["LORA", "lora"], ["Checkpoint", "finetune"]]) {
       const url = new URL("/api/v1/models", civitaiBase);
@@ -91,7 +108,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
         const [hf, civitai] = await Promise.allSettled([fromHub(base), fromCivitai(base, adult)]);
         return {
           base,
-          civitaiKnown: Boolean(CIVITAI_BASES[base]),
+          civitaiKnown: civitaiNames(base).length > 0,
           adult,
           items: [...(hf.status === "fulfilled" ? hf.value : []), ...(civitai.status === "fulfilled" ? civitai.value : [])],
           hfError: hf.status === "rejected" ? hf.reason.message : null,
@@ -112,7 +129,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
         });
         const tags = (info?.tags ?? []).map((t) => String(t));
         const bases = tags.filter((t) => t.startsWith("base_model:")).map((t) => t.split(":").pop());
-        if (bases.length && !bases.includes(base)) throw new Error(`${where.id} was made for ${bases[0]}, not ${base}`);
+        if (bases.length && !bases.some((b) => b === base || sameFamily(b, base))) throw new Error(`${where.id} was made for ${bases[0]}, not ${base}`);
         const files = await this.hubFiles(where.id);
         const kind = files.some((f) => f.kind === "lora") ? "lora" : "finetune";
         return { source: "hf", id: where.id, name: where.id.split("/").pop(), creator: where.id.split("/")[0], url: `https://huggingface.co/${where.id}`, kind, downloads: info?.downloads ?? 0, likes: info?.likes ?? 0, adult: tags.includes("not-for-all-audiences") || tags.includes("nsfw"), files, via: where.via };
@@ -123,8 +140,8 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
       const kind = m.type === "LORA" || m.type === "LoCon" || m.type === "DoRA" ? "lora" : m.type === "Checkpoint" ? "finetune" : null;
       if (!kind) throw new Error(`${m.name ?? "That model"} is a Civitai ${m.type ?? "model"}, not a LoRA or a fine-tuned checkpoint`);
       const version = (m.modelVersions ?? []).find((v) => String(v.id) === String(where.version)) ?? (m.modelVersions ?? [])[0];
-      const names = CIVITAI_BASES[base] ?? [];
-      if (version?.baseModel && !names.includes(version.baseModel)) throw new Error(`${m.name} was made for ${version.baseModel}, not ${base.split("/").pop()}`);
+      const names = civitaiNames(base);
+      if (version?.baseModel && !names.includes(version.baseModel) && !sameFamily(version.baseModel, base)) throw new Error(`${m.name} was made for ${version.baseModel}, not ${base.split("/").pop()}`);
       const files = civitaiFiles(m, kind, version?.id);
       if (!files.length) throw new Error(`${m.name} has no .safetensors file the machine can use`);
       return { ...civitaiItem(m, kind, files), via: where.via };
@@ -139,9 +156,9 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
           const m = await getJson(new URL(`/api/v1/models/${id.slice(8)}`, civitaiBase), "Civitai").catch((err) => {
             throw new Error(/404/.test(err.message) ? `Civitai has no model ${id.slice(8)}` : err.message);
           });
-          const names = CIVITAI_BASES[base] ?? [];
+          const names = civitaiNames(base);
           const versions = m.modelVersions ?? [];
-          const picked = versions.find((v) => version != null && String(v.id) === String(version)) ?? versions.find((v) => !names.length || names.includes(v.baseModel)) ?? versions[0];
+          const picked = versions.find((v) => version != null && String(v.id) === String(version)) ?? versions.find((v) => !names.length || names.includes(v.baseModel) || sameFamily(v.baseModel, base)) ?? versions[0];
           if (!picked) throw new Error(`${m.name ?? "That model"} has no version on Civitai`);
           const full = await getJson(new URL(`/api/v1/model-versions/${picked.id}`, civitaiBase), "Civitai").catch(() => picked);
           const stats = new Map();
