@@ -65,6 +65,29 @@ test("the about page is served, links the developer's GitHub, and names this sit
   for (const p of ["/", "/privacy.html"]) assert.match(await (await get(p)).text(), /href="\/about\.html"/, p);
 });
 
+test("the demo page is served: three things to try, three models each, and the front page points at it", async () => {
+  const res = await get("/demo.html");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /text\/html/);
+  const page = await res.text();
+  assert.match(page, /Try a model in your browser/);
+  assert.match(page, /<script type="module" src="demo.js">/);
+  const script = await (await get("/demo.js")).text();
+  for (const kind of ["coding", "writing", "images"]) assert.match(script, new RegExp(`key: "${kind}"`), kind);
+  // Three models a row, each with a size, one of them also for the person's own computer.
+  const rows = script.split("models: [").slice(1).map((r) => r.split("\n    ],")[0]);
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.equal((row.match(/{ key: "/g) ?? []).length, 3, "three and only three");
+    assert.equal((row.match(/download: {/g) ?? []).length, 1, "one of them sets up on your computer");
+  }
+  for (const f of ["/demo-chat-worker.js", "/demo-image-worker.js", "/demo.css"]) assert.equal((await get(f)).status, 200, f);
+  const home = await (await get("/")).text();
+  assert.match(home, /class="try-demo" href="\/demo\.html"/);
+  // The demo sends people back with /?q=words, which the page runs as a search.
+  assert.match(await (await get("/app.js")).text(), /searchParams\.get\("q"\)|new URLSearchParams\(location\.search\)\.get\("q"\)/);
+});
+
 test("a link to the site unfurls with a title, a description and a picture", async () => {
   const page = await (await get("/")).text();
   assert.match(page, /<meta property="og:title" content="Find a free model\. Run it anywhere\.">/);
