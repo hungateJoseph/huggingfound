@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { startStubHub } from "./stub-hub.js";
-import { civitaiFiles, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, hubRecipe, parseLink, sampleSettings } from "../src/loras.js";
+import { civitaiFiles, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, familyOf, hubRecipe, parseLink, sameFamily, sampleSettings } from "../src/loras.js";
 import { pullAddonOnAgent } from "../src/runners.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-loras-"));
@@ -111,8 +111,9 @@ test("the finder asks Hugging Face by base model and Civitai by the name it file
   assert.equal(adult.adult, true);
   assert.ok(asked.some((q) => /types=LORA/.test(q)) && asked.some((q) => /types=Checkpoint/.test(q)));
   const wan = await finder.find("Wan-AI/Wan2.2-TI2V-5B-Diffusers");
-  assert.equal(wan.civitaiKnown, false, "Civitai is asked only for the bases it has a name for");
+  assert.equal(wan.civitaiKnown, true, "Civitai files Wan 2.2 LoRAs under its own names for the generation");
   assert.deepEqual(wan.items.map((i) => [i.source, i.id, i.kind]), [["hf", "motionlab/Wan-TI2V-Motion-LoRA", "lora"]]);
+  assert.equal((await finder.find("Lightricks/LTX-Video")).civitaiKnown, false, "Civitai is asked only for the bases it has a name for");
   const files = await finder.hubFiles("motionlab/Wan-TI2V-Motion-LoRA");
   assert.deepEqual(files.map((f) => [f.file, f.kind]), [["wan_motion_v1.safetensors", "lora"]]);
 });
@@ -148,6 +149,15 @@ test("a pasted link: a PromptHero model page reads as the Civitai model it copie
   assert.deepEqual(older.files.map((f) => f.file), ["v3354822_f3242253.safetensors"], "the version the link names");
   await assert.rejects(finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://prompthero.com/ai-models/minimax-h3-nsfw-unlocked-2925727-download"), /was made for MiniMax H3, not Wan2\.2-TI2V-5B-Diffusers/);
   await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/13"), /was made for Wan Video 2\.2 TI2V-5B, not MiniMax-H3/);
+  // The same generation is close enough: Civitai's "Wan Video 2.2 TI2V-5B" is the Hub's Wan2.2-TI2V-5B-Diffusers, and a LoRA for a Wan 2.2 model fits the others of that generation.
+  const wanLink = await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://civitai.com/models/13");
+  assert.deepEqual([wanLink.id, wanLink.kind, wanLink.files.map((f) => f.file)], ["civitai/13", "lora", ["v103_f1004.safetensors"]]);
+  assert.equal((await finder.fromLink("Wan-AI/Wan2.2-T2V-A14B", "https://civitai.com/models/13")).id, "civitai/13");
+  assert.equal(familyOf("Wan Video 2.2 TI2V-5B"), "wan 2.2");
+  assert.equal(familyOf("Wan-AI/Wan2.2-TI2V-5B-Diffusers"), "wan 2.2");
+  assert.equal(familyOf("MiniMax H3"), familyOf("MiniMaxAI/MiniMax-H3"));
+  assert.ok(!sameFamily("Wan-AI/Wan2.1-T2V-14B-Diffusers", "Wan Video 2.2 TI2V-5B"), "a generation apart is not the same");
+  assert.ok(!sameFamily("", "Wan Video 2.2 TI2V-5B"));
   await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://prompthero.com/ai-models/gone-99999-download"), /Civitai has no model 99999 \(the number in the PromptHero link\)/);
   const hf = await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://huggingface.co/motionlab/Wan-TI2V-Motion-LoRA");
   assert.deepEqual([hf.id, hf.kind, hf.files.map((f) => f.file)], ["motionlab/Wan-TI2V-Motion-LoRA", "lora", ["wan_motion_v1.safetensors"]]);
