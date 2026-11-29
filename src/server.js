@@ -836,7 +836,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (item?.adult && !adultAccess(ctx)) return send(res, 403, { error: NOT_HERE });
         return send(res, 200, { item });
       } catch (err) {
-        return send(res, 400, { error: err.message });
+        return send(res, 400, { error: err.message, ...(err.madeFor ? { madeFor: err.madeFor } : {}) });
       }
     }
     // How a LoRA's creator made their showcase clips: notes, strength,

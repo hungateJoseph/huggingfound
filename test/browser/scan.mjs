@@ -12,6 +12,7 @@ import { startStubAgent } from "../stub-agent.js";
 import { startStubOllama } from "../stub-ollama.js";
 import { KEY as RUNPOD_KEY, startStubRunpod } from "../stub-runpod.js";
 import { VAST_KEY, startStubVast } from "../stub-vast.js";
+import { AGENT_VERSION } from "../../src/plans.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-browser-"));
 const { createServer } = await import("../../src/server.js");
@@ -57,6 +58,19 @@ const fetchImpl = (url, init) => {
         if (/think then hush/.test(asked.messages.at(-1)?.content ?? "") && asked.think !== false) {
           for (let i = 0; i < 4; i++) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { role: "assistant", content: "", thinking: `quiet${i} ` } })}\n`));
           controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { role: "assistant", content: "" }, done: true, done_reason: "stop", eval_count: 4, eval_duration: 1e9 })}\n`));
+          controller.close();
+          return;
+        }
+        // A reply the cap cuts mid-answer; asked to go on, it finishes.
+        if (/write it all out/.test(asked.messages.at(-1)?.content ?? "")) {
+          for (let i = 0; i < 5; i++) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { role: "assistant", content: `part1-${i} ` } })}\n`));
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ done: true, done_reason: "length", eval_count: 5, eval_duration: 1e9 })}\n`));
+          controller.close();
+          return;
+        }
+        if (/^Go on from exactly where you stopped/.test(asked.messages.at(-1)?.content ?? "")) {
+          for (let i = 0; i < 5; i++) controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ message: { role: "assistant", content: `part2-${i} ` } })}\n`));
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify({ done: true, done_reason: "stop", eval_count: 5, eval_duration: 1e9 })}\n`));
           controller.close();
           return;
         }
@@ -989,6 +1003,19 @@ await step("files go with a chat message: chosen as chips, sent under their name
   assert.equal(hushed.think, false);
   assert.match(hushed.messages.at(-2).content, /^My notes so far, before answering:\nquiet0 quiet1 quiet2 quiet3$/);
   assert.match(await page.locator("#messages .msg.assistant").last().innerText(), /answered from notes[\s\S]*It finished thinking \(about 4 words\) and stopped without an answer, so it was asked again to answer from its notes, with thinking off\./);
+  // A reply cut at the cap in mid-answer is asked to go on, thinking off, and the rest lands in the same bubble.
+  await page.fill("#chat-text", "write it all out");
+  await page.click("#chat-send");
+  await page.waitForFunction(() => !document.querySelector("#chat-send").disabled, null, { timeout: 15000 });
+  const goOn = chatBodies.at(-1);
+  assert.equal(goOn.think, false);
+  assert.match(goOn.messages.at(-1).content, /^Go on from exactly where you stopped/);
+  assert.match(goOn.messages.at(-2).content, /^part1-0 part1-1 part1-2 part1-3 part1-4 $/, "the partial answer goes back as the assistant's turn");
+  assert.equal(goOn.messages.at(-3).content, "write it all out");
+  assert.equal(goOn.options.num_predict, 24576, "the same cap each time");
+  const whole = await page.locator("#messages .msg.assistant").last().innerText();
+  assert.match(whole, /part1-0 part1-1 part1-2 part1-3 part1-4 part2-0 part2-1 part2-2 part2-3 part2-4/, "one reply");
+  assert.match(whole, /It passed the length limit of 24576 tokens and was asked to go on 1 time; the reply above is in one piece\./);
   await page.click("#chat-clear");
   await page.waitForFunction(() => document.querySelectorAll("#messages .msg").length === 0);
   await page.keyboard.press("Escape");
@@ -2333,7 +2360,7 @@ await step("hosted: the bar opens one list of everything on the machine, with Op
   await visitor.waitForSelector("#gpu-runs li");
   // The machine's own report, to read or copy: what it runs, holds and how its failures went.
   await visitor.click("#gpu-report");
-  await visitor.waitForFunction(() => /Agent 31, up 2 min/.test(document.querySelector("#gpu-report-out")?.textContent ?? ""), null, { timeout: 15000 });
+  await visitor.waitForFunction((v) => new RegExp(`Agent ${v}, up 2 min`).test(document.querySelector("#gpu-report-out")?.textContent ?? ""), AGENT_VERSION, { timeout: 15000 });
   assert.match(await visitor.locator("#gpu-report-out").innerText(), /Python 3\.12\.3, torch 2\.6\.0 \(CUDA 12\.4\), diffusers 0\.41\.0, transformers 5\.5\.3, peft 0\.18\.0, av 15\.0\.0[\s\S]*Cards: Fake A40 48 GB[\s\S]*Disk: 41\.5 GB free of 50, 8\.5 GB in the machine's folders \(a quota; the size as the site said it\)[\s\S]*No failures on this machine\.[\s\S]*Journal \(tail\):/);
   assert.equal(await visitor.locator("#gpu-report-copy").isHidden(), false);
   assert.equal(await visitor.locator("#gpu-models li", { hasText: "stable-diffusion-xl-base-1.0" }).count(), 1, "one entry for a model still coming");
@@ -2386,12 +2413,18 @@ await step("hosted: a video model's LoRAs are found on Hugging Face, added to th
   const hit = visitor.locator("#lora-found .lora-hit", { hasText: "Wan-TI2V-Motion-LoRA" });
   await hit.waitFor();
   assert.match(await hit.innerText(), /Hugging Face\s+LoRA[\s\S]*by motionlab · 900 downloads/);
-  assert.match(await visitor.locator("#lora-found").innerText(), /Civitai has no listing for this model, so only Hugging Face was searched/);
+  assert.match(await visitor.locator("#lora-found").innerText(), /Civitai did not answer \(fetch failed\)\./, "Wan 2.2 has names on Civitai, which the scan leaves unreachable");
   assert.equal(await visitor.locator("#lora-adult").count(), 0, "no adult switch for anyone but the owner");
   // A pasted link is read as one item; a link it cannot read is said plainly.
   await visitor.fill("#lora-url", "https://example.com/not-a-model");
   await visitor.click("#lora-url-go");
   await visitor.waitForFunction(() => /paste a PromptHero model page, a Civitai model page or a Hugging Face repository/.test(document.querySelector("#lora-linked")?.textContent ?? ""));
+  // One made for another model the site runs: refused, with that model a click away.
+  await visitor.fill("#lora-url", "https://huggingface.co/stylelab/H3-Film-Grain-LoRA");
+  await visitor.click("#lora-url-go");
+  await visitor.waitForFunction(() => /was made for MiniMaxAI\/MiniMax-H3, not Wan2\.2-TI2V-5B-Diffusers; on this site that is MiniMax-H3: open it and paste the link there/.test(document.querySelector("#lora-linked")?.textContent ?? ""));
+  assert.equal(await visitor.locator("#lora-linked .lora-open-base").getAttribute("data-open"), "MiniMaxAI/MiniMax-H3");
+  assert.equal(await visitor.locator("#lora-linked .lora-open-base").innerText(), "Open MiniMax-H3");
   await visitor.fill("#lora-url", "https://huggingface.co/motionlab/Wan-TI2V-Motion-LoRA");
   await visitor.press("#lora-url", "Enter");
   await visitor.locator("#lora-linked .lora-hit", { hasText: "Wan-TI2V-Motion-LoRA" }).waitFor();

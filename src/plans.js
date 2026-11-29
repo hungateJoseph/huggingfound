@@ -258,8 +258,11 @@ export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull
 // kept off a model that takes turns on the card, where they failed every
 // clip; 31: pass skipping no longer hides MiniMax-H3's forward signature,
 // which failed every clip with the switch on; 32: a picture animated on
-// Wan 2.2's 5B model, which failed every clip given one).
-export const AGENT_VERSION = 32;
+// Wan 2.2's 5B model, which failed every clip given one; 33: Wan's text
+// encoder off the card during the passes, which a 720p clip ran out of, and
+// MiniMax-H3 LoRAs that reach the projections outside the block stack, which
+// were refused as made for another model).
+export const AGENT_VERSION = 33;
 
 function staleMachine(model, gpu, kind, what) {
   const have = gpu.version ?? null;

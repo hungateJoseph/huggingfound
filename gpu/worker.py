@@ -179,7 +179,9 @@ def load(req):
     # (30 GB) go back to the machine's memory once the words are read, so
     # the passes have the card's memory for the clip; a first clip from a
     # picture at 121 frames ran a 141 GB card out with everything resident.
-    if mode == "gpu" and type(pipe).__name__.startswith("LTX2") and torch.cuda.is_available():
+    # Wan's text encoder (11 GB of its 21) likewise: a 5-second clip at 720p
+    # from a picture ran a 48 GB card out in its first pass with it resident.
+    if mode == "gpu" and type(pipe).__name__.startswith(("LTX2", "Wan")) and torch.cuda.is_available():
         try:
             pipe.enable_model_cpu_offload()
             mode = "staged"
@@ -404,12 +406,30 @@ def apply_adapter(pipe, adapter, dtype):
 # The tensors are renamed, the fused projection split in three, the
 # feed-forward's halves swapped, the alpha folded in, and the adapters set
 # on the transformer itself, which takes LoRAs whatever pipeline wraps it.
+# Some LoRAs also touch the projections outside the block stack (the video
+# and audio patch projections, the final layer's video and audio outputs,
+# the text and time embedders), which the library names differently again.
 LORA_RENAMES = (
     (".attn.out_proj", ".attn.to_out.0"),
     (".mlp.fc1", ".ff.net.0.proj"),
     (".mlp.fc2", ".ff.net.2"),
 )
-KOHYA_LORA = re.compile(r"^lora_unet_(token_refiner_)?blocks_(\d+)_(attn_qkv_proj|attn_out_proj|mlp_fc1|mlp_fc2|attn_q_norm|attn_k_norm)\.(.+)$")
+STANDALONE_RENAMES = {
+    "video_patch_proj": "proj_in",
+    "audio_patch_proj": "audio_proj_in",
+    "condition_proj": "context_embedder",
+    "time_embedder.proj_in": "time_embedder.linear_1",
+    "time_embedder.proj_out": "time_embedder.linear_2",
+    "final_layer.adaln_proj.linear": "norm_out.linear",
+    "final_layer.video_out": "proj_out",
+    "final_layer.audio_out": "audio_proj_out",
+}
+# Kohya flattens each module's dotted name with underscores; the names hold
+# underscores of their own, so each is matched whole.
+KOHYA_MODULES = {"attn_qkv_proj": "attn.qkv_proj", "attn_out_proj": "attn.out_proj", "mlp_fc1": "mlp.fc1", "mlp_fc2": "mlp.fc2", "attn_q_norm": "attn.q_norm", "attn_k_norm": "attn.k_norm", "adaln_proj_linear": "adaln_proj.linear"}
+KOHYA_LORA = re.compile(r"^lora_unet_(token_refiner_)?blocks_(\d+)_(" + "|".join(KOHYA_MODULES) + r")\.(.+)$")
+KOHYA_STANDALONE = {k.replace(".", "_"): k for k in STANDALONE_RENAMES}
+KOHYA_STANDALONE_LORA = re.compile(r"^lora_unet_(" + "|".join(KOHYA_STANDALONE) + r")\.(.+)$")
 
 
 def dtype_of(pipe):
@@ -431,7 +451,9 @@ def convert_video_lora(sd):
         m = KOHYA_LORA.match(key)
         if m:
             refiner, n, module, rest = m.groups()
-            key = f"{'token_refiner.' if refiner else ''}blocks.{n}.{module.replace('_', '.', 1)}.{rest}"
+            key = f"{'token_refiner.' if refiner else ''}blocks.{n}.{KOHYA_MODULES[module]}.{rest}"
+        elif m := KOHYA_STANDALONE_LORA.match(key):
+            key = f"{KOHYA_STANDALONE[m.group(1)]}.{m.group(2)}"
         plain[key] = value
     # Each module's A, B and alpha together.
     modules = {}
@@ -453,7 +475,7 @@ def convert_video_lora(sd):
             continue
         if "alpha" in parts:
             b = b * (float(parts["alpha"]) / a.shape[0])
-        k = name
+        k = STANDALONE_RENAMES.get(name, name)
         if k.startswith("blocks."):
             k = "transformer_blocks." + k[len("blocks.") :]
         if k.startswith("token_refiner.blocks."):
@@ -493,8 +515,13 @@ def apply_transformer_lora(pipe, path, scale, name="addon"):
     known = {n for n, _ in transformer.named_modules()}
     wanted = {k.rsplit(".lora_", 1)[0] for k in sd if ".lora_" in k}
     missing = sorted(m for m in wanted if m not in known)
-    if missing:
+    if len(missing) * 10 > len(wanted):
         raise ValueError(f"{os.path.basename(path)} names {len(missing)} of {len(wanted)} modules this model does not have ({', '.join(missing[:3])}…); it was made for another model or layout")
+    if missing:
+        # A few the model lacks (a head this build left out, a name a
+        # version apart): left aside and said, the rest applied.
+        sd = {k: v for k, v in sd.items() if k.rsplit(".lora_", 1)[0] not in missing}
+        wanted -= set(missing)
     device = next(transformer.parameters()).device
     sd = {k: v.to(device=device, dtype=next(transformer.parameters()).dtype) for k, v in sd.items()}
     # Several LoRAs at once, each under a name of its own and at its own strength.
@@ -513,7 +540,8 @@ def apply_transformer_lora(pipe, path, scale, name="addon"):
     taken.append(name)
     state.setdefault("loraWeights", {})[name] = scale
     transformer.set_adapters(taken, weights=[state["loraWeights"].get(n, 1.0) for n in taken])
-    say({"progress": 0, "note": f"LoRA {os.path.basename(path)} on the transformer at strength {scale:g}: {len(wanted)} modules{f', {foreign} tensors not of a LoRA left aside' if foreign else ''}"})
+    aside = f", {len(missing)} module{'s' if len(missing) > 1 else ''} this model does not have left aside ({', '.join(missing[:3])}{'…' if len(missing) > 3 else ''})" if missing else ""
+    say({"progress": 0, "note": f"LoRA {os.path.basename(path)} on the transformer at strength {scale:g}: {len(wanted)} modules{aside}{f', {foreign} tensors not of a LoRA left aside' if foreign else ''}"})
 
 
 def swap_loras(pipe, adapters, dtype):
@@ -1334,6 +1362,11 @@ def generate(req):
     fps = int(req.get("fps") or 16)
     audio = rate = None
     state["phase"] = "pass 1" if "callback_on_step_end" in params else None
+    state["beforeGb"] = None
+    with contextlib.suppress(Exception):
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
+            state["beforeGb"] = torch.cuda.memory_allocated() / 1024**3
     if ltx2:
         fps = int(req.get("fps") or 24)
         steps = fit_ltx_request(kwargs, params, fps, image if init else None)
@@ -1485,7 +1518,8 @@ def main():
                 with contextlib.suppress(Exception):
                     import torch
 
-                    numbers = f" (the model's parts weigh {state.get('onCard', 0):.0f} GB, {torch.cuda.memory_allocated() / 1024**3:.0f} GB was in use on the card, the most at any point {torch.cuda.max_memory_allocated() / 1024**3:.0f} GB)"
+                    before = f"{state['beforeGb']:.0f} GB was in use before the passes began, " if state.get("beforeGb") is not None else ""
+                    numbers = f" (the model's parts weigh {state.get('onCard', 0):.0f} GB, {before}{torch.cuda.memory_allocated() / 1024**3:.0f} GB was in use on the card when it ran out, the most at any point {torch.cuda.max_memory_allocated() / 1024**3:.0f} GB)"
                 msg = f"the GPU ran out of memory for this model at this size{f' while {phase}' if phase else ''}{numbers}; try a smaller picture, fewer frames, or a bigger card"
                 unload()
                 unloaded = True

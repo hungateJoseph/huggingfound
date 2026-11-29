@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { startStubHub } from "./stub-hub.js";
-import { civitaiFiles, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, familyOf, hubRecipe, parseLink, sameFamily, sampleSettings } from "../src/loras.js";
+import { civitaiFiles, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, familyOf, hubRecipe, modelsFor, parseLink, sameFamily, sampleSettings } from "../src/loras.js";
 import { pullAddonOnAgent } from "../src/runners.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-loras-"));
@@ -30,6 +30,7 @@ const CIVITAI = {
     { id: 2925727, name: "MiniMax H3 NSFW Unlocked", nsfw: true, type: "LORA", creator: { username: "lab" }, stats: { downloadCount: 5000 }, modelVersions: [{ id: 3413468, name: "Minimax_H3_V2.1", baseModel: "MiniMax H3", files: [{ id: 3305979, name: "Minimax_H3_Unlocked_V2.1.safetensors", type: "Model", sizeKB: 0.28 * 1024 * 1024, metadata: { fp: "fp32" }, downloadUrl: dl(3413468, 3305979) }] }, { id: 3354822, name: "Minimax_H3_V2", baseModel: "MiniMax H3", files: [{ id: 3242253, name: "Minimax_H3_Unlocked_V2.safetensors", type: "Model", sizeKB: 0.28 * 1024 * 1024, metadata: { fp: "fp32" }, downloadUrl: dl(3354822, 3242253) }] }] },
     // Made for another model.
     { id: 13, name: "A Wan LoRA", nsfw: false, type: "LORA", stats: {}, modelVersions: [{ id: 103, baseModel: "Wan Video 2.2 TI2V-5B", files: [{ id: 1004, name: "w.safetensors", type: "Model", sizeKB: 1000, downloadUrl: dl(103, 1004) }] }] },
+    { id: 14, name: "A Wan I2V LoRA", nsfw: false, type: "LORA", stats: {}, modelVersions: [{ id: 104, name: "wan2.2-I2V-14B-HIGH v1", baseModel: "Wan Video 2.2 I2V-A14B", files: [{ id: 1005, name: "high.safetensors", type: "Model", sizeKB: 1000, downloadUrl: dl(104, 1005) }] }] },
   ],
   Checkpoint: [
     { id: 2877206, name: "DaSiWa MiniMax H3", nsfw: false, type: "Checkpoint", creator: { username: "darksidewalker" }, stats: { downloadCount: 61413, thumbsUpCount: 900 }, modelVersions: [{ id: 3391862, name: "DaSiWa Hybrid v4", baseModel: "MiniMax H3", files: [
@@ -147,8 +148,21 @@ test("a pasted link: a PromptHero model page reads as the Civitai model it copie
   assert.deepEqual([ph.id, ph.kind, ph.adult, ph.via, ph.files.map((f) => f.file)], ["civitai/2925727", "lora", true, "prompthero", ["v3413468_f3305979.safetensors"]], "the newest version");
   const older = await finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/2925727?modelVersionId=3354822");
   assert.deepEqual(older.files.map((f) => f.file), ["v3354822_f3242253.safetensors"], "the version the link names");
-  await assert.rejects(finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://prompthero.com/ai-models/minimax-h3-nsfw-unlocked-2925727-download"), /was made for MiniMax H3, not Wan2\.2-TI2V-5B-Diffusers/);
-  await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/13"), /was made for Wan Video 2\.2 TI2V-5B, not MiniMax-H3/);
+  // Made for another model: refused, naming the models on the site that take it, the one it was made for first.
+  await assert.rejects(finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://prompthero.com/ai-models/minimax-h3-nsfw-unlocked-2925727-download"), (err) => {
+    assert.equal(err.message, "MiniMax H3 NSFW Unlocked was made for MiniMax H3, not Wan2.2-TI2V-5B-Diffusers; on this site that is MiniMax-H3: open it and paste the link there");
+    assert.deepEqual(err.madeFor, { base: "MiniMax H3", models: ["MiniMaxAI/MiniMax-H3"] });
+    return true;
+  });
+  await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/13"), /was made for Wan Video 2\.2 TI2V-5B, not MiniMax-H3; on this site that is Wan2\.2-TI2V-5B-Diffusers, or another of its generation \(Wan2\.2-T2V-A14B-Diffusers, Wan2\.2-I2V-A14B-Diffusers\): open it and paste the link there/);
+  await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/14"), (err) => {
+    assert.deepEqual(err.madeFor, { base: "Wan Video 2.2 I2V-A14B", models: ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers"] }, "Civitai's name for the I2V model is the Hub's -Diffusers repository, first");
+    return true;
+  });
+  assert.equal((await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://civitai.com/models/14")).files[0].file, "v104_f1005.safetensors", "a LoRA for the I2V-A14B fits the 5B, the same generation");
+  assert.deepEqual(modelsFor("Wan-AI/Wan2.2-I2V-A14B"), ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers"], "a Hub base named without -Diffusers is that repository");
+  assert.deepEqual(modelsFor("someone/Wan2.2-Fun-5B"), ["someone/Wan2.2-Fun-5B", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "Wan-AI/Wan2.2-I2V-A14B-Diffusers"], "a family member the site has no Civitai name for comes first under its own name");
+  assert.deepEqual(modelsFor("black-forest-labs/FLUX.1-dev"), [], "a family the machine applies no LoRAs to");
   // The same generation is close enough: Civitai's "Wan Video 2.2 TI2V-5B" is the Hub's Wan2.2-TI2V-5B-Diffusers, and a LoRA for a Wan 2.2 model fits the others of that generation.
   const wanLink = await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://civitai.com/models/13");
   assert.deepEqual([wanLink.id, wanLink.kind, wanLink.files.map((f) => f.file)], ["civitai/13", "lora", ["v103_f1004.safetensors"]]);
@@ -167,6 +181,9 @@ test("a pasted link: a PromptHero model page reads as the Civitai model it copie
   const bad = await fetch(`${base}/api/loras/link?base=MiniMaxAI/MiniMax-H3&url=nonsense`);
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error, /paste a PromptHero model page, a Civitai model page or a Hugging Face repository/);
+  const other = await fetch(`${base}/api/loras/link?base=MiniMaxAI/MiniMax-H3&url=${encodeURIComponent("https://civitai.com/models/14")}`);
+  assert.equal(other.status, 400);
+  assert.deepEqual((await other.json()).madeFor.models[0], "Wan-AI/Wan2.2-I2V-A14B-Diffusers", "the page is told which models take it");
 });
 
 
