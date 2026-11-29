@@ -30,6 +30,7 @@ export const MODELS = [
 // LoRAs for a video model, found by their base model.
 export const ADAPTERS = [
   { id: "motionlab/Wan-TI2V-Motion-LoRA", pipeline_tag: "text-to-video", library_name: "diffusers", tags: ["lora", "base_model:adapter:Wan-AI/Wan2.2-TI2V-5B-Diffusers"], downloads: 900, likes: 12, createdAt: "2026-08-01T00:00:00.000Z" },
+  { id: "stylelab/H3-Film-Grain-LoRA", pipeline_tag: "text-to-video", library_name: "diffusers", tags: ["lora", "base_model:adapter:MiniMaxAI/MiniMax-H3"], downloads: 400, likes: 5, createdAt: "2026-09-01T00:00:00.000Z" },
 ];
 
 export const FILES = {
@@ -124,6 +125,7 @@ export const FILES = {
     { rfilename: "vae/diffusion_pytorch_model.safetensors", size: 0.25 * 1024 ** 3 },
   ],
   "motionlab/Wan-TI2V-Motion-LoRA": [{ rfilename: "README.md", size: 2000 }, { rfilename: "wan_motion_v1.safetensors", size: 0.3 * 1024 ** 3 }],
+  "stylelab/H3-Film-Grain-LoRA": [{ rfilename: "README.md", size: 500 }, { rfilename: "h3_grain_v1.safetensors", size: 0.2 * 1024 ** 3 }],
   "Wan-AI/Wan2.2-TI2V-5B-Diffusers": [
     { rfilename: "model_index.json", size: 500 },
     { rfilename: "scheduler/scheduler_config.json", size: 300 },

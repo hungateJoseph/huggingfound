@@ -2084,6 +2084,10 @@ function nearBottom(el) {
 // its work; quick turns thinking off and keeps the answer short. Image
 // models spend more steps; speech models search wider. The choice is kept
 // per kind in this browser.
+// A reply that hits the cap mid-answer is asked to go on, this many times,
+// in these words: the answer continues in the same bubble.
+const GO_ON_TIMES = 3;
+const GO_ON = "Go on from exactly where you stopped, mid-sentence if that is where it was. Do not repeat anything already said and do not summarise.";
 const CHAT_EFFORTS = {
   quick: { label: "Quick", hint: "no thinking, short answer", think: false, options: { num_predict: 1200 } },
   standard: { label: "Standard", hint: "the model's defaults", cap: 24576 },
@@ -2431,13 +2435,29 @@ function renderChat(box, modelName) {
         done = await run({ ...body, think: false, messages: [...sent, { role: "assistant", content: `My notes so far, before answering:\n${notes}` }, { role: "user", content: "Stop thinking and answer now, directly and completely, from your notes above. Where something is unknown, say what you would check next." }] });
         meter.note("");
       }
+      // Stopped at the cap in the middle of an answer: asked to go on from
+      // where it stopped, into the same reply, thinking off, up to three
+      // times, each ask with the window sized for the longer conversation.
+      // A reply can so run to four times the cap, while a model going in
+      // circles still comes to an end.
+      let continued = 0;
+      while (done?.done_reason === "length" && reply.trim() && continued < GO_ON_TIMES) {
+        continued++;
+        meter.note(`It reached the length limit; asking it to go on (${continued} of ${GO_ON_TIMES})`);
+        const more = [...sent, { role: "assistant", content: reply }, { role: "user", content: GO_ON }];
+        const wider = contextFor(more, body.options?.num_predict ?? 2048);
+        done = await run({ ...body, think: false, messages: more, options: { ...(body.options ?? {}), ...(wider ? { num_ctx: wider } : {}) } });
+        meter.note("");
+      }
       const said = { role: "assistant", content: reply, ...(thinking ? { thinking } : {}) };
       // Stopped at the cap, or with nothing said: said, with the way on.
       const cap = body.options?.num_predict ?? "";
       const thought = { length: `It thought for the whole length limit (${cap} tokens) without starting the answer`, stop: `It finished thinking (about ${thinking.trim().split(/\s+/).length.toLocaleString()} words) and stopped without an answer`, cut: "Its reply ended during the thinking, before any answer" }[fromNotes];
+      const goneOn = continued ? `asked to go on ${continued} time${continued === 1 ? "" : "s"}` : "";
       if (reply.trim()) {
-        if (done?.done_reason === "length") said.note = `It stopped at the length limit of ${cap || "the model's"} tokens; ask it to go on.`;
+        if (done?.done_reason === "length") said.note = `It stopped at the length limit of ${cap || "the model's"} tokens${goneOn ? `, after being ${goneOn}` : ""}; ask it to go on.`;
         else if (fromNotes) said.note = `${thought}, so it was asked again to answer from its notes, with thinking off.`;
+        else if (goneOn) said.note = `It passed the length limit of ${cap} tokens and was ${goneOn}; the reply above is in one piece.`;
       } else if (fromNotes) said.note = `${thought}, was asked to answer from its notes with thinking off, and ${silence(done) === "length" ? "ran out again" : silence(done) === "cut" ? "its reply ended again" : "still said nothing"}. Ask at Quick, or narrow the question.`;
       else if (!done) said.note = thinking.trim() ? "Its reply ended during the thinking, before any answer. Ask again." : "The reply ended before the model said anything. Ask again; if it happens twice, stop and start the machine from the bar.";
       else if (done.done_reason === "length") said.note = `It reached the length limit (${cap} tokens) without saying anything. Ask at Quick, or narrow the question.`;
@@ -5634,6 +5654,12 @@ function wireLoras(box, t, onChange = () => {}) {
         readLink(field.value);
       }
     });
+    // A link refused in another model's window as made for this one.
+    if (state.loraLink?.repo === t.repo) {
+      field.value = state.loraLink.link;
+      state.loraLink = null;
+      readLink(field.value);
+    }
   };
   // A pasted link, read as one item, with its files to pick from.
   async function readLink(link) {
@@ -5644,7 +5670,14 @@ function wireLoras(box, t, onChange = () => {}) {
     try {
       ({ item } = await api.get(`/api/loras/link?base=${encodeURIComponent(t.repo)}&url=${encodeURIComponent(String(link).trim())}`));
     } catch (err) {
-      out.innerHTML = `<p class="notice bad small">${esc(err.message)}</p>`;
+      // Made for another model the site runs: that model is a click away,
+      // and reads the same link as it opens.
+      const models = err.body?.madeFor?.models ?? [];
+      out.innerHTML = `<p class="notice bad small">${esc(err.message)}</p>${models.length ? `<p class="tools-row">${models.map((m) => `<button class="ghost lora-open-base" data-open="${esc(m)}">Open ${esc(m.split("/").pop())}</button>`).join("")}</p>` : ""}`;
+      out.querySelectorAll(".lora-open-base").forEach((b) => b.addEventListener("click", () => {
+        state.loraLink = { repo: b.dataset.open, link: String(link).trim() };
+        openModel(b.dataset.open);
+      }));
       return;
     }
     out.innerHTML = `${hitCard(item, item.via === "prompthero" ? "From PromptHero, a copy of this Civitai model." : "")}${item.source === "civitai" ? civitaiNote() : ""}`;
@@ -7069,7 +7102,7 @@ function renderRental() {
       ${r.waitingForGpu ? `<div class="notice warn"><span>Waiting for the GPU on this machine's host to be free again: a stopped Vast.ai machine starts only on the host that holds its disk, and someone else has its card for now. It starts by itself once the card is free${r.podNote ? ` (Vast.ai: ${esc(r.podNote)})` : ""}.</span> <button class="ghost" id="rent-replace-wait">Replace the machine</button></div>` : ""}
       <p class="muted small">${esc(idle)} ${r.images === false ? "This machine runs chat models only: the full machine image was not available when it was rented. Delete it and rent again for image models once it is." : "Chat and image models are downloaded to it and run there; speech models stay on your computer."}${esc(trouble)}</p>
       ${(r.provider === "vast" ? state.vastKey : state.runpodKey) ? "" : `<div class="notice bad">The ${place} key is gone while this machine is rented: Stop and Delete need it. Enter the key of the account that rented it above. <button class="ghost" id="rent-key-focus">Enter the key</button> It still stops by itself after ${r.idleMinutes || 1440} minutes without use${r.maxSpend ? ` or at ${money(r.maxSpend)}` : ""}.</div>`}
-      ${older ? `<div class="notice warn">This machine runs an older HuggingFound image (version ${r.agentVersion} of ${r.agentCurrent}). What was added since${r.agentVersion < 2 ? ", folder-layout models" : ""}${r.agentVersion < 3 ? ", the FLUX, Qwen-Image and video families" : ""}${r.agentVersion < 4 ? ", add-ons" : ""}${r.agentVersion < 9 ? ", MiniMax-H3 clips with sound" : ""}${r.agentVersion < 10 ? ", MiniMax-H3 on both cards of a two-card machine instead of swapping" : ""}${r.agentVersion < 11 ? ", fixes to one shot of a clip joined with the other shots kept in this browser" : ""}${r.agentVersion < 12 ? ", LTX-2.5 clips with sound" : ""}${r.agentVersion < 16 ? ", LTX-2.5 with its parts staged through the card and its memory accounted for" : ""}${r.agentVersion < 17 ? ", LoRAs on MiniMax-H3 such as the 360 orbit" : ""}${r.agentVersion < 18 ? ", a true reading of the disk's room" : ""}${r.agentVersion < 19 ? ", the library LoRAs are set with" : ""}${r.agentVersion < 20 ? ", clips from reference pictures on MiniMax-H3" : ""}${r.agentVersion < 21 ? ", a disk grown after the rent read at its new size" : ""}${r.agentVersion < 22 ? ", the disk's use counted once" : ""}${r.agentVersion < 23 ? ", freeing a chat model held up by an earlier reply" : ""}${r.agentVersion < 30 ? ", fp8 weights kept off a model that takes turns on the card (where every clip failed)" : ""}${r.agentVersion < 31 ? ", pass skipping on MiniMax-H3 (where every clip failed with the switch on)" : ""}${r.agentVersion < 32 ? ", a picture animated on Wan 2.2's 5B model (where every clip given one failed)" : ""}, needs a fresh machine. Chat and single-file image models still work on this one. <button class="primary" id="rent-replace-old">Replace the machine</button></div>` : ""}
+      ${older ? `<div class="notice warn">This machine runs an older HuggingFound image (version ${r.agentVersion} of ${r.agentCurrent}). What was added since${r.agentVersion < 2 ? ", folder-layout models" : ""}${r.agentVersion < 3 ? ", the FLUX, Qwen-Image and video families" : ""}${r.agentVersion < 4 ? ", add-ons" : ""}${r.agentVersion < 9 ? ", MiniMax-H3 clips with sound" : ""}${r.agentVersion < 10 ? ", MiniMax-H3 on both cards of a two-card machine instead of swapping" : ""}${r.agentVersion < 11 ? ", fixes to one shot of a clip joined with the other shots kept in this browser" : ""}${r.agentVersion < 12 ? ", LTX-2.5 clips with sound" : ""}${r.agentVersion < 16 ? ", LTX-2.5 with its parts staged through the card and its memory accounted for" : ""}${r.agentVersion < 17 ? ", LoRAs on MiniMax-H3 such as the 360 orbit" : ""}${r.agentVersion < 18 ? ", a true reading of the disk's room" : ""}${r.agentVersion < 19 ? ", the library LoRAs are set with" : ""}${r.agentVersion < 20 ? ", clips from reference pictures on MiniMax-H3" : ""}${r.agentVersion < 21 ? ", a disk grown after the rent read at its new size" : ""}${r.agentVersion < 22 ? ", the disk's use counted once" : ""}${r.agentVersion < 23 ? ", freeing a chat model held up by an earlier reply" : ""}${r.agentVersion < 30 ? ", fp8 weights kept off a model that takes turns on the card (where every clip failed)" : ""}${r.agentVersion < 31 ? ", pass skipping on MiniMax-H3 (where every clip failed with the switch on)" : ""}${r.agentVersion < 32 ? ", a picture animated on Wan 2.2's 5B model (where every clip given one failed)" : ""}${r.agentVersion < 33 ? ", Wan's text encoder off the card during the passes (where a 720p clip ran out of memory) and MiniMax-H3 LoRAs that reach the projections outside the block stack (which were refused)" : ""}, needs a fresh machine. Chat and single-file image models still work on this one. <button class="primary" id="rent-replace-old">Replace the machine</button></div>` : ""}
       ${state.rentError ? `<div class="notice ${state.rentError.noGpu ? "warn" : "bad"}">${esc(state.rentError.message)}${state.rentError.retrying ? ` <b>Start is asked again every minute for ${Math.max(1, Math.ceil((startRetry.until - Date.now()) / 60e3))} more minutes${startRetry.tries ? ` (${startRetry.tries} so far)` : ""}; this can be left as it is.</b>` : state.rentError.noGpu && state.rentError.action === "start" ? " Start was asked again every minute for half an hour without luck." : ""}${state.rentError.noGpu ? ` <button class="primary" id="rent-replace">Replace the machine</button>${state.rentError.retrying ? `<button class="ghost" id="rent-stop-retry">Stop asking</button>` : ""}` : ""}</div>` : ""}
       <div class="actions">
         ${running ? `<button class="ghost" id="rent-stop">Stop</button>` : ""}
