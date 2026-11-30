@@ -98,6 +98,10 @@ Why: one plain sentence on what you changed and where
 
 Plain text only; no markdown.`;
 
+// A reference picture put into words, for a video model that takes no
+// pictures of its own: who or what to put into a clip.
+const DESCRIBE_SYSTEM = `You describe pictures for open-source video models that read plain description only. The person shows you a photo of someone or something they want put into a clip in place of what is there. Describe the main person or thing in it as visible facts a model can draw from: for a person, apparent age and sex, build, skin tone, hair (colour, length, style), facial hair, glasses, and the clothes with their colours; for a thing, its kind, colour, shape and markings. Nothing about the setting, the light, the mood or the picture's quality, and no names. One sentence of 25 to 45 words. Reply with only the sentence.`;
+
 // A short description expanded into the detailed one an image or video
 // model does best with: the subject, the setting, the light, the camera.
 const EXPAND_SYSTEM = `You write descriptions for open-source image and video models that people run on rented GPUs, for ordinary creative work: short films, ads, music videos, illustrations. The person gives a short description. Everyday actions and scenes are described plainly and literally as they would be in a shooting script: someone taking off a jacket, changing shoes, swimming, dancing, arguing, cooking. Expand it into the detailed description such a model does best with: the subject and what it does, the setting, the light, the colours and the mood, the camera (the framing, and for a clip its movement and pace), the style and the medium. Keep every element the person named and add nothing that changes what they asked for; where they left something open, choose what fits. Such models read plain descriptive prose, not instructions, "no" or "not".
@@ -473,6 +477,11 @@ export function buildRequest(input, { outputDir } = {}) {
     let system = input.clip ? EXPAND_CLIP_SYSTEM : EXPAND_SYSTEM;
     if (lora.text) system = system.replace("\n\nReply with only", `${WITH_LORAS}\n\nReply with only`).replace("60 to 120 words in one paragraph", "one paragraph, as long as the showcase prompts run");
     return { ...base, max_tokens: 4000, system: picture ? system + WITH_PICTURE : system, messages: [{ role: "user", content: picture ? [picture, { type: "text", text }] : text }] };
+  }
+  if (input.kind === "prompt" && input.mode === "describe") {
+    const picture = pictureOf(input);
+    if (!picture) throw new ReviewError("Pick the picture to describe.");
+    return { ...base, max_tokens: 400, system: DESCRIBE_SYSTEM, messages: [{ role: "user", content: [picture, { type: "text", text: "Describe the main person or thing in this picture for the video model. Reply with only the sentence." }] }] };
   }
   throw new ReviewError("Unknown kind of check.");
 }

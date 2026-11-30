@@ -115,7 +115,7 @@ function tunnels() {
 const ADDONS_DIR = process.env.HF_ADDONS_DIR || path.join(MODELS_DIR, "..", "addons");
 const ORIGINS = (process.env.HF_ORIGINS || process.env.OLLAMA_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
 const TOKEN = process.env.HF_AGENT_TOKEN || "";
-const VERSION = "33";
+const VERSION = "34";
 
 const REPO_RE = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
 const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
@@ -124,6 +124,8 @@ const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
 const SUBPATH_RE = /^(?!\.)[\w.+-]+(?:\/(?!\.)[\w.+-]+){0,2}$/;
 const PART_DIRS = ["unet", "vae", "text_encoder", "text_encoder_2"];
 const MAX_BODY = 12 * 1024 * 1024;
+// A job may carry a clip to edit (30 MB at most) beside its pictures.
+const JOB_BODY = 64 * 1024 * 1024;
 // A join may carry whole clips up from the browser, several at once.
 const JOIN_BODY = 400 * 1024 * 1024;
 const JOB_TTL = 30 * 60e3;
@@ -501,7 +503,7 @@ function startJob(input) {
           if (!fs.existsSync(path)) throw new Error(`the LoRA ${l.file} is not on this machine yet`);
           adapters.push({ kind: "lora", path, scale: l.scale });
         }
-        const req = { op: "generate", prompt: input.prompt, negative: input.negative, steps: input.steps, width: input.width, height: input.height, cfg: input.cfg, frames: input.frames, fps: input.fps, init: input.init, lastInit: input.lastInit ?? undefined, references: input.references?.length ? input.references : undefined, strength: input.init ? input.strength : undefined, ipImage: input.ipImage ?? undefined, seed: input.seed ?? undefined, cache: input.cache ?? undefined };
+        const req = { op: "generate", prompt: input.prompt, negative: input.negative, steps: input.steps, width: input.width, height: input.height, cfg: input.cfg, frames: input.frames, fps: input.fps, init: input.init, lastInit: input.lastInit ?? undefined, references: input.references?.length ? input.references : undefined, video: input.video ?? undefined, region: input.video && input.region ? input.region : undefined, strength: input.init || input.video ? input.strength : undefined, ipImage: input.ipImage ?? undefined, seed: input.seed ?? undefined, cache: input.cache ?? undefined };
         let answer;
         for (let attempt = 0; ; attempt++) {
           await ensureWorkerLoaded(file, adapters, input.references?.length ? "ref2va" : null, { fp8: Boolean(input.fp8), compile: Boolean(input.compile) });
@@ -521,7 +523,7 @@ function startJob(input) {
           if (!stale || attempt > 0) {
             job.trace = answer.trace || null;
             job.phase = answer.phase || null;
-            noteFailure("job", `${input.repo}: ${String(input.prompt).slice(0, 80)} (${input.width}x${input.height}${input.frames ? `, ${input.frames} frames` : ""}${input.addon ? `, with ${input.addon.file}` : ""}${input.references?.length ? `, ${input.references.length} references` : ""}${input.init ? ", from a picture" : ""})`, answer.error || "the worker made nothing", answer.trace, { jobId: id, phase: answer.phase || null });
+            noteFailure("job", `${input.repo}: ${String(input.prompt).slice(0, 80)} (${input.width}x${input.height}${input.frames ? `, ${input.frames} frames` : ""}${input.addon ? `, with ${input.addon.file}` : ""}${input.references?.length ? `, ${input.references.length} references` : ""}${input.init ? ", from a picture" : ""}${input.video ? ", editing a clip" : ""})`, answer.error || "the worker made nothing", answer.trace, { jobId: id, phase: answer.phase || null });
             throw new Error(answer.error || "the worker made nothing");
           }
           job.status = "loading";
@@ -1492,7 +1494,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/jobs") {
       touchActivity();
-      const body = await readJson(req);
+      const body = await readJson(req, JOB_BODY);
       const repo = String(body.repo ?? "");
       const file = String(body.file ?? "");
       const prompt = String(body.prompt ?? "").slice(0, 2000);
@@ -1549,6 +1551,13 @@ const server = http.createServer(async (req, res) => {
           references.push(data);
         }
       }
+      // A clip to edit, MP4 or WebM, ten seconds at most from the page.
+      let video = null;
+      if (body.video) {
+        const data = String(body.video).replace(/^data:video\/[\w.+-]+;base64,/, "");
+        if (!/^data:video\/[\w.+-]+;base64,/.test(String(body.video)) || !/^[A-Za-z0-9+/]+=*$/.test(data) || data.length > 40 * 1024 * 1024) return send(res, 400, { error: "The clip did not arrive intact, or is larger than 30 MB" });
+        video = data;
+      }
       // A picture the clip ends on, for a model with a keyframe workflow.
       let lastInit = null;
       if (body.lastInit) {
@@ -1565,7 +1574,11 @@ const server = http.createServer(async (req, res) => {
       // card with fp8 units, and the blocks compiled.
       const fp8 = body.fp8 === true;
       const compile = body.compile === true;
-      const job = startJob({ repo, file, prompt, negative: String(body.negative ?? "").slice(0, 2000), width: size(body.width, diffusers ? 1024 : 512), height: size(body.height, diffusers ? 1024 : 512), steps, cfg, sampler, scheduler, init, strength, frames, fps, addon, ipImage, seed, lastInit, references, loras: loraList, finetune, cache, fp8, compile });
+      // A clip is repainted to a strength of its own, picture or none; the
+      // part of it to change, named, when the change is to keep to one.
+      if (video && body.strength != null) strength = Math.min(0.95, Math.max(0.1, Number(body.strength) || 0.7));
+      const region = video ? String(body.region ?? "").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      const job = startJob({ repo, file, prompt, negative: String(body.negative ?? "").slice(0, 2000), width: size(body.width, diffusers ? 1024 : 512), height: size(body.height, diffusers ? 1024 : 512), steps, cfg, sampler, scheduler, init, strength, frames, fps, addon, ipImage, seed, lastInit, references, video, region, loras: loraList, finetune, cache, fp8, compile });
       return send(res, 202, { id: job.id, status: job.status });
     }
     const m = url.pathname.match(/^\/jobs\/([a-f0-9]{16})(\/result|\/last)?$/);

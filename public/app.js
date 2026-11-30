@@ -3409,10 +3409,14 @@ function renderImage(box, t) {
     ${addonHtml}
     ${settingsHtml}
     ${video && t.startPicture ? `<label class="field"><span>Starting picture${t.startPicture === "required" ? "" : " (optional)"}</span><input type="file" id="video-start" accept="image/*"><small class="muted">The clip begins from it.</small></label>` : ""}
+    ${video && t.clip ? `<label class="field"><span>${t.clip === "instruction" ? "The clip to change" : "Starting clip (optional)"}</span><input type="file" id="video-clip" accept="video/mp4,video/webm,video/quicktime,video/*"><small class="muted" id="video-clip-help">${clipHelp(t)}</small></label>
+    ${t.clip === "strength" ? `<label class="field" id="video-change-field" hidden><span>How much to change <output id="video-change-out">0.70</output></span><input type="range" id="video-change" min="0.1" max="0.95" step="0.05" value="0.7"><small class="muted">Low keeps the clip almost as it is; high repaints it freely, keeping only its motion and framing.</small></label>` : ""}
+    <label class="field" id="video-region-field" hidden><span>Only change (optional)</span><input type="text" id="video-region" maxlength="120" placeholder="for example: the watch on his wrist"><small class="muted">Name the part of the clip to change and the rest is kept exactly. A small vision model on the machine finds the part in every frame, so it follows it as it moves; with a LoRA ticked, its effect lands there alone. ${t.clip === "strength" ? "With a part named, describe what that part should become." : "Say in the description what the part should become."}</small></label>
+    ${t.references == null ? `<label class="field"><span>Reference pictures (optional, up to 3)</span><input type="file" id="video-refs" accept="image/*" multiple><small class="muted">Photos of who or what to put into the clip. The model takes no pictures of its own: Claude puts what is in each into words that go with yours${claudeAvailable() ? "" : " (an Anthropic key in Settings is needed for this)"}, so a likeness is approximate.</small></label>` : ""}` : ""}
     ${video && t.references === true ? `<label class="field"><span>Reference pictures (optional, up to 9)</span><input type="file" id="video-refs" accept="image/*" multiple><small class="muted">Photos of the people and things to show. Used instead of the starting picture.</small></label>` : video && t.references === false ? `<p class="muted small ref-note"><span>Optional: clips from several photos at once need ${t.referenceGb ? `${t.referenceGb.toFixed(0)} GB` : "an extra part"} more on the machine${t.referenceGrowTo ? `, more than its disk has free` : ""}.</span> ${t.referenceGrowTo ? (state.rental?.provider === "vast" ? `<button class="ghost" id="replace-for-refs">Replace the machine with a ${t.referenceGrowTo} GB disk</button>` : `<button class="ghost" id="grow-for-refs">Grow the disk to ${t.referenceGrowTo} GB</button>`) : `<button class="ghost" id="get-refs">Add it</button>`}</p>` : ""}
     ${video && t.lastPicture ? `<label class="field"><span>Last picture</span><select id="video-last"><option value="same" ${t.lastPicture === "same" ? "selected" : ""}>the same picture: the clip ends where it began</option><option value="none" ${t.lastPicture === "none" ? "selected" : ""}>none: the clip ends where the model takes it</option><option value="file">another picture</option></select><input type="file" id="video-last-file" accept="image/*" hidden><small class="muted">${t.lastPicture === "same" ? "This LoRA was trained to come back to its starting frame, a full orbit; keep the same picture unless you want it to end elsewhere." : "The model can be given a frame to end on."}</small></label>` : ""}
     <div class="prompt-input">
-      <textarea id="image-prompt" rows="2" placeholder="${video ? "Describe a short clip, for example: waves rolling onto a beach at dusk, slow camera pan" : "Describe a picture, for example: a lighthouse at dusk, oil painting"}"></textarea>
+      <textarea id="image-prompt" rows="2" placeholder="${t.clip === "instruction" ? "Say what to change in the clip, for example: change the print on the shirt to read 2020" : video ? "Describe a short clip, for example: waves rolling onto a beach at dusk, slow camera pan" : "Describe a picture, for example: a lighthouse at dusk, oil painting"}"></textarea>
       <span class="go-buttons"><button class="primary" id="image-go">${video ? "Generate a clip" : "Generate"}</button>${t.agent ? `<button class="ghost" id="queue-add" title="Starts as soon as the machine is free of the request under way, then the next after it; each is kept here and saved as it finishes">Add to queue</button>` : ""}${canScene ? `<button class="primary" id="scene-preview" hidden title="Claude lays the scene out as shots and shows them here, to read and change; nothing goes to the machine until you say so. This works while the machine is busy with something else">Preview Claude's scene setup</button>` : ""}</span>
     </div>
     ${t.agent && claudeAvailable() ? `<p class="tools-row suggest-row"><button class="ghost" id="suggest-go" title="Claude reads what you typed, and the starting picture if there is one, and writes the description these models follow best; with a LoRA ticked, in the shape its creator prompts for it, with the strength and settings they call for; you choose whether to use it">${esc(suggestLabel(t))}</button></p>
@@ -3552,9 +3556,11 @@ function renderImage(box, t) {
       return { quality, q, text: q?.text ? `${quality}, ${q.text}` : quality, estimate: null };
     }
     const lvl = box.querySelector("input[name=level]:checked")?.value ?? "medium";
-    const kind = canLong ? box.querySelector("input[name=clipKind]:checked")?.value ?? "short" : "short";
+    // A clip to edit sets the length: one shot, its frames spread over the clip.
+    const clipSecs = Number(box.dataset.clipSeconds) || 0;
+    const kind = clipSecs ? "short" : canLong ? box.querySelector("input[name=clipKind]:checked")?.value ?? "short" : "short";
     const range = lengthRange(kind);
-    const asked = Math.min(range.max, Math.max(range.min, Number(box.querySelector("#video-seconds")?.value) || range.value));
+    const asked = clipSecs ? Math.min(spec.maxSeconds, Math.max(spec.minSeconds, clipSecs)) : Math.min(range.max, Math.max(range.min, Number(box.querySelector("#video-seconds")?.value) || range.value));
     // Longer than one shot: equal pieces, each within the model's length.
     // A scene's shots are Claude's to lay out; until then the guess is
     // equal pieces of the model's length.
@@ -3563,6 +3569,10 @@ function renderImage(box, t) {
     const seconds = asked / pieces;
     const each = clipEstimate(spec, lvl, seconds, t.repo);
     const q = { steps: each.level.steps, width: each.level.width, height: each.level.height, frames: each.frames, fps: spec.fps, cfg: spec.cfg, ...(each.level.expand && !scene ? { expand: true } : {}) };
+    if (clipSecs) {
+      q.frames = clipFrames(clipSecs, spec);
+      q.fps = clipFps(q.frames, clipSecs);
+    }
     // The steps and guidance a ticked LoRA's creator used, when chosen
     // under LoRAs: a turbo LoRA wants its few steps and no guidance.
     const follow = t.engine === "diffusers" && t.agent ? loraSettings(t) : null;
@@ -3574,7 +3584,7 @@ function renderImage(box, t) {
     if (video && fp8Weights(t.repo) && !speedMachineTooOld() && state.rental?.fp8 !== false) q.fp8 = true;
     if (video && compiledBlocks(t.repo) && !speedMachineTooOld()) q.compile = true;
     const stepScale = (q.steps / each.level.steps) * (q.cache ? CACHE_TIME : 1) * (q.fp8 ? FP8_TIME : 1) * (q.compile ? COMPILE_TIME : 1);
-    const eachText = `${(each.frames / spec.fps).toFixed(1)} s at ${lvl} quality, ${each.level.width} by ${each.level.height}, ${each.frames} frames, ${q.steps} steps`;
+    const eachText = clipSecs ? `editing the clip (${clipSecs.toFixed(1)} s, ${q.frames} frames) at ${lvl} quality, ${each.level.width} by ${each.level.height}, ${q.steps} steps` : `${(each.frames / spec.fps).toFixed(1)} s at ${lvl} quality, ${each.level.width} by ${each.level.height}, ${each.frames} frames, ${q.steps} steps`;
     const estimate = pieces > 1 || stepScale !== 1 ? { ...each, seconds: each.seconds * pieces * stepScale } : each;
     const text = scene ? `about ${asked} s as a scene of shots laid out by Claude, at ${lvl} quality, ${each.level.width} by ${each.level.height}, ${q.steps} steps` : pieces > 1 ? `${((each.frames * pieces) / spec.fps).toFixed(1)} s as ${pieces} pieces of ${eachText}` : eachText;
     return { kind, asked, level: lvl, seconds, pieces, q, eachText, text, estimate, each, follow };
@@ -3827,8 +3837,50 @@ function renderImage(box, t) {
   const makeItem = (prompt) => {
     const c = chosen();
     const typed = $("#image-negative").value.trim();
-    return { prompt, negative: typed || (spec?.avoid && c.level && c.level !== "low" ? spec.avoid : ""), quality: c.quality ?? null, level: c.level ?? null, q: c.q, expand: Boolean(c.q?.expand), settings: c.text, pieces: c.pieces ?? 1, each: c.eachText ?? c.text, seed: randomSeed(), estimate: c.estimate ? { base: c.estimate.base, seconds: c.estimate.seconds } : null, follow: c.follow ?? null, startFile: box.querySelector("#video-start")?.files[0] ?? null, refFiles: [...(box.querySelector("#video-refs")?.files ?? [])].slice(0, 9), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, ...(c.kind === "scene" ? { scene: true, sceneSeconds: c.asked, shots: null } : {}) };
+    return { prompt, negative: typed || (spec?.avoid && c.level && c.level !== "low" ? spec.avoid : ""), quality: c.quality ?? null, level: c.level ?? null, q: c.q, expand: Boolean(c.q?.expand), settings: c.text, pieces: c.pieces ?? 1, each: c.eachText ?? c.text, seed: randomSeed(), estimate: c.estimate ? { base: c.estimate.base, seconds: c.estimate.seconds } : null, follow: c.follow ?? null, startFile: box.querySelector("#video-start")?.files[0] ?? null, refFiles: [...(box.querySelector("#video-refs")?.files ?? [])].slice(0, t.clip ? 3 : 9), clipFile: box.querySelector("#video-clip")?.files[0] ?? null, clipSeconds: Number(box.dataset.clipSeconds) || 0, change: Number(box.querySelector("#video-change")?.value) || 0.7, region: (box.querySelector("#video-region")?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, ...(c.kind === "scene" ? { scene: true, sceneSeconds: c.asked, shots: null } : {}) };
   };
+  // A clip to edit: its length read here, within what the page sends and
+  // the model takes; the length field then follows it.
+  const clipInput = box.querySelector("#video-clip");
+  const clipChosen = async () => {
+    const f = clipInput.files[0] ?? null;
+    const help = box.querySelector("#video-clip-help");
+    const secondsField = box.querySelector("#video-seconds");
+    const changeField = box.querySelector("#video-change-field");
+    delete box.dataset.clipSeconds;
+    if (secondsField) secondsField.disabled = false;
+    if (changeField) changeField.hidden = true;
+    const regionField = box.querySelector("#video-region-field");
+    if (regionField) regionField.hidden = true;
+    if (help) help.textContent = clipHelp(t);
+    if (f) {
+      try {
+        if (f.size > CLIP_MAX_BYTES) throw new Error(`${f.name} is ${(f.size / 1048576).toFixed(0)} MB; a clip can be up to ${CLIP_MAX_BYTES / 1048576} MB`);
+        const d = await clipDuration(f);
+        if (!(d > 0)) throw new Error(`the length of ${f.name} could not be read; MP4 and WebM work`);
+        if (d > CLIP_MAX_SECONDS + 0.05) throw new Error(`${f.name} runs ${d.toFixed(1)} s; a clip can be up to ${CLIP_MAX_SECONDS} s. Trim it first`);
+        box.dataset.clipSeconds = String(d);
+        const frames = clipFrames(d, spec);
+        if (secondsField) {
+          secondsField.value = String(Math.max(1, Math.round(d)));
+          secondsField.disabled = true;
+        }
+        if (changeField) changeField.hidden = false;
+        if (regionField) regionField.hidden = false;
+        // A clip is one shot: the scene tab, if open, gives way.
+        if (canLong && box.querySelector("input[name=clipKind]:checked")?.value !== "short") box.querySelector('.clip-tab[data-kind="short"]')?.click();
+        if (help) help.textContent = `${f.name}, ${d.toFixed(1)} s: ${frames} frames spread over it, played back at ${clipFps(frames, d)} a second${d > 5 ? "; a clip over 5 s comes out choppier, since the model draws at most " + clipFrames(CLIP_MAX_SECONDS, spec) + " frames" : ""}.`;
+      } catch (err) {
+        clipInput.value = "";
+        notice(err.message, "bad");
+      }
+    }
+    refreshEstimate();
+  };
+  clipInput?.addEventListener("change", clipChosen);
+  box.querySelector("#video-change")?.addEventListener("input", (e) => {
+    box.querySelector("#video-change-out").textContent = Number(e.target.value).toFixed(2);
+  });
   // Room first: the disk grows (its models stay), then the part can be added.
   box.querySelector("#grow-for-refs")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
@@ -3875,17 +3927,18 @@ function renderImage(box, t) {
   const queue = t.agent ? (rec.queue ??= queueItems(t.repo)) : [];
   // What can start now: a request whose starting picture was lost with the
   // page has to be picked again first.
-  const ready = () => queue.filter((it) => !(it.startName && !it.startFile) && !(it.refCount && !it.refFiles?.length));
+  const ready = () => queue.filter((it) => !(it.startName && !it.startFile) && !(it.refCount && !it.refFiles?.length) && !(it.clipName && !it.clipFile));
   // Pictures picked for queued requests are kept in this browser, so a
   // window left or a page reloaded loses none of them; a request from
   // before pictures were kept asks for its picture again.
-  if (queue.some((it) => it.id && ((it.startName && !it.startFile) || (it.refCount && !it.refFiles?.length)))) {
+  if (queue.some((it) => it.id && ((it.startName && !it.startFile) || (it.refCount && !it.refFiles?.length) || (it.clipName && !it.clipFile)))) {
     Promise.all(queue.map(async (it) => {
       if (!it.id) return;
       const pics = await loadPictures(it.id).catch(() => null);
       if (!pics) return;
       if (pics.start && !it.startFile) it.startFile = pics.start;
       if (pics.refs?.length && !it.refFiles?.length) it.refFiles = pics.refs;
+      if (pics.clip && !it.clipFile) it.clipFile = pics.clip;
     })).then(() => {
       renderQueue();
       if (!rec.active) drain(["The queue from before goes on, with its pictures."]);
@@ -3912,7 +3965,7 @@ function renderImage(box, t) {
     const held = queueHeld();
     wrap.hidden = !queue.length;
     const list = wrap.querySelector("#queue-list");
-    list.innerHTML = queue.map((item, i) => `<li>${esc(item.prompt)} <span class="muted small">${esc(item.settings)}${item.estimate ? `, about ${esc(shortDuration(item.estimate.seconds))}` : ""}${item.refFiles?.length || item.refCount ? ` · ${item.refFiles?.length || item.refCount} reference picture${(item.refFiles?.length || item.refCount) === 1 ? "" : "s"}` : ""}${item.startFile ? ` · from ${esc(item.startFile.name)}` : ""}${item.replyTo ? ` · a reply to an earlier ${item.paintOver ? "picture" : "clip"}` : ""}${item.startName && !item.startFile ? ` · the starting picture ${esc(item.startName)} has to be picked again` : ""}</span><button class="ghost queue-remove" data-i="${i}">Remove</button></li>`).join("");
+    list.innerHTML = queue.map((item, i) => `<li>${esc(item.prompt)} <span class="muted small">${esc(item.settings)}${item.estimate ? `, about ${esc(shortDuration(item.estimate.seconds))}` : ""}${item.refFiles?.length || item.refCount ? ` · ${item.refFiles?.length || item.refCount} reference picture${(item.refFiles?.length || item.refCount) === 1 ? "" : "s"}` : ""}${item.startFile ? ` · from ${esc(item.startFile.name)}` : ""}${item.clipFile ? ` · editing ${esc(item.clipFile.name)}${item.region ? `, only ${esc(item.region)}` : ""}` : item.clipName ? ` · the clip ${esc(item.clipName)} has to be picked again` : ""}${item.replyTo ? ` · a reply to an earlier ${item.paintOver ? "picture" : "clip"}` : ""}${item.startName && !item.startFile ? ` · the starting picture ${esc(item.startName)} has to be picked again` : ""}</span><button class="ghost queue-remove" data-i="${i}">Remove</button></li>`).join("");
     for (const btn of list.querySelectorAll(".queue-remove")) btn.addEventListener("click", () => {
       const [gone] = queue.splice(Number(btn.dataset.i), 1);
       if (gone?.id) forgetPictures(gone.id);
@@ -4624,7 +4677,7 @@ function renderImage(box, t) {
     }
     for (const note of item.notes ?? []) say(note);
     item.notes = [];
-    if (item.expand && !item.replyTo && !item.expanded && claudeAvailable()) {
+    if (item.expand && !item.replyTo && !item.expanded && claudeAvailable() && !(item.clipFile && t.clip === "instruction")) {
       say("Claude is expanding the description");
       const expanded = await expandWords(item.prompt, video, t.repo, item.negative, await startingPictureFor(item, t.repo), clipSeconds(item.q), video ? await loraContext(t) : null);
       if (expanded.text) {
@@ -4632,6 +4685,30 @@ function renderImage(box, t) {
         say(`Expanded: "${expanded.text}"`);
       } else say(`Claude gave no expansion (${expanded.why}); the words go as they are.`);
     }
+    // A clip to edit: sent whole, its frames spread over it by the machine.
+    // On a model that takes no pictures of its own, reference pictures go
+    // as Claude's words for what is in them.
+    if (video && item.clipFile) {
+      if (clipMachineTooOld()) throw new Error("editing a clip needs a machine on the current image; replace the machine from the GPU panel (the bar's Manage)");
+      extra.clip = await readAsDataUrl(item.clipFile);
+      if (t.clip === "strength") extra.strength = item.change ?? 0.7;
+      if (item.region) extra.region = item.region;
+      say(`Editing ${item.clipFile.name} (${Number(item.clipSeconds || 0).toFixed(1)} s): ${item.q?.frames ?? ""} frames spread over it${t.clip === "strength" ? `, repainted to strength ${Number(item.change ?? 0.7).toFixed(2)}` : ", changed as the words say and otherwise kept"}${item.region ? `; the change kept to "${item.region}", found in each frame on the machine` : ""}.`);
+      if (item.refFiles?.length && t.references !== true) {
+        if (!claudeAvailable()) throw new Error("reference pictures with a clip need Claude here (an Anthropic key in Settings): it puts what is in them into words for the model, which takes no pictures itself");
+        const said = [];
+        for (const f of item.refFiles.slice(0, 3)) {
+          say(`Claude is putting ${f.name} into words`);
+          const got = await describePicture(f);
+          if (got.text) said.push(got.text);
+          else say(`Claude could not describe ${f.name} (${got.why}); it goes unmentioned.`);
+        }
+        if (said.length) {
+          item.refWords = said;
+          say(`From the reference picture${said.length > 1 ? "s" : ""}, for the model: ${said.join(" ")}`);
+        }
+      }
+    } else if (video && t.clip === "instruction") throw new Error("this model changes a clip you give it: pick the clip first");
     if (video && t.startPicture) {
       if (t.startPicture === "required" && !item.startFile) throw new Error("this model needs a starting picture");
       if (item.startFile) {
@@ -4642,7 +4719,7 @@ function renderImage(box, t) {
     // Reference pictures: the people and things the clip is to show, for
     // a model with a reference workflow; the clip comes from them and the
     // words, not from a starting frame.
-    if (item.refFiles?.length) {
+    if (item.refFiles?.length && (t.references === true || !item.clipFile)) {
       extra.references = await Promise.all(item.refFiles.map((f) => readAsDataUrl(f)));
       say(`From ${item.refFiles.length} reference picture${item.refFiles.length === 1 ? "" : "s"} (${item.refFiles.map((f) => f.name).join(", ")}): the clip shows what is in them, as the words say.`);
     }
@@ -4703,6 +4780,7 @@ function renderImage(box, t) {
     }
     // The LoRAs ticked for this model and a fine-tune, if one is chosen.
     let prompt = item.expanded ?? item.prompt;
+    if (item.refWords?.length) prompt = `${prompt} ${t.clip === "instruction" ? "The one to put in, from the reference picture:" : "From the reference picture:"} ${item.refWords.join(" ")}`;
     if (video && !addon && t.engine === "diffusers" && t.agent) {
       const part = loraJobPart(t, item.shotLoras ?? null);
       extra = { ...extra, ...part.job };
@@ -4738,7 +4816,7 @@ function renderImage(box, t) {
     const madeBy = addon ? `${t.repo.split("/").pop()} on ${repo.split("/").pop()}` : t.file;
     // The seed the machine used, so a reply can keep to it; a machine from
     // before seeds were passed along says nothing, and that is remembered.
-    const entry = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, model: t.repo, kind, prompt: item.prompt, negative: item.negative, madeAt: Date.now(), bytes: blob.size, blob, took: job.took ?? null, settings: item.settings, madeBy, seed: job.seed ?? item.seed ?? null, seedKept: job.seed != null, q: item.q ?? null, quality: item.quality ?? null, level: item.level ?? null, expanded: item.expanded ?? null, expandedEdited: Boolean(item.expandedEdited), replyTo: item.replyTo ?? null, continues: item.continues ?? null, piece: item.piece ?? null, last: job.lastFrame ?? null, jobId: job.id ?? null, shots: item.shots?.length ? item.shots : null, shotsEdited: Boolean(item.shotsEdited), fix: item.fix ?? null, startPicture: (item.startFile || item.startInit) && typeof args?.init === "string" ? args.init : null, refs: item.refFiles?.length ?? 0, loras: item.shotLoras ?? null };
+    const entry = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, model: t.repo, kind, prompt: item.prompt, negative: item.negative, madeAt: Date.now(), bytes: blob.size, blob, took: job.took ?? null, settings: item.settings, madeBy, seed: job.seed ?? item.seed ?? null, seedKept: job.seed != null, q: item.q ?? null, quality: item.quality ?? null, level: item.level ?? null, expanded: item.expanded ?? null, expandedEdited: Boolean(item.expandedEdited), replyTo: item.replyTo ?? null, continues: item.continues ?? null, piece: item.piece ?? null, last: job.lastFrame ?? null, jobId: job.id ?? null, shots: item.shots?.length ? item.shots : null, shotsEdited: Boolean(item.shotsEdited), fix: item.fix ?? null, startPicture: (item.startFile || item.startInit) && typeof args?.init === "string" ? args.init : null, refs: item.refFiles?.length ?? 0, clip: item.clipFile?.name ?? item.clipName ?? null, region: item.region || null, loras: item.shotLoras ?? null };
     await keepResult(entry);
     rec.shown.add(entry.id);
     // The pictures kept for a queued request are not needed once it is made.
@@ -5429,6 +5507,54 @@ function setFastPasses(repo, on) {
     // no storage: it lasts as long as the page
   }
 }
+// Editing a clip came with image 34: a machine from before would make a
+// clip from the words alone, saying nothing of the clip.
+const CLIP_AGENT = 34;
+const CLIP_MAX_SECONDS = 10;
+const CLIP_MAX_BYTES = 30 * 1048576;
+function clipMachineTooOld() {
+  const v = state.rental?.agentVersion;
+  return v != null && v < CLIP_AGENT;
+}
+function clipHelp(t) {
+  return t.clip === "instruction" ? `The clip to change: up to ${CLIP_MAX_SECONDS} seconds and ${CLIP_MAX_BYTES / 1048576} MB, MP4 or WebM. Say in the description what to change about it; everything else stays.` : `A clip to repaint from your description, up to ${CLIP_MAX_SECONDS} seconds and ${CLIP_MAX_BYTES / 1048576} MB, MP4 or WebM: its motion and framing stay, its look follows your words to the degree set below.`;
+}
+// The frames a model draws for a clip of this length (its own count for
+// the length, up to the most it makes), and the rate that plays them back
+// over the clip's own length.
+function clipFrames(seconds, spec) {
+  return framesFor(Math.min(spec.maxSeconds, Math.max(spec.minSeconds, seconds)), spec);
+}
+function clipFps(frames, seconds) {
+  return Math.min(30, Math.max(8, Math.round(frames / Math.max(0.1, seconds))));
+}
+// A clip's length, read by the browser; some WebM files say none until seeked.
+function clipDuration(file) {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const finish = (d) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(d) && d > 0 ? d : 0);
+    };
+    const timer = setTimeout(() => finish(0), 15000);
+    v.preload = "metadata";
+    v.muted = true;
+    v.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(v.duration) && v.duration > 0) finish(v.duration);
+      else {
+        v.addEventListener("durationchange", () => Number.isFinite(v.duration) && v.duration > 0 && finish(v.duration));
+        v.currentTime = 1e6;
+      }
+    });
+    v.addEventListener("error", () => finish(0));
+    v.src = url;
+  });
+}
 function cacheMachineTooOld() {
   const v = state.rental?.agentVersion;
   return v != null && v < CACHE_AGENT;
@@ -5927,7 +6053,7 @@ function wireLoras(box, t, onChange = () => {}) {
 }
 
 // Hands one job to the machine and returns its id.
-async function submitJob(agent, { repo, file, prompt, negative, quality, init = null, strength = null, video = false, addon = null, ipImage = null, xl = false, seed = null, lastInit = null, references = null, loras = null, finetune = null }, onLine = () => {}) {
+async function submitJob(agent, { repo, file, prompt, negative, quality, init = null, strength = null, video = false, addon = null, ipImage = null, xl = false, seed = null, lastInit = null, references = null, clip = null, region = null, loras = null, finetune = null }, onLine = () => {}) {
   const q = quality ?? { steps: 20, size: 512, cfg: 7, sampler: "euler_a", scheduler: "discrete" };
   // An add-on on an SDXL base draws at SDXL's size.
   const width = addon && xl ? 1024 : (q.width ?? q.size);
@@ -5951,7 +6077,13 @@ async function submitJob(agent, { repo, file, prompt, negative, quality, init = 
     body.init = init;
     body.strength = strength ?? 0.55;
   }
-  onLine(video ? `Asking the rented GPU for a ${q.frames}-frame clip at ${width} by ${height}, ${q.steps} steps` : `Asking the rented GPU for a ${width} by ${height} picture, ${q.steps} steps${init ? ", painting over the picture" : ""}`);
+  // A clip to edit, with how much to change it where the model repaints.
+  if (clip) {
+    body.video = clip;
+    if (strength != null) body.strength = strength;
+    if (region) body.region = region;
+  }
+  onLine(clip ? `Asking the rented GPU to edit the clip: ${q.frames} frames at ${width} by ${height}, ${q.steps} steps` : video ? `Asking the rented GPU for a ${q.frames}-frame clip at ${width} by ${height}, ${q.steps} steps` : `Asking the rented GPU for a ${width} by ${height} picture, ${q.steps} steps${init ? ", painting over the picture" : ""}`);
   const res = await fetch(`${agent}/jobs`, { method: "POST", headers: { "Content-Type": "application/json", ...agentHeaders() }, body: JSON.stringify(body) });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `the machine answered HTTP ${res.status}`);
   return (await res.json()).id;
@@ -7102,7 +7234,7 @@ function renderRental() {
       ${r.waitingForGpu ? `<div class="notice warn"><span>Waiting for the GPU on this machine's host to be free again: a stopped Vast.ai machine starts only on the host that holds its disk, and someone else has its card for now. It starts by itself once the card is free${r.podNote ? ` (Vast.ai: ${esc(r.podNote)})` : ""}.</span> <button class="ghost" id="rent-replace-wait">Replace the machine</button></div>` : ""}
       <p class="muted small">${esc(idle)} ${r.images === false ? "This machine runs chat models only: the full machine image was not available when it was rented. Delete it and rent again for image models once it is." : "Chat and image models are downloaded to it and run there; speech models stay on your computer."}${esc(trouble)}</p>
       ${(r.provider === "vast" ? state.vastKey : state.runpodKey) ? "" : `<div class="notice bad">The ${place} key is gone while this machine is rented: Stop and Delete need it. Enter the key of the account that rented it above. <button class="ghost" id="rent-key-focus">Enter the key</button> It still stops by itself after ${r.idleMinutes || 1440} minutes without use${r.maxSpend ? ` or at ${money(r.maxSpend)}` : ""}.</div>`}
-      ${older ? `<div class="notice warn">This machine runs an older HuggingFound image (version ${r.agentVersion} of ${r.agentCurrent}). What was added since${r.agentVersion < 2 ? ", folder-layout models" : ""}${r.agentVersion < 3 ? ", the FLUX, Qwen-Image and video families" : ""}${r.agentVersion < 4 ? ", add-ons" : ""}${r.agentVersion < 9 ? ", MiniMax-H3 clips with sound" : ""}${r.agentVersion < 10 ? ", MiniMax-H3 on both cards of a two-card machine instead of swapping" : ""}${r.agentVersion < 11 ? ", fixes to one shot of a clip joined with the other shots kept in this browser" : ""}${r.agentVersion < 12 ? ", LTX-2.5 clips with sound" : ""}${r.agentVersion < 16 ? ", LTX-2.5 with its parts staged through the card and its memory accounted for" : ""}${r.agentVersion < 17 ? ", LoRAs on MiniMax-H3 such as the 360 orbit" : ""}${r.agentVersion < 18 ? ", a true reading of the disk's room" : ""}${r.agentVersion < 19 ? ", the library LoRAs are set with" : ""}${r.agentVersion < 20 ? ", clips from reference pictures on MiniMax-H3" : ""}${r.agentVersion < 21 ? ", a disk grown after the rent read at its new size" : ""}${r.agentVersion < 22 ? ", the disk's use counted once" : ""}${r.agentVersion < 23 ? ", freeing a chat model held up by an earlier reply" : ""}${r.agentVersion < 30 ? ", fp8 weights kept off a model that takes turns on the card (where every clip failed)" : ""}${r.agentVersion < 31 ? ", pass skipping on MiniMax-H3 (where every clip failed with the switch on)" : ""}${r.agentVersion < 32 ? ", a picture animated on Wan 2.2's 5B model (where every clip given one failed)" : ""}${r.agentVersion < 33 ? ", Wan's text encoder off the card during the passes (where a 720p clip ran out of memory) and MiniMax-H3 LoRAs that reach the projections outside the block stack (which were refused)" : ""}, needs a fresh machine. Chat and single-file image models still work on this one. <button class="primary" id="rent-replace-old">Replace the machine</button></div>` : ""}
+      ${older ? `<div class="notice warn">This machine runs an older HuggingFound image (version ${r.agentVersion} of ${r.agentCurrent}). What was added since${r.agentVersion < 2 ? ", folder-layout models" : ""}${r.agentVersion < 3 ? ", the FLUX, Qwen-Image and video families" : ""}${r.agentVersion < 4 ? ", add-ons" : ""}${r.agentVersion < 9 ? ", MiniMax-H3 clips with sound" : ""}${r.agentVersion < 10 ? ", MiniMax-H3 on both cards of a two-card machine instead of swapping" : ""}${r.agentVersion < 11 ? ", fixes to one shot of a clip joined with the other shots kept in this browser" : ""}${r.agentVersion < 12 ? ", LTX-2.5 clips with sound" : ""}${r.agentVersion < 16 ? ", LTX-2.5 with its parts staged through the card and its memory accounted for" : ""}${r.agentVersion < 17 ? ", LoRAs on MiniMax-H3 such as the 360 orbit" : ""}${r.agentVersion < 18 ? ", a true reading of the disk's room" : ""}${r.agentVersion < 19 ? ", the library LoRAs are set with" : ""}${r.agentVersion < 20 ? ", clips from reference pictures on MiniMax-H3" : ""}${r.agentVersion < 21 ? ", a disk grown after the rent read at its new size" : ""}${r.agentVersion < 22 ? ", the disk's use counted once" : ""}${r.agentVersion < 23 ? ", freeing a chat model held up by an earlier reply" : ""}${r.agentVersion < 30 ? ", fp8 weights kept off a model that takes turns on the card (where every clip failed)" : ""}${r.agentVersion < 31 ? ", pass skipping on MiniMax-H3 (where every clip failed with the switch on)" : ""}${r.agentVersion < 32 ? ", a picture animated on Wan 2.2's 5B model (where every clip given one failed)" : ""}${r.agentVersion < 33 ? ", Wan's text encoder off the card during the passes (where a 720p clip ran out of memory) and MiniMax-H3 LoRAs that reach the projections outside the block stack (which were refused)" : ""}${r.agentVersion < 34 ? ", clips edited: changed from an instruction on Lucy Edit Dev, repainted from a description on Wan 2.1 and Wan 2.2's 5B model, the change kept to a named part" : ""}, needs a fresh machine. Chat and single-file image models still work on this one. <button class="primary" id="rent-replace-old">Replace the machine</button></div>` : ""}
       ${state.rentError ? `<div class="notice ${state.rentError.noGpu ? "warn" : "bad"}">${esc(state.rentError.message)}${state.rentError.retrying ? ` <b>Start is asked again every minute for ${Math.max(1, Math.ceil((startRetry.until - Date.now()) / 60e3))} more minutes${startRetry.tries ? ` (${startRetry.tries} so far)` : ""}; this can be left as it is.</b>` : state.rentError.noGpu && state.rentError.action === "start" ? " Start was asked again every minute for half an hour without luck." : ""}${state.rentError.noGpu ? ` <button class="primary" id="rent-replace">Replace the machine</button>${state.rentError.retrying ? `<button class="ghost" id="rent-stop-retry">Stop asking</button>` : ""}` : ""}</div>` : ""}
       <div class="actions">
         ${running ? `<button class="ghost" id="rent-stop">Stop</button>` : ""}
@@ -7660,34 +7792,34 @@ function forgetPending(repo, id) {
 // or the page keeps it; a picked file cannot be kept, only its name.
 function queueItems(repo) {
   try {
-    return JSON.parse(localStorage.getItem(`queue:${repo}`) || "[]").map((item) => ({ ...item, startFile: null, refFiles: [] }));
+    return JSON.parse(localStorage.getItem(`queue:${repo}`) || "[]").map((item) => ({ ...item, startFile: null, refFiles: [], clipFile: null }));
   } catch {
     return [];
   }
 }
 function rememberQueue(repo, items) {
   try {
-    localStorage.setItem(`queue:${repo}`, JSON.stringify(items.map(({ startFile, refFiles, ...rest }) => ({ ...rest, startName: startFile?.name ?? rest.startName ?? null, refCount: refFiles?.length || rest.refCount || 0 }))));
+    localStorage.setItem(`queue:${repo}`, JSON.stringify(items.map(({ startFile, refFiles, clipFile, ...rest }) => ({ ...rest, startName: startFile?.name ?? rest.startName ?? null, refCount: refFiles?.length || rest.refCount || 0, clipName: clipFile?.name ?? rest.clipName ?? null }))));
   } catch {
     // no storage
   }
   // The pictures themselves, in this browser's store, by the request's id.
-  for (const it of items) if (it.id && (it.startFile || it.refFiles?.length) && !it.picturesKept) {
+  for (const it of items) if (it.id && (it.startFile || it.refFiles?.length || it.clipFile) && !it.picturesKept) {
     it.picturesKept = true;
-    savePictures(it.id, it.startFile ?? null, it.refFiles ?? []).catch(() => (it.picturesKept = false));
+    savePictures(it.id, it.startFile ?? null, it.refFiles ?? [], it.clipFile ?? null).catch(() => (it.picturesKept = false));
   }
 }
 // Pictures picked for a queued request, kept apart from the request's
 // words in the browser's database, so a reload loses none of them.
-function savePictures(id, start, refs) {
+function savePictures(id, start, refs, clip = null) {
   const pack = (f) => ({ name: f.name, type: f.type, blob: f });
-  return keptOp("readwrite", (s) => s.put({ id, start: start ? pack(start) : null, refs: refs.map(pack) }), "pictures");
+  return keptOp("readwrite", (s) => s.put({ id, start: start ? pack(start) : null, refs: refs.map(pack), clip: clip ? pack(clip) : null }), "pictures");
 }
 async function loadPictures(id) {
   const row = await keptOp("readonly", (s) => s.get(id), "pictures");
   if (!row) return null;
   const unpack = (p) => new File([p.blob], p.name, { type: p.type });
-  return { start: row.start ? unpack(row.start) : null, refs: (row.refs ?? []).map(unpack) };
+  return { start: row.start ? unpack(row.start) : null, refs: (row.refs ?? []).map(unpack), clip: row.clip ? unpack(row.clip) : null };
 }
 function forgetPictures(id) {
   return keptOp("readwrite", (s) => s.delete(id), "pictures").catch(() => {});
@@ -7696,7 +7828,7 @@ function forgetPictures(id) {
 // What a result is, in a line: what it answers, the words asked, what
 // Claude expanded them into, and the settings.
 function captionText(e) {
-  return [e.replyTo ? `In reply to an earlier ${e.kind === "video" ? "clip" : "picture"} ("${e.replyTo.text}")` : "", e.fix ? `${e.fix.scene ? "shot" : "piece"}${e.fix.redo.length === 1 ? "" : "s"} ${listText(e.fix.redo)} made again for it, the rest kept` : "", e.continues ? `Continues an earlier clip ("${e.continues.text}")` : "", e.refs ? `from ${e.refs} reference picture${e.refs === 1 ? "" : "s"}` : "", e.prompt, e.expanded ? `expanded by Claude${e.expandedEdited ? " and edited" : ""}: ${e.expanded}` : "", e.shots ? `a scene of ${e.shots.length} shots laid out by Claude${e.shotsEdited ? " and edited" : ""}: ${e.shots.map((s, i) => `${i + 1} (${Number(s.seconds).toFixed(1)} s) ${s.text}${s.negative ? ` (avoiding ${s.negative})` : ""}`).join(" / ")}` : "", e.settings ?? ""].filter(Boolean).join(" · ");
+  return [e.replyTo ? `In reply to an earlier ${e.kind === "video" ? "clip" : "picture"} ("${e.replyTo.text}")` : "", e.fix ? `${e.fix.scene ? "shot" : "piece"}${e.fix.redo.length === 1 ? "" : "s"} ${listText(e.fix.redo)} made again for it, the rest kept` : "", e.continues ? `Continues an earlier clip ("${e.continues.text}")` : "", e.refs ? `from ${e.refs} reference picture${e.refs === 1 ? "" : "s"}` : "", e.clip ? `editing the clip ${e.clip}${e.region ? `, only ${e.region}` : ""}` : "", e.prompt, e.expanded ? `expanded by Claude${e.expandedEdited ? " and edited" : ""}: ${e.expanded}` : "", e.shots ? `a scene of ${e.shots.length} shots laid out by Claude${e.shotsEdited ? " and edited" : ""}: ${e.shots.map((s, i) => `${i + 1} (${Number(s.seconds).toFixed(1)} s) ${s.text}${s.negative ? ` (avoiding ${s.negative})` : ""}`).join(" / ")}` : "", e.settings ?? ""].filter(Boolean).join(" · ");
 }
 
 // The settings of a result kept before they were kept with it, read back
@@ -7832,6 +7964,18 @@ function joinAvoid(...lists) {
 // A clip's length in seconds from its settings, for Claude to write only
 // as much action as the clip has time for.
 const clipSeconds = (q) => (q?.frames && q?.fps ? Math.round((q.frames / q.fps) * 10) / 10 : null);
+// What is in a reference picture, in Claude's words, for a model that takes
+// no pictures of its own: who or what to put into the clip.
+async function describePicture(file) {
+  if (file.size > 5 * 1048576) return { text: "", why: "larger than 5 MB" };
+  let image;
+  try {
+    image = { media_type: file.type || "image/png", data: (await readAsDataUrl(file)).split(",")[1] };
+  } catch (err) {
+    return { text: "", why: err.message };
+  }
+  return claudeText({ kind: "prompt", mode: "describe", image });
+}
 async function expandWords(prompt, clip, model, negative, image = null, seconds = null, loras = null) {
   const got = await claudeText({ kind: "prompt", mode: "expand", clip, model, prompt, negative, ...(clip && seconds ? { seconds } : {}), ...(image ? { image } : {}), ...(loras?.length ? { loras } : {}) });
   if (got.text && got.text.length <= prompt.length) return { text: "", why: "Claude's description was no longer than yours" };

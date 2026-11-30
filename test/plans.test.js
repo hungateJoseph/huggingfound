@@ -136,6 +136,14 @@ test("a diffusers family runs on a rented GPU only: the plan asks for one, then 
   // A video family gets clip presets and a video try box.
   const wan = { ...summarize({ id: "Wan-AI/Wan2.2-TI2V-5B-Diffusers", pipeline_tag: "text-to-video", library_name: "diffusers", tags: ["diffusers"] }), files: [{ name: "model_index.json", gb: 0 }, { name: "transformer/diffusion_pytorch_model.safetensors", gb: 10 }] };
   const clip = buildPlan({ model: wan, files: wan.files, machine, detected: gpu, hasToken: false });
+  // A clip to edit: a Wan model of one transformer repaints one from a description; the A14B pair cannot yet; Lucy Edit Dev (Wan 2.2's 5B trained to edit) changes one from an instruction, takes no picture, and makes nothing from words alone.
+  assert.equal(clip.tryWith.clip, "strength");
+  const a14b = { ...summarize({ id: "Wan-AI/Wan2.2-I2V-A14B-Diffusers", pipeline_tag: "image-to-video", library_name: "diffusers", tags: ["diffusers"] }), files: wan.files };
+  assert.equal(buildPlan({ model: a14b, files: a14b.files, machine, detected: gpu, hasToken: false }).tryWith.clip, undefined);
+  const lucy = { ...summarize({ id: "decart-ai/Lucy-Edit-Dev", pipeline_tag: "video-to-video", library_name: "diffusers", tags: ["diffusers", "video-to-video"] }), files: wan.files };
+  const edit = buildPlan({ model: lucy, files: lucy.files, machine, detected: gpu, hasToken: false });
+  assert.deepEqual([edit.runnable, edit.tryWith.kind, edit.tryWith.clip, edit.tryWith.startPicture, edit.video.fps, edit.video.maxSeconds, edit.video.frameStep, edit.video.cfg, edit.video.levels.high.expand, framesFor(3, edit.video), framesFor(10, edit.video), edit.qualities.max.frames], [true, "video", "instruction", undefined, 24, 3.4, 4, 5, undefined, 73, 81, 81]);
+  assert.match(edit.speed.text, /^Changes a clip of up to ten seconds that you give it/);
   assert.equal(clip.tryWith.kind, "video");
   assert.deepEqual([clip.qualities.default.frames, clip.qualities.default.width, clip.qualities.default.height], [49, 832, 480]);
   // MiniMax-H3 makes 5 to 15 seconds with sound at 24 fps, 17n + 5 frames on multiples of 32.

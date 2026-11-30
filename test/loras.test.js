@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { startStubHub } from "./stub-hub.js";
-import { civitaiFiles, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, familyOf, hubRecipe, modelsFor, parseLink, sameFamily, sampleSettings } from "../src/loras.js";
+import { civitaiFiles, civitaiNames, civitaiRecipe, createLoraFinder, CIVITAI_DOWNLOAD, creatorNotes, familyOf, hubRecipe, modelsFor, parseLink, sameFamily, sampleSettings } from "../src/loras.js";
 import { pullAddonOnAgent } from "../src/runners.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-loras-"));
@@ -154,14 +154,14 @@ test("a pasted link: a PromptHero model page reads as the Civitai model it copie
     assert.deepEqual(err.madeFor, { base: "MiniMax H3", models: ["MiniMaxAI/MiniMax-H3"] });
     return true;
   });
-  await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/13"), /was made for Wan Video 2\.2 TI2V-5B, not MiniMax-H3; on this site that is Wan2\.2-TI2V-5B-Diffusers, or another of its generation \(Wan2\.2-T2V-A14B-Diffusers, Wan2\.2-I2V-A14B-Diffusers\): open it and paste the link there/);
+  await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/13"), /was made for Wan Video 2\.2 TI2V-5B, not MiniMax-H3; on this site that is Wan2\.2-TI2V-5B-Diffusers, or another of its generation \(Wan2\.2-T2V-A14B-Diffusers, Wan2\.2-I2V-A14B-Diffusers, Lucy-Edit-Dev\): open it and paste the link there/);
   await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://civitai.com/models/14"), (err) => {
-    assert.deepEqual(err.madeFor, { base: "Wan Video 2.2 I2V-A14B", models: ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers"] }, "Civitai's name for the I2V model is the Hub's -Diffusers repository, first");
+    assert.deepEqual(err.madeFor, { base: "Wan Video 2.2 I2V-A14B", models: ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "decart-ai/Lucy-Edit-Dev"] }, "Civitai's name for the I2V model is the Hub's -Diffusers repository, first; Lucy Edit, built on the 5B, last");
     return true;
   });
   assert.equal((await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://civitai.com/models/14")).files[0].file, "v104_f1005.safetensors", "a LoRA for the I2V-A14B fits the 5B, the same generation");
-  assert.deepEqual(modelsFor("Wan-AI/Wan2.2-I2V-A14B"), ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers"], "a Hub base named without -Diffusers is that repository");
-  assert.deepEqual(modelsFor("someone/Wan2.2-Fun-5B"), ["someone/Wan2.2-Fun-5B", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "Wan-AI/Wan2.2-I2V-A14B-Diffusers"], "a family member the site has no Civitai name for comes first under its own name");
+  assert.deepEqual(modelsFor("Wan-AI/Wan2.2-I2V-A14B"), ["Wan-AI/Wan2.2-I2V-A14B-Diffusers", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "decart-ai/Lucy-Edit-Dev"], "a Hub base named without -Diffusers is that repository");
+  assert.deepEqual(modelsFor("someone/Wan2.2-Fun-5B"), ["someone/Wan2.2-Fun-5B", "Wan-AI/Wan2.2-TI2V-5B-Diffusers", "Wan-AI/Wan2.2-T2V-A14B-Diffusers", "Wan-AI/Wan2.2-I2V-A14B-Diffusers", "decart-ai/Lucy-Edit-Dev"], "a family member the site has no Civitai name for comes first under its own name");
   assert.deepEqual(modelsFor("black-forest-labs/FLUX.1-dev"), [], "a family the machine applies no LoRAs to");
   // The same generation is close enough: Civitai's "Wan Video 2.2 TI2V-5B" is the Hub's Wan2.2-TI2V-5B-Diffusers, and a LoRA for a Wan 2.2 model fits the others of that generation.
   const wanLink = await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://civitai.com/models/13");
@@ -175,6 +175,12 @@ test("a pasted link: a PromptHero model page reads as the Civitai model it copie
   await assert.rejects(finder.fromLink("MiniMaxAI/MiniMax-H3", "https://prompthero.com/ai-models/gone-99999-download"), /Civitai has no model 99999 \(the number in the PromptHero link\)/);
   const hf = await finder.fromLink("Wan-AI/Wan2.2-TI2V-5B-Diffusers", "https://huggingface.co/motionlab/Wan-TI2V-Motion-LoRA");
   assert.deepEqual([hf.id, hf.kind, hf.files.map((f) => f.file)], ["motionlab/Wan-TI2V-Motion-LoRA", "lora", ["wan_motion_v1.safetensors"]]);
+  // Lucy Edit Dev is Wan 2.2's 5B model trained to edit: it takes that model's LoRAs, searched under the same names on both sites.
+  assert.deepEqual(civitaiNames("decart-ai/Lucy-Edit-Dev"), civitaiNames("Wan-AI/Wan2.2-TI2V-5B-Diffusers"));
+  assert.equal((await finder.fromLink("decart-ai/Lucy-Edit-Dev", "https://civitai.com/models/13")).id, "civitai/13");
+  assert.equal((await finder.fromLink("decart-ai/Lucy-Edit-Dev", "https://huggingface.co/motionlab/Wan-TI2V-Motion-LoRA")).id, "motionlab/Wan-TI2V-Motion-LoRA");
+  assert.ok(modelsFor("Wan Video 2.2 TI2V-5B").includes("decart-ai/Lucy-Edit-Dev"), "named among the models that take a Wan 2.2 LoRA");
+  assert.ok((await finder.find("decart-ai/Lucy-Edit-Dev")).items.some((i) => i.id === "motionlab/Wan-TI2V-Motion-LoRA"), "the Hub is asked under the model it is built on");
   // Through the site.
   const res = await fetch(`${base}/api/loras/link?base=MiniMaxAI/MiniMax-H3&url=${encodeURIComponent("https://prompthero.com/ai-models/minimax-h3-nsfw-unlocked-2925727-download")}`);
   assert.equal((await res.json()).item.id, "civitai/2925727");
