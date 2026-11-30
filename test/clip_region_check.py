@@ -55,6 +55,10 @@ def main():
     assert inside > 0.6 and outside < 0.15, (inside, outside)
     results["mask"] = {"inside": round(float(inside), 3), "outside": round(float(outside), 3), "note": notes[-1]}
     assert "the change kept to \"a red square\": found in 9 of 9 frames" in notes[-1], notes[-1]
+    assert "kept out of it" not in notes[-1], "nothing of a face or hair to keep out of a square"
+    # Asked to keep the part itself out: next to nothing is left of the mask.
+    kept = worker.region_masks(pics, "a red square", keep=("a red square",))
+    assert all(k.mean() < m.mean() * 0.5 for k, m in zip(kept, masks)), "keeping the part itself out leaves next to nothing"
     # An edit everywhere, kept to the square: the field stays grey.
     edited = [Image.fromarray(np.full((H, W, 3), (30, 30, 220), dtype=np.uint8))] * N
     kept = worker.keep_outside(edited, pics, masks)

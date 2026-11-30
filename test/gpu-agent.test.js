@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import { startStubHub } from "./stub-hub.js";
+import { SPLIT_MODEL, startStubHub } from "./stub-hub.js";
 
 // The agent that runs on a rented GPU: it downloads image models onto the
 // machine, loads one into sd-server (a fake here) and makes pictures for
@@ -20,6 +20,9 @@ const sdLog = path.join(home, "sd-requests.log");
 const sdPort = 7900 + Math.floor(Math.random() * 1000);
 const ORIGIN = "https://huggingfound.test";
 const workerLog = path.join(home, "worker-requests.log");
+const fakeLlama = path.join(home, "llama-server");
+const llamaLog = path.join(home, "llama-requests.log");
+const llamaPort = 8900 + Math.floor(Math.random() * 1000);
 let stub;
 let agent;
 let base;
@@ -32,7 +35,10 @@ const ollamaPort = 20000 + Math.floor(Math.random() * 20000);
 const FILE = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf";
 
 before(async () => {
-  stub = await startStubHub();
+  stub = await startStubHub({ extraModels: [SPLIT_MODEL] });
+  // llama.cpp's server is played by a script that takes the same flags.
+  fs.writeFileSync(fakeLlama, `#!/bin/sh\nexec "${process.execPath}" "${path.join(here, "fake-llama-server.js")}" "$@"\n`);
+  fs.chmodSync(fakeLlama, 0o755);
   civitai = http.createServer((req, res) => {
     civitaiAsked.push({ url: req.url, auth: req.headers.authorization ?? null });
     if (req.headers.authorization !== "Bearer civitai-key") {
@@ -56,7 +62,7 @@ before(async () => {
   fs.writeFileSync(path.join(modelsDir, "x", "y", "unet", "stale.safetensors.part"), "half");
   agent = spawn(process.execPath, [path.join(here, "..", "gpu", "agent.js")], {
     // The Python side is played by a Node script that speaks the same protocol.
-    env: { ...process.env, HF_OLLAMA_BIN: fakeOllama, OLLAMA_HOST: `127.0.0.1:${ollamaPort}`, HF_AGENT_PORT: "0", HF_AGENT_HOST: "127.0.0.1", HF_MODELS_DIR: modelsDir, SD_SERVER: fake, SD_PORT: String(sdPort), HF_HUB: stub.base, HF_ORIGINS: `${ORIGIN},http://localhost:*`, HF_AGENT_TOKEN: SECRET, FAKE_SD_LOG: sdLog, HF_CHUNK_BYTES: "16384", HF_CHUNK_STREAMS: "3", HF_PYTHON: process.execPath, HF_WORKER: path.join(here, "fake-worker.js"), FAKE_WORKER_LOG: workerLog, HF_FFMPEG: path.join(here, "fake-ffmpeg.js"), HF_DISK_GB: "50", HF_TUNNEL_DIR: path.join(home, "tunnels"), HF_CIVITAI_ORIGIN: `http://127.0.0.1:${civitai.address().port}` },
+    env: { ...process.env, LLAMA_SERVER: fakeLlama, LLAMA_PORT: String(llamaPort), FAKE_LLAMA_LOG: llamaLog, HF_LLAMA_POLL_MS: "50", HF_OLLAMA_BIN: fakeOllama, OLLAMA_HOST: `127.0.0.1:${ollamaPort}`, HF_AGENT_PORT: "0", HF_AGENT_HOST: "127.0.0.1", HF_MODELS_DIR: modelsDir, SD_SERVER: fake, SD_PORT: String(sdPort), HF_HUB: stub.base, HF_ORIGINS: `${ORIGIN},http://localhost:*`, HF_AGENT_TOKEN: SECRET, FAKE_SD_LOG: sdLog, HF_CHUNK_BYTES: "16384", HF_CHUNK_STREAMS: "3", HF_PYTHON: process.execPath, HF_WORKER: path.join(here, "fake-worker.js"), FAKE_WORKER_LOG: workerLog, HF_FFMPEG: path.join(here, "fake-ffmpeg.js"), HF_DISK_GB: "50", HF_TUNNEL_DIR: path.join(home, "tunnels"), HF_CIVITAI_ORIGIN: `http://127.0.0.1:${civitai.address().port}` },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let errors = "";
@@ -117,7 +123,7 @@ test("it answers health, and only the allowed origins may call it from a page", 
   delete h.diskFreeGb;
   delete h.diskTotalGb;
   delete h.diskUsedGb;
-  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "34", sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
+  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "35", llamaOk: true, llama: null, sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
   // On Vast.ai the Cloudflare tunnels' addresses are read from their logs
   // and said on /health: the latest each, since a dropped tunnel comes back
   // with a new one.
@@ -592,16 +598,16 @@ test("removing a model unloads it and frees the disk", async () => {
 
 test("the machine reports on itself: what it runs, holds, has loaded and how its failures went, with a journal on its disk", async () => {
   const d = await (await get("/diagnostics")).json();
-  assert.equal(d.version, "34");
+  assert.equal(d.version, "35");
   assert.ok(d.agentUptimeSeconds >= 0);
   assert.deepEqual([d.env.HF_DISK_GB, typeof d.disk.totalGb, Array.isArray(d.models), Array.isArray(d.failures), typeof d.journal], ["50", "number", true, true, "string"]);
-  assert.match(d.journal, /agent 34 started: disk 50 GB/);
+  assert.match(d.journal, /agent 35 started: disk 50 GB/);
   assert.match(d.journal, /job .* done|failed/, "jobs from the tests before are in it");
   assert.ok(d.failures.length > 0, "the failed jobs of the tests before are remembered");
   for (const k of ["at", "error", "jobId", "kind", "trace", "what"]) assert.ok(k in d.failures[0], `a failure carries ${k}`);
   assert.equal(typeof d.ollamaLog, "string", "Ollama's log is in the report");
   const text = await (await get("/journal?lines=50")).text();
-  assert.match(text, /agent 34 started/);
+  assert.match(text, /agent 35 started/);
   assert.ok(fs.existsSync(path.join(modelsDir, "..", "journal.log")), "the journal lives on the disk beside the models");
 });
 
@@ -664,3 +670,67 @@ test("an add-on from Civitai is fetched from its download address with the Civit
   assert.deepEqual(load.adapters, [{ kind: "transformer", path: ft }, { kind: "lora", path: kept, scale: 0.7 }]);
 });
 
+
+test("a chat model in numbered parts is fetched whole, listed as one model, and answered by llama.cpp's server in Ollama's lines", async () => {
+  const repo = SPLIT_MODEL.id;
+  const stem = "DeepSeek-V4-Flash-0731-UD-Q4_K_XL";
+  const parts = [1, 2, 3].map((n) => `UD-Q4_K_XL/${stem}-0000${n}-of-00003.gguf`);
+  const first = `${stem}-00001-of-00003.gguf`;
+  const name = `hf.co/${repo}:Q4_K_XL`;
+  const chat = async (body) => (await (await post("/chat", { b64: Buffer.from(JSON.stringify(body)).toString("base64") })).text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => Object.keys(l).length);
+  const llamaLines = () => (fs.existsSync(llamaLog) ? fs.readFileSync(llamaLog, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+  // Only one whole set is taken: a part missing, a stray file or a path out of the folder is refused.
+  assert.equal((await post("/download-split", { repo, files: parts.slice(0, 2) })).status, 400, "a part missing");
+  assert.equal((await post("/download-split", { repo, files: [...parts.slice(0, 2), "UD-Q4_K_XL/other.gguf"] })).status, 400, "a file that is no part");
+  assert.equal((await post("/download-split", { repo, files: parts.map((p) => `../${p}`) })).status, 400, "a path out of the folder");
+  // Before the parts are here the name is Ollama's to answer, not llama.cpp's.
+  assert.equal((await (await get("/health")).json()).llamaOk, true);
+  const started = await (await post("/download-split", { repo, files: parts, detach: true })).json();
+  // The same download asked for again joins the one going.
+  const again = await (await post("/download-split", { repo, files: parts, detach: true })).json();
+  assert.ok(again.id === started.id || again.status, "one download, not two");
+  let task;
+  for (let i = 0; i < 200; i++) {
+    task = await (await get(`/downloads/${started.id}`)).json();
+    if (task.status !== "running") break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(task.status, "done", JSON.stringify(task));
+  assert.ok(task.lines.some((l) => /^file 2 of 3: /.test(l.status ?? "")), "each part is named as it comes");
+  // The parts sit side by side under their own names, and are one model in the list.
+  for (const n of [1, 2, 3]) assert.ok(fs.existsSync(path.join(modelsDir, ...repo.split("/"), `${stem}-0000${n}-of-00003.gguf`)));
+  const listed = (await (await get("/models")).json()).models.filter((m) => m.repo === repo);
+  assert.deepEqual(listed.map((m) => [m.file, m.engine, m.parts]), [[first, "llama", 3]]);
+  // The chat: Ollama's request in, llama.cpp's events out as Ollama's lines, thinking apart from the answer.
+  const lines = await chat({ model: name, messages: [{ role: "system", content: "be brief" }, { role: "user", content: "hi" }], think: true, options: { num_predict: 500, temperature: 0.5 } });
+  assert.deepEqual(lines.map((l) => [l.message?.thinking ?? "", l.message?.content ?? "", l.done]), [["let me see", "", false], ["", "Hel", false], ["", "lo", false], ["", "", true]]);
+  assert.deepEqual([lines.at(-1).done_reason, lines.at(-1).eval_count, lines.at(-1).eval_duration, lines.at(-1).model], ["stop", 2, 40e6, name]);
+  const boot = llamaLines().find((l) => l.started).started;
+  assert.equal(boot[boot.indexOf("-m") + 1], path.join(modelsDir, ...repo.split("/"), first), "loaded from the first part");
+  assert.deepEqual([boot[boot.indexOf("-ngl") + 1], boot[boot.indexOf("-c") + 1], boot[boot.indexOf("--host") + 1]], ["all", "32768", "127.0.0.1"], "every layer on the cards, answering this machine only");
+  const asked = llamaLines().find((l) => l.chat).chat;
+  assert.deepEqual([asked.messages.length, asked.stream, asked.max_tokens, asked.temperature, asked.reasoning_effort], [2, true, 500, 0.5, undefined]);
+  const h = await (await get("/health")).json();
+  assert.deepEqual(h.llama, { file: `${repo}/${first}`, ready: true, ctx: 32768 });
+  // Thinking off is said llama.cpp's way; the length limit reached is said Ollama's way; the model stays loaded.
+  const quick = await chat({ model: name, messages: [{ role: "user", content: "hi" }], think: false, options: { num_predict: 2 } });
+  assert.deepEqual([quick.some((l) => l.message?.thinking), quick.at(-1).done_reason], [false, "length"]);
+  assert.equal(llamaLines().filter((l) => l.started).length, 1, "no second load");
+  // A wider window than the one loaded reloads the model once, with it.
+  await chat({ model: name, messages: [{ role: "user", content: "hi" }], options: { num_ctx: 100000 } });
+  const boots = llamaLines().filter((l) => l.started);
+  assert.deepEqual([boots.length, boots[1].started[boots[1].started.indexOf("-c") + 1]], [2, "100000"]);
+  // llama.cpp's refusal, and a reply cut off midway, each come as a line of their own.
+  assert.match((await chat({ model: name, messages: [{ role: "user", content: "too-long" }] })).at(-1).error, /exceeds the available context size/);
+  assert.match((await chat({ model: name, messages: [{ role: "user", content: "cut-me-off" }] })).at(-1).error, /^The model's reply ended early/);
+  // A chat for one of Ollama's models gives the cards back.
+  await chat({ model: "m", messages: [{ role: "user", content: "hi" }] });
+  assert.equal((await (await get("/health")).json()).llama, null);
+  // Removing the first part removes the set.
+  assert.equal((await del("/models", { repo, file: first })).status, 200);
+  assert.deepEqual(fs.existsSync(path.join(modelsDir, ...repo.split("/"))) ? fs.readdirSync(path.join(modelsDir, ...repo.split("/"))) : [], []);
+  assert.equal((await del("/models", { repo, file: first })).status, 404);
+  // With the parts gone the name is Ollama's again.
+  const gone = await chat({ model: name, messages: [{ role: "user", content: "hi" }] });
+  assert.equal(gone[0].got?.model, name, "carried to Ollama as any other model");
+});

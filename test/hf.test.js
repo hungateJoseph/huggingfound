@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { chooseFile, createHub, diffusersFolder, quantTag, repoFiles, summarize } from "../src/hf.js";
+import { chooseFile, createHub, diffusersFolder, quantTag, repoFiles, splitSets, summarize } from "../src/hf.js";
 import { FILES, MODELS, startStubHub } from "./stub-hub.js";
 
 let stub;
@@ -59,6 +59,25 @@ test("chooseFile prefers Q4_K_M for Ollama and skips the vision projector", () =
   const gemma = FILES["unsloth/gemma-3-4b-it-GGUF"].map((f) => ({ name: f.rfilename, gb: 1 }));
   assert.equal(chooseFile(gemma, "ollama").name, "gemma-3-4b-it-Q4_K_M.gguf");
   assert.equal(chooseFile([{ name: "README.md" }], "ollama"), null);
+});
+
+test("a chat model in numbered parts is one choice: the whole 4-bit set, never one part or the draft module", () => {
+  const files = FILES["unsloth/DeepSeek-V4-Flash-0731-GGUF"].map((f) => ({ name: f.rfilename, gb: f.size / 1024 ** 3 }));
+  const pick = chooseFile(files, "ollama");
+  assert.equal(pick.split, true);
+  assert.equal(pick.name, "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf", "named by its first part");
+  assert.deepEqual(pick.parts.map((p) => p.slice(-19)), ["00001-of-00003.gguf", "00002-of-00003.gguf", "00003-of-00003.gguf"]);
+  assert.equal(pick.gb.toFixed(1), "144.4", "the parts weighed together");
+  assert.equal(quantTag(pick.name), "Q4_K_XL");
+  assert.equal(quantTag("model-Q4_K_M.gguf"), "Q4_K_M", "a single file as before");
+  // A set with a part missing is no model; what is left is the whole one.
+  const holed = files.filter((f) => !/Q4_K_XL-00002/.test(f.name));
+  assert.deepEqual(splitSets(holed).map((s) => quantTag(s.name)), ["IQ2_XXS"]);
+  assert.equal(quantTag(chooseFile(holed, "ollama").name), "IQ2_XXS");
+  // A single file is still taken before a set of the same quantization.
+  assert.equal(chooseFile([...files, { name: "DeepSeek-V4-Flash-0731-Q4_K_M.gguf", gb: 150 }], "ollama").split, undefined);
+  // The draft module alone is not a chat model.
+  assert.equal(chooseFile([{ name: "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf", gb: 10 }], "ollama"), null);
 });
 
 test("chooseFile keeps image models at 8 bits and accepts a single safetensors", () => {

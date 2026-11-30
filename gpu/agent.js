@@ -57,6 +57,17 @@ const HUB = process.env.HF_HUB || "https://huggingface.co";
 const PYTHON = process.env.HF_PYTHON || "/opt/huggingfound/py/bin/python3";
 const WORKER = process.env.HF_WORKER || path.join(path.dirname(fileURLToPath(import.meta.url)), "worker.py");
 const INDEX = "model_index.json";
+// llama.cpp's server, for chat models published as a GGUF in numbered
+// parts: Ollama is handed no such model by Hugging Face, and llama.cpp
+// loads the parts as one from the first.
+const LLAMA_SERVER = process.env.LLAMA_SERVER || "/opt/huggingfound/bin/llama-server";
+const LLAMA_PORT = Number(process.env.LLAMA_PORT || 7862);
+const LLAMA_URL = `http://127.0.0.1:${LLAMA_PORT}`;
+// The conversation window a split model is loaded with, and the most a
+// request may widen it to (the model reloads once when it does).
+const LLAMA_CTX = Number(process.env.HF_LLAMA_CTX) || 32768;
+const LLAMA_CTX_MAX = Number(process.env.HF_LLAMA_CTX_MAX) || 262144;
+const SPLIT_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
 // The machine's own idle watch. It counts picture jobs, downloads and
 // lease renewals from the site as activity; when none has come for the
 // idle time it exits, which stops the pod and its billing, with the disk
@@ -85,6 +96,7 @@ function idleWatch() {
   console.log(`No activity for ${Math.round(since / 60e3)} minutes and no lease from the site: stopping the machine to end the bill.`);
   stopServer();
   stopWorker();
+  stopLlama();
   stopAtVast().finally(() => process.exit(0));
 }
 // On Vast.ai the machine asks to be stopped, which ends the card's bill
@@ -115,7 +127,7 @@ function tunnels() {
 const ADDONS_DIR = process.env.HF_ADDONS_DIR || path.join(MODELS_DIR, "..", "addons");
 const ORIGINS = (process.env.HF_ORIGINS || process.env.OLLAMA_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
 const TOKEN = process.env.HF_AGENT_TOKEN || "";
-const VERSION = "34";
+const VERSION = "35";
 
 const REPO_RE = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
 const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
@@ -350,6 +362,7 @@ async function ensureWorkerLoaded(target, adapters = [], workflow = null, { fp8 
   const key = JSON.stringify([target, adapters, workflow, fp8, compile]);
   if (py.proc && py.dir && py.key === key) return;
   stopServer();
+  stopLlama();
   // fp8 weights are a way of loading (the model is loaded again to change
   // it); the compiled blocks are set or unset on the loaded model.
   const req = { op: "load", adapters, ...(workflow ? { workflow } : {}), ...(fp8 ? { fp8: true } : {}), ...(compile ? { compile: true } : {}) };
@@ -408,6 +421,8 @@ function ensureLoaded(file) {
   if (sd.proc && sd.file === file && sd.ready) return Promise.resolve();
   if (sd.loading && sd.file === file) return sd.loading;
   stopServer();
+  // A chat model held by llama.cpp's server gives the cards back too.
+  stopLlama();
   // The Python side gives the card back before sd-server takes it.
   const freed = unloadWorker().catch(() => {});
   sd.file = file;
@@ -700,16 +715,62 @@ function listModels() {
         out.push({ repo: `${owner}/${repo}`, file: INDEX, gb: folderSize(repoDir), engine: "diffusers", files: folderFiles(repoDir) });
         continue;
       }
-      for (const file of fs.readdirSync(repoDir)) {
+      const names = fs.readdirSync(repoDir);
+      for (const file of names) {
         if (file.endsWith(".part")) continue;
         const full = path.join(repoDir, file);
         // The parts of a folder-layout model are not models until merged.
         if (!fs.statSync(full).isFile()) continue;
+        // A chat model in numbered parts is one model, listed by its first
+        // part once every part is here; a set still coming is not listed.
+        const split = SPLIT_RE.exec(file);
+        if (split) {
+          if (Number(split[1]) !== 1) continue;
+          const parts = splitParts(repoDir, file);
+          if (parts) out.push({ repo: `${owner}/${repo}`, file, gb: parts.reduce((t, p) => t + fs.statSync(p).size, 0) / 1024 ** 3, engine: "llama", parts: parts.length });
+          continue;
+        }
         out.push({ repo: `${owner}/${repo}`, file, gb: fs.statSync(full).size / 1024 ** 3 });
       }
     }
   }
   return out;
+}
+
+// Every part of a split GGUF, from the name of any one of them, in order;
+// null while a part is missing.
+function splitNames(file) {
+  const m = SPLIT_RE.exec(file);
+  if (!m) return null;
+  const total = Number(m[2]);
+  if (!(total >= 1 && total <= 999)) return null;
+  const stem = file.slice(0, m.index);
+  return Array.from({ length: total }, (_, i) => `${stem}-${String(i + 1).padStart(5, "0")}-of-${m[2]}.gguf`);
+}
+function splitParts(repoDir, file) {
+  const names = splitNames(file);
+  if (!names) return null;
+  const paths = names.map((n) => path.join(repoDir, n));
+  return paths.every((p) => fs.existsSync(p)) ? paths : null;
+}
+
+// The split model a chat asks for, by the name Ollama would have used
+// (hf.co/owner/repo:QUANT): the first part of a whole set on this disk
+// whose name carries that quantization, or null for a model that is Ollama's.
+function splitModelFor(name) {
+  const m = /^hf\.co\/([\w.-]+\/[\w.-]+):([\w.-]+)$/i.exec(String(name ?? ""));
+  if (!m || !REPO_RE.test(m[1])) return null;
+  const repoDir = path.join(MODELS_DIR, ...m[1].split("/"));
+  if (!fs.existsSync(repoDir)) return null;
+  const want = m[2].toLowerCase();
+  for (const file of fs.readdirSync(repoDir).sort()) {
+    const split = SPLIT_RE.exec(file);
+    if (!split || Number(split[1]) !== 1) continue;
+    const quant = /[-.]((?:I?Q\d[_A-Z0-9]*)|F16|BF16)$/i.exec(file.slice(0, split.index));
+    if (quant?.[1].toLowerCase() !== want) continue;
+    if (splitParts(repoDir, file)) return { repo: m[1], file, path: path.join(repoDir, file) };
+  }
+  return null;
 }
 
 function folderFiles(dir, rel = "") {
@@ -1028,6 +1089,27 @@ async function downloadRepo(repo, files, token, write, gb = 0) {
   write({ status: "success" });
 }
 
+// A chat model published as a GGUF in numbered parts: every part is
+// fetched into the repository's folder under its own name, whatever
+// folder the repository keeps it in, so llama.cpp finds them side by side.
+async function downloadSplit(repo, files, token, write, gb = 0) {
+  const dest = (f) => modelFile(repo, f.split("/").pop());
+  const have = files.filter((f) => fs.existsSync(dest(f)));
+  if (have.length === files.length) {
+    write({ status: "already here" });
+    write({ status: "success" });
+    return;
+  }
+  const room = diskSpace();
+  if (gb && room && !have.length && room.freeGb < gb + 1) throw diskFull(gb, `the model's ${files.length} files`);
+  for (const [i, f] of files.entries()) {
+    if (fs.existsSync(dest(f))) continue;
+    write({ status: `file ${i + 1} of ${files.length}: ${f.split("/").pop()}` });
+    await download(repo, f, token, (line) => (line.status === "success" ? null : write({ ...line, file: f.split("/").pop() })), f.split("/").pop());
+  }
+  write({ status: "success" });
+}
+
 // An add-on's files, kept apart from the models.
 // A file from Civitai: its download address and only that, so a page cannot
 // send the machine off to fetch anything else with the person's token.
@@ -1123,6 +1205,232 @@ async function restartOllama() {
   return { ok: false, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
+// ---- llama.cpp's server -------------------------------------------------------------
+
+const llama = { proc: null, file: null, ctx: 0, ready: false, loading: null, tail: "" };
+let llamaCheck = null;
+function llamaInstalled() {
+  if (llamaCheck == null) llamaCheck = fs.existsSync(LLAMA_SERVER);
+  return llamaCheck;
+}
+
+function stopLlama() {
+  if (llama.proc) {
+    try {
+      llama.proc.kill();
+    } catch {
+      // already gone
+    }
+  }
+  llama.proc = null;
+  llama.file = null;
+  llama.ctx = 0;
+  llama.ready = false;
+  llama.loading = null;
+}
+
+// Whatever else holds the cards lets go first: the image server, the
+// Python worker's model, and the chat models Ollama keeps loaded.
+async function freeCardsForLlama() {
+  stopServer();
+  await unloadWorker().catch(() => forgetWorkerModel());
+  try {
+    const ps = await (await fetch(`${OLLAMA_URL}/api/ps`, { signal: AbortSignal.timeout(3000) })).json();
+    for (const m of ps.models ?? []) {
+      await fetch(`${OLLAMA_URL}/api/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: m.name, keep_alive: 0 }), signal: AbortSignal.timeout(15000) }).catch(() => {});
+    }
+  } catch {
+    // Ollama not answering holds nothing
+  }
+}
+
+// Loads a split model into llama-server from its first part, every layer
+// on the cards, with one conversation at a time. Waiting callers share
+// one load; a wider window than the one loaded reloads the model once.
+function ensureLlama(file, ctx = LLAMA_CTX) {
+  const want = Math.min(LLAMA_CTX_MAX, Math.max(llama.file === file ? llama.ctx : 0, ctx, LLAMA_CTX));
+  if (llama.proc && llama.file === file && llama.ctx >= want && llama.ready) return Promise.resolve();
+  if (llama.loading && llama.file === file && llama.ctx >= want) return llama.loading;
+  stopLlama();
+  if (!llamaInstalled()) return Promise.reject(new Error("this machine's image has no llama.cpp server, which a model in several files needs; replace the machine and the new one has it"));
+  llama.file = file;
+  llama.ctx = want;
+  llama.tail = "";
+  llama.loading = (async () => {
+    await freeCardsForLlama();
+    if (llama.file !== file || llama.ctx !== want) throw new Error("another model was asked for while this one was loading");
+    const started = Date.now();
+    const proc = spawn(LLAMA_SERVER, ["-m", file, "--host", "127.0.0.1", "--port", String(LLAMA_PORT), "-ngl", "all", "-c", String(want), "-np", "1", "--no-webui"], { stdio: ["ignore", "pipe", "pipe"] });
+    llama.proc = proc;
+    journal(`llama: loading ${path.relative(MODELS_DIR, file)} with a window of ${want} tokens`);
+    const keep = (chunk) => (llama.tail = (llama.tail + chunk.toString()).slice(-16000));
+    proc.stdout.on("data", keep);
+    proc.stderr.on("data", keep);
+    let exited = null;
+    proc.on("error", (err) => (exited = err.message));
+    proc.on("exit", (code, signal) => {
+      exited = exited ?? `exit code ${code ?? signal}`;
+      if (llama.proc === proc) {
+        llama.proc = null;
+        llama.ready = false;
+      }
+    });
+    // A model of a hundred gigabytes and more is read off the disk for
+    // minutes; the server says 503 until it is in the cards.
+    for (;;) {
+      if (exited) {
+        const why = llama.tail.trim().split("\n").filter((l) => /error|failed|unable|out of memory|unknown/i.test(l)).slice(-3).join(" | ") || llama.tail.trim().split("\n").pop() || "no output";
+        journal(`llama: the server stopped while loading (${exited})`, llama.tail.slice(-2000));
+        if (llama.proc === null && llama.file === file) stopLlama();
+        throw new Error(`llama.cpp could not load the model (${exited}): ${why.slice(0, 500)}`);
+      }
+      if (llama.proc !== proc) throw new Error("the model was unloaded while it was loading");
+      touchActivity();
+      try {
+        const res = await fetch(`${LLAMA_URL}/health`, { signal: AbortSignal.timeout(3000) });
+        if (res.ok) break;
+      } catch {
+        // not listening yet
+      }
+      await sleep(Number(process.env.HF_LLAMA_POLL_MS) || 1000);
+    }
+    llama.ready = true;
+    journal(`llama: loaded in ${Math.round((Date.now() - started) / 1000)} s`);
+  })();
+  const mine = llama.loading;
+  mine.catch(() => {}).finally(() => {
+    if (llama.loading === mine) llama.loading = null;
+  });
+  return mine;
+}
+
+// A chat in Ollama's shape answered by llama-server, whose own shape is
+// OpenAI's: the request is rewritten on the way in, and its stream of
+// events on the way out, into the lines of JSON the page reads from Ollama.
+function llamaChatBody(body) {
+  const o = body.options ?? {};
+  const messages = body.messages.filter((m) => m && typeof m.content === "string" && ["system", "user", "assistant"].includes(m.role)).map((m) => ({ role: m.role, content: m.content }));
+  return {
+    model: String(body.model ?? ""),
+    messages,
+    stream: true,
+    ...(Number.isFinite(o.num_predict) && o.num_predict > 0 ? { max_tokens: Math.round(o.num_predict) } : {}),
+    ...(Number.isFinite(o.temperature) ? { temperature: o.temperature } : {}),
+    ...(Number.isFinite(o.top_p) ? { top_p: o.top_p } : {}),
+    // Thinking turned off is said the way llama-server takes it; left on, the model's template decides.
+    ...(body.think === false ? { reasoning_effort: "none" } : {}),
+  };
+}
+
+async function llamaChat(set, body, res, gone, done, fail) {
+  const name = String(body.model ?? "");
+  try {
+    await ensureLlama(set.path, Number.isFinite(body.options?.num_ctx) ? Math.round(body.options.num_ctx) : LLAMA_CTX);
+  } catch (err) {
+    return fail(err.message);
+  }
+  if (gone.signal.aborted) return fail("the page went away");
+  const data = JSON.stringify(llamaChatBody(body));
+  let upstream;
+  try {
+    upstream = await new Promise((resolve, reject) => {
+      const up = http.request({ host: "127.0.0.1", port: LLAMA_PORT, path: "/v1/chat/completions", method: "POST", headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) }, timeout: 0 }, resolve);
+      up.on("error", reject);
+      gone.signal.addEventListener("abort", () => up.destroy(new Error("the page went away")), { once: true });
+      up.end(data);
+    });
+  } catch (err) {
+    return fail(gone.signal.aborted ? "the page went away" : `llama.cpp on this machine failed on the way: ${err.message}`);
+  }
+  const said = (text) => {
+    try {
+      const j = JSON.parse(text);
+      return typeof j.error === "string" ? j.error : j.error?.message || "";
+    } catch {
+      return "";
+    }
+  };
+  if (upstream.statusCode < 200 || upstream.statusCode >= 300) {
+    let why = "";
+    for await (const chunk of upstream) why += chunk;
+    return fail(said(why) || why.slice(0, 300) || `llama.cpp replied HTTP ${upstream.statusCode}`);
+  }
+  const line = (o) => res.write(`${JSON.stringify({ model: name, created_at: new Date().toISOString(), ...o })}\n`);
+  let buf = "";
+  let reason = "";
+  let timings = null;
+  let usage = null;
+  let finished = false;
+  let failed = "";
+  const event = (text) => {
+    if (!text.startsWith("data:")) {
+      // An error outside the stream's own events comes as bare JSON.
+      if (text.startsWith("{") && said(text)) failed = said(text);
+      return;
+    }
+    const payload = text.slice(5).trim();
+    if (payload === "[DONE]") {
+      finished = true;
+      return;
+    }
+    let j;
+    try {
+      j = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (j.error) {
+      failed = typeof j.error === "string" ? j.error : j.error.message || "llama.cpp reported an error";
+      return;
+    }
+    if (j.timings) timings = j.timings;
+    if (j.usage) usage = j.usage;
+    const choice = j.choices?.[0];
+    if (!choice) return;
+    const delta = choice.delta ?? {};
+    const thinking = typeof delta.reasoning_content === "string" ? delta.reasoning_content : "";
+    const content = typeof delta.content === "string" ? delta.content : "";
+    if (thinking || content) line({ message: { role: "assistant", content, ...(thinking ? { thinking } : {}) }, done: false });
+    if (choice.finish_reason) {
+      reason = choice.finish_reason;
+      finished = true;
+    }
+  };
+  upstream.on("data", (chunk) => {
+    touchActivity();
+    buf += chunk;
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    for (const l of lines) if (l.trim()) event(l.trim());
+  });
+  const broke = await new Promise((resolve) => {
+    let whole = false;
+    upstream.on("end", () => {
+      whole = true;
+      resolve("");
+    });
+    upstream.on("error", (err) => resolve(err?.message || "the connection broke"));
+    upstream.on("close", () => resolve(whole ? "" : "the connection closed"));
+  });
+  if (buf.trim()) event(buf.trim());
+  done();
+  if (res.writableEnded) return;
+  if (gone.signal.aborted) return res.end();
+  if (failed) return res.end(`${JSON.stringify({ error: `llama.cpp on this machine: ${failed}` })}\n`);
+  if (broke || !finished) return res.end(`${JSON.stringify({ error: `The model's reply ended early (${broke || "no last line"}). If this keeps happening, stop and start the machine from the bar.` })}\n`);
+  const ns = (ms) => (Number.isFinite(ms) ? Math.round(ms * 1e6) : undefined);
+  line({
+    message: { role: "assistant", content: "" },
+    done: true,
+    done_reason: reason === "length" ? "length" : "stop",
+    prompt_eval_count: timings?.prompt_n ?? usage?.prompt_tokens,
+    prompt_eval_duration: ns(timings?.prompt_ms),
+    eval_count: timings?.predicted_n ?? usage?.completion_tokens,
+    eval_duration: ns(timings?.predicted_ms),
+  });
+  res.end();
+}
+
 // ---- HTTP ------------------------------------------------------------------------
 
 function originAllowed(origin) {
@@ -1208,7 +1516,7 @@ const server = http.createServer(async (req, res) => {
       const rel = (p) => path.relative(MODELS_DIR, p).split(path.sep).join("/");
       const loaded = sd.file ? rel(sd.file) : py.dir ? (py.dir.endsWith(".safetensors") || py.dir.endsWith(".ckpt") ? rel(py.dir) : `${rel(py.dir)}/${INDEX}`) : null;
       const room = diskSpace();
-      return send(res, 200, { ok: true, version: VERSION, sdOk: sdCheck.ok, sdProblem: sdCheck.problem, pyOk: pyCheck.ok, pyProblem: pyCheck.problem, gpu: pyCheck.gpu, vramGb: pyCheck.vramGb, fp8: pyCheck.fp8 ?? null, diskFreeGb: room ? Math.round(room.freeGb * 10) / 10 : null, diskTotalGb: room ? Math.round(room.totalGb) : null, diskUsedGb: room?.usedGb != null ? Math.round(room.usedGb * 10) / 10 : null, loaded, ready: sd.file ? sd.ready : Boolean(py.dir), loading: Boolean(sd.loading), models: listModels().length, busy: busy(), idleSeconds: Math.round((Date.now() - lastActivity) / 1000), idleMinutes: IDLE_MINUTES, leaseUntil: leaseUntil || null, ...(tunnels() ? { tunnels: tunnels() } : {}) });
+      return send(res, 200, { ok: true, version: VERSION, sdOk: sdCheck.ok, sdProblem: sdCheck.problem, pyOk: pyCheck.ok, pyProblem: pyCheck.problem, gpu: pyCheck.gpu, vramGb: pyCheck.vramGb, fp8: pyCheck.fp8 ?? null, diskFreeGb: room ? Math.round(room.freeGb * 10) / 10 : null, diskTotalGb: room ? Math.round(room.totalGb) : null, diskUsedGb: room?.usedGb != null ? Math.round(room.usedGb * 10) / 10 : null, loaded, ready: sd.file ? sd.ready : Boolean(py.dir), loading: Boolean(sd.loading), models: listModels().length, busy: busy(), idleSeconds: Math.round((Date.now() - lastActivity) / 1000), idleMinutes: IDLE_MINUTES, leaseUntil: leaseUntil || null, llamaOk: llamaInstalled(), llama: llama.file ? { file: rel(llama.file), ready: llama.ready, ctx: llama.ctx } : null, ...(tunnels() ? { tunnels: tunnels() } : {}) });
     }
     if (req.method === "GET" && url.pathname === "/models") return send(res, 200, { models: listModels(), addons: listAddons() });
     // The image server's recent output and the Python side's, for a look
@@ -1258,6 +1566,7 @@ const server = http.createServer(async (req, res) => {
     // afresh: the site's way to reset a worker whose state it doubts.
     if (req.method === "POST" && url.pathname === "/unload") {
       stopServer();
+      stopLlama();
       // A request in flight is not waited for: the worker is stopped, the
       // job fails with the reason, and the next job starts a fresh worker.
       if (py.pending) {
@@ -1315,6 +1624,17 @@ const server = http.createServer(async (req, res) => {
       if (!REPO_RE.test(repo) || files.length === 0 || files.length > 120 || !files.every((f) => SUBPATH_RE.test(f)) || !files.includes(INDEX)) return send(res, 400, { error: "Bad model name" });
       return answerDownload(req, res, body, (write) => downloadRepo(repo, files, typeof body.token === "string" ? body.token : "", write, Number(body.gb) || 0), `/download-repo|${repo}`);
     }
+    if (req.method === "POST" && url.pathname === "/download-split") {
+      touchActivity();
+      const body = await readJson(req, 256 * 1024);
+      const repo = String(body.repo ?? "");
+      const files = Array.isArray(body.files) ? body.files.map((f) => String(f ?? "")) : [];
+      // One whole set and nothing else: every part of it, each named once.
+      const names = files.map((f) => f.split("/").pop());
+      const whole = files.length > 0 && files.length <= 200 && files.every((f) => SUBPATH_RE.test(f)) && names.every((n) => FILE_RE.test(n)) && JSON.stringify([...names].sort()) === JSON.stringify(splitNames(names[0]) ?? []);
+      if (!REPO_RE.test(repo) || !whole) return send(res, 400, { error: "Bad model name" });
+      return answerDownload(req, res, body, (write) => downloadSplit(repo, files, typeof body.token === "string" ? body.token : "", write, Number(body.gb) || 0), `/download-split|${repo}|${[...names].sort()[0]}`);
+    }
     if (req.method === "POST" && url.pathname === "/download-folder") {
       touchActivity();
       const body = await readJson(req, 64 * 1024);
@@ -1352,6 +1672,24 @@ const server = http.createServer(async (req, res) => {
       }
       if (sd.file === file) stopServer();
       if (py.dir === file) await unloadWorker().catch(() => {});
+      // One part of a split model stands for the set: all of it goes,
+      // whole or partly fetched, and the server holding it is stopped.
+      const set = splitNames(path.basename(file));
+      if (set) {
+        const paths = set.map((n) => path.join(path.dirname(file), n));
+        if (!paths.some((p) => fs.existsSync(p) || fs.existsSync(`${p}.part`))) return send(res, 404, { error: "Not on this machine" });
+        if (llama.file && paths.includes(llama.file)) stopLlama();
+        for (const p of paths) {
+          fs.rmSync(p, { force: true });
+          fs.rmSync(`${p}.part`, { force: true });
+        }
+        let dir = path.dirname(file);
+        while (dir.startsWith(MODELS_DIR) && dir !== MODELS_DIR && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+          fs.rmdirSync(dir);
+          dir = path.dirname(dir);
+        }
+        return send(res, 200, { ok: true });
+      }
       if (!fs.existsSync(file)) return send(res, 404, { error: "Not on this machine" });
       if (path.basename(file) === INDEX) {
         // The index stands for the whole folder.
@@ -1427,6 +1765,11 @@ const server = http.createServer(async (req, res) => {
         clearInterval(heartbeat);
         if (!res.writableEnded) res.end(`${JSON.stringify({ error })}\n`);
       };
+      // A model in numbered parts is llama.cpp's to answer; anything else
+      // is Ollama's, and the cards are given back to it first.
+      const split = splitModelFor(body.model);
+      if (split) return llamaChat(split, body, res, gone, () => clearInterval(heartbeat), fail);
+      stopLlama();
       // Ollama is asked over a plain request with no clock on it: fetch
       // gives up when no headers come for five minutes, and a big model
       // loading and then reading a long request takes longer than that
@@ -1627,6 +1970,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     stopServer();
     stopWorker();
+    stopLlama();
     process.exit(0);
   });
 }

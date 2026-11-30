@@ -846,6 +846,15 @@ export function pullImageFolderOnAgent(repo, files, into, fetchImpl = fetch, age
   return agentDownload(`Downloading ${parts.length} files of ${repo} on the rented GPU and merging them`, "/download-folder", { repo, files: parts, into, token: token || undefined }, fetchImpl, agent, owner, { machine, restarted });
 }
 
+// A chat model published as a GGUF in numbered parts: the agent fetches
+// every part into the repository's folder, where llama.cpp's server loads
+// them from the first.
+export function pullChatSplitOnAgent(repo, files, fetchImpl = fetch, agent = "", { owner = null, token = "", gb = 0, machine = null, restarted = false } = {}) {
+  const list = Array.isArray(files) ? files.map((f) => String(f ?? "")) : [];
+  if (!REPO_RE.test(String(repo)) || !list.length || list.length > 200 || !list.every((f) => SUBPATH_RE.test(f) && /-\d{5}-of-\d{5}\.gguf$/i.test(f))) throw new Error("Bad model arguments");
+  return agentDownload(`Downloading ${list.length} files of ${repo} on the rented GPU`, "/download-split", { repo, files: list, token: token || undefined, gb: Number(gb) > 0 ? Number(gb) : undefined }, fetchImpl, agent, owner, { machine, restarted });
+}
+
 // A model only the diffusers library loads: the agent fetches every file
 // it needs into the repository's folder.
 export function pullImageRepoOnAgent(repo, files, fetchImpl = fetch, agent = "", { owner = null, token = "", gb = 0, machine = null, restarted = false } = {}) {
@@ -1003,6 +1012,7 @@ export function agentTaskKey(kind, args = {}) {
   if (kind === "pull-image-folder") return `/download-folder|${args.repo}|${args.into}`;
   if (kind === "pull-image-repo") return `/download-repo|${args.repo}`;
   if (kind === "pull-addon") return `/download-addon|${args.repo}`;
+  if (kind === "pull-chat-split") return `/download-split|${args.repo}|${args.file}`;
   return null;
 }
 

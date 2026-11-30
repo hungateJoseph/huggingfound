@@ -33,7 +33,23 @@ export const ADAPTERS = [
   { id: "stylelab/H3-Film-Grain-LoRA", pipeline_tag: "text-to-video", library_name: "diffusers", tags: ["lora", "base_model:adapter:MiniMaxAI/MiniMax-H3"], downloads: 400, likes: 5, createdAt: "2026-09-01T00:00:00.000Z" },
 ];
 
+// A chat model too big for one file, published the way llama.cpp splits
+// one: numbered parts in a folder per quantization, with a draft module
+// for speculative decoding beside them. Not in the scan; a test that
+// wants it passes it as an extra model.
+export const SPLIT_MODEL = { id: "unsloth/DeepSeek-V4-Flash-0731-GGUF", pipeline_tag: "text-generation", library_name: "gguf", tags: ["gguf", "deepseek", "conversational"], downloads: 116000, likes: 800, createdAt: "2026-07-31T00:00:00.000Z" };
+
 export const FILES = {
+  "unsloth/DeepSeek-V4-Flash-0731-GGUF": [
+    { rfilename: "README.md", size: 4000 },
+    { rfilename: "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf", size: 10.2 * 1024 ** 3 },
+    { rfilename: "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00001-of-00003.gguf", size: 0.01 * 1024 ** 3 },
+    { rfilename: "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00002-of-00003.gguf", size: 46.5 * 1024 ** 3 },
+    { rfilename: "UD-IQ2_XXS/DeepSeek-V4-Flash-0731-UD-IQ2_XXS-00003-of-00003.gguf", size: 38.1 * 1024 ** 3 },
+    { rfilename: "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf", size: 0.01 * 1024 ** 3 },
+    { rfilename: "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00002-of-00003.gguf", size: 72.2 * 1024 ** 3 },
+    { rfilename: "UD-Q4_K_XL/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00003-of-00003.gguf", size: 72.2 * 1024 ** 3 },
+  ],
   "bartowski/Llama-3.2-3B-Instruct-GGUF": [
     { rfilename: "README.md", size: 12000 },
     { rfilename: "Llama-3.2-3B-Instruct-Q8_0.gguf", size: 3.4 * 1024 ** 3 },

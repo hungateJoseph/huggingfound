@@ -1,4 +1,5 @@
-# The machine image HuggingFound rents at RunPod and Vast.ai: Ollama for chat models and
+# The machine image HuggingFound rents at RunPod and Vast.ai: Ollama for chat models,
+# llama.cpp's server for the chat models published in several files, and
 # stable-diffusion.cpp for image models, with a small agent that downloads
 # image models onto the machine and makes pictures on request. Built by
 # GitHub Actions (.github/workflows/gpu-image.yml) and published as
@@ -16,11 +17,19 @@ WORKDIR /src
 RUN git clone --depth 1 --recursive https://github.com/leejet/stable-diffusion.cpp.git .
 RUN cmake -B build -DSD_CUDA=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;100;120" \
  && cmake --build build --config Release -j"$(nproc)"
+# llama.cpp's server, for chat models published as a GGUF in numbered
+# parts (DeepSeek V4 Flash and the like), which Hugging Face does not hand
+# to Ollama. Linked statically against its own libraries, so the CUDA
+# runtime is all it needs beside it.
+RUN git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /llama \
+ && cmake -S /llama -B /llama/build -DGGML_CUDA=ON -DBUILD_SHARED_LIBS=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;100;120" \
+ && cmake --build /llama/build --config Release -j"$(nproc)" -t llama-server \
+ && cp /llama/build/bin/llama-server build/bin/llama-server
 # Every shared library the binaries need that the Ollama image will not
 # have (the CUDA runtime, cuBLAS, NCCL and whatever else the toolkit linked
 # in), found by asking the binaries themselves rather than by guessing.
 RUN mkdir -p /out/lib \
- && for bin in build/bin/sd-server build/bin/sd-cli; do \
+ && for bin in build/bin/sd-server build/bin/sd-cli build/bin/llama-server; do \
       ldd "$bin" | awk '$3 ~ /^\// && ($3 ~ /cuda|cublas|nccl|curand|cusparse|cudnn|nvrtc|nvJitLink/) {print $3}'; \
     done | sort -u | while read -r lib; do cp -L "$lib" /out/lib/; done \
  && ls -la /out/lib
@@ -47,17 +56,17 @@ RUN /opt/huggingfound/py/bin/pip install --no-cache-dir insightface onnxruntime-
 RUN curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared \
  && chmod +x /usr/local/bin/cloudflared \
  && cloudflared --version
-COPY --from=build /src/build/bin/sd-cli /src/build/bin/sd-server /opt/huggingfound/bin/
+COPY --from=build /src/build/bin/sd-cli /src/build/bin/sd-server /src/build/bin/llama-server /opt/huggingfound/bin/
 COPY --from=build /out/lib/ /opt/huggingfound/lib/
 # Every library must resolve here, or the build fails now rather than on a
 # rented machine. The one exception is libcuda.so.1, the NVIDIA driver
 # library, which only a machine with a GPU has and the host supplies.
-RUN LD_LIBRARY_PATH=/opt/huggingfound/lib ldd /opt/huggingfound/bin/sd-server /opt/huggingfound/bin/sd-cli \
- && ! (LD_LIBRARY_PATH=/opt/huggingfound/lib ldd /opt/huggingfound/bin/sd-server /opt/huggingfound/bin/sd-cli | grep "not found" | grep -v "libcuda.so.1")
+RUN LD_LIBRARY_PATH=/opt/huggingfound/lib ldd /opt/huggingfound/bin/sd-server /opt/huggingfound/bin/sd-cli /opt/huggingfound/bin/llama-server \
+ && ! (LD_LIBRARY_PATH=/opt/huggingfound/lib ldd /opt/huggingfound/bin/sd-server /opt/huggingfound/bin/sd-cli /opt/huggingfound/bin/llama-server | grep "not found" | grep -v "libcuda.so.1")
 # Built from the repository root (docker build -f gpu/Dockerfile .) so the
 # agent can take the folder-layout merge from src/ rather than a copy.
 COPY gpu/agent.js gpu/start.sh gpu/worker.py gpu/comfy_minimax.py src/convert.js /opt/huggingfound/
-RUN chmod +x /opt/huggingfound/start.sh /opt/huggingfound/bin/sd-cli /opt/huggingfound/bin/sd-server
+RUN chmod +x /opt/huggingfound/start.sh /opt/huggingfound/bin/sd-cli /opt/huggingfound/bin/sd-server /opt/huggingfound/bin/llama-server
 
 ENV PATH=/opt/node/bin:/opt/huggingfound/bin:$PATH \
     LD_LIBRARY_PATH=/opt/huggingfound/lib:$LD_LIBRARY_PATH \
@@ -65,7 +74,8 @@ ENV PATH=/opt/node/bin:/opt/huggingfound/bin:$PATH \
     HF_AGENT_PORT=7860 \
     HF_MODELS_DIR=/root/.ollama/huggingfound/models \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
-    SD_SERVER=/opt/huggingfound/bin/sd-server
+    SD_SERVER=/opt/huggingfound/bin/sd-server \
+    LLAMA_SERVER=/opt/huggingfound/bin/llama-server
 
 EXPOSE 11434 7860
 ENTRYPOINT ["/bin/sh", "/opt/huggingfound/start.sh"]

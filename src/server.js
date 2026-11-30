@@ -6,13 +6,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CATEGORIES } from "./categorize.js";
 import { mask, readEnv, writeEnv } from "./envfile.js";
-import { createHub } from "./hf.js";
+import { SPLIT_RE, chooseFile, createHub, quantTag } from "./hf.js";
 import { chatServerMachine, describeMachine, hostedMachine } from "./machine.js";
 import { PICKS } from "./picks.js";
 import { buildPlan } from "./plans.js";
 import { DATA_DIR, OUTPUT_DIR, UPLOAD_DIR, agentModels, agentModelList, clearOutputs, describeImageServer, detect, getRun, readTimings, recordTiming, cancelRun, removeAgentModel, removeFile, removeFolder, removeOllamaModel, ollamaUrl, pullImageOnAgent,
   pullImageFolderOnAgent,
   pullImageRepoOnAgent,
+  pullChatSplitOnAgent,
   pullAddonOnAgent,
   removeAgentAddon,
   agentAddons,
@@ -784,11 +785,20 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       const kind = model.runner?.id;
       const remote = remoteFor(kind, ctx);
       // The diffusers families run nowhere but a rented GPU.
-      const gpuOnly = kind === "diffusers" || (isAddon(model.name) && (kind === "sd" || kind === "diffusers"));
+      // So does a chat model published as a GGUF in numbered parts, which
+      // the machine's agent fetches and llama.cpp loads there.
+      const splitChat = kind === "ollama" && !model.gatedBlocked && Boolean(((pick?.file && (model.files ?? []).find((f) => f.name === pick.file)) || chooseFile(model.files ?? [], "ollama"))?.split);
+      const gpuOnly = kind === "diffusers" || splitChat || (isAddon(model.name) && (kind === "sd" || kind === "diffusers"));
       const where = gpuOnly ? "rented" : ["ollama", "sd"].includes(kind) ? (url.searchParams.get("where") || (remote ? "rented" : "local")) : "local";
       const useRemote = where === "rented" && remote;
       const planMachine = useRemote ? chatServerMachine(remote, ctx.settings().OLLAMA_SERVER_GB) : machine;
-      const detected = useRemote && kind === "ollama" ? withRental(await detect(fetchImpl, remote), ctx) : useRemote && (kind === "sd" || kind === "diffusers") ? await withGpu(hosted ? noRunners() : await detect(fetchImpl), remote, ctx) : hosted ? noRunners() : await detect(fetchImpl);
+      // The parts of a split model sit with the machine's agent, not in
+      // Ollama's store: its plan asks the agent what is there too.
+      const chatDetected = async () => {
+        const d = withRental(await detect(fetchImpl, remote), ctx);
+        return splitChat && imageAgent(ctx) ? withGpu(d, imageAgent(ctx), ctx) : d;
+      };
+      const detected = useRemote && kind === "ollama" ? await chatDetected() : useRemote && (kind === "sd" || kind === "diffusers") ? await withGpu(hosted ? noRunners() : await detect(fetchImpl), remote, ctx) : hosted ? noRunners() : await detect(fetchImpl);
       const plan = model.gatedBlocked
         ? { runnable: false, gated: true, reason: "This model is gated and the request was refused. Accept the licence on Hugging Face and add a token in Settings.", steps: [], link: `https://huggingface.co/${id}` }
         : buildPlan({ model, files: model.files, machine: planMachine, detected, hasToken: Boolean(own), preferredFile: pick?.file, timings: hosted ? {} : readTimings(), imageServer: hosted ? null : await remoteImageServer(), twin: await diffusersTwin(model, own) });
@@ -1045,7 +1055,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         // The page says where a step belongs; a rented machine is the
         // default while there is one, this computer otherwise.
         const where = body.where || (remote || agent ? "rented" : "local");
-        const agentKinds = ["pull-image-model", "pull-image-folder", "pull-image-repo", "pull-addon"];
+        const agentKinds = ["pull-image-model", "pull-image-folder", "pull-image-repo", "pull-addon", "pull-chat-split"];
         if (hosted && !(where === "rented" && ((remote && body.kind === "pull-model") || (agent && agentKinds.includes(body.kind))))) return send(res, 403, { error: "On this site the only step that runs is a download onto your rented GPU. Everything else runs in HuggingFound on your own computer." });
         if (where === "rented" && agentKinds.includes(body.kind)) {
           if (!agent) return send(res, 400, { error: "No GPU is rented. Rent one in Settings, or run the model on this computer." });
@@ -1068,6 +1078,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
             ? pullImageFolderOnAgent(String(args.repo ?? ""), args.files, String(args.into ?? ""), fetchImpl, agent, { owner, token, machine, restarted })
             : body.kind === "pull-image-repo"
               ? pullImageRepoOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, gb: Number(args.gb) || 0, machine, restarted })
+            : body.kind === "pull-chat-split"
+              ? pullChatSplitOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, gb: Number(args.gb) || 0, machine, restarted })
             : body.kind === "pull-addon"
               ? pullAddonOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, machine, restarted, sources: args.sources ?? null, civitaiToken: civitaiTokenFor(ctx) })
               : pullImageOnAgent(String(args.repo ?? ""), String(args.file ?? ""), fetchImpl, agent, { owner, token, machine, restarted });
@@ -1278,7 +1290,16 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       try {
         const [list, health] = await Promise.all([ask(`${agent}/models`), ask(`${agent}/health`).catch(() => ({}))]);
         out.loaded = health.loaded ?? null;
-        out.images = (list.models ?? []).map((m) => ({ repo: m.repo, file: m.file, id: m.repo, gb: Math.round((m.gb ?? 0) * 10) / 10, loaded: health.loaded === `${m.repo}/${m.file}` }));
+        // A chat model in numbered parts is kept by the agent and run by
+        // llama.cpp there: it belongs with the chat models, under the name
+        // it is asked for by, and is removed as the agent's file it is.
+        const isSplit = (m) => m.engine === "llama" || SPLIT_RE.test(m.file ?? "");
+        out.images = (list.models ?? []).filter((m) => !isSplit(m)).map((m) => ({ repo: m.repo, file: m.file, id: m.repo, gb: Math.round((m.gb ?? 0) * 10) / 10, loaded: health.loaded === `${m.repo}/${m.file}` }));
+        for (const m of (list.models ?? []).filter(isSplit)) {
+          const quant = quantTag(m.file);
+          out.chat.push({ name: quant ? `hf.co/${m.repo}:${quant}` : `${m.repo}/${m.file}`, id: m.repo, repo: m.repo, file: m.file, engine: "llama", gb: Math.round((m.gb ?? 0) * 10) / 10, running: health.llama?.file === `${m.repo}/${m.file}` });
+        }
+        out.chatOk = out.chatOk || list.models?.some(isSplit) || false;
         out.imagesOk = true;
       } catch {
         // not answering

@@ -207,14 +207,46 @@ export function summarize(m) {
   };
 }
 
+// A GGUF published in numbered parts (name-00001-of-00005.gguf), as
+// llama.cpp splits a model too big for one file. The parts load as one
+// model from the first; Ollama cannot fetch them from Hugging Face.
+export const SPLIT_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
+
+// The whole sets among a repository's files, each as one choice named by
+// its first part: every part's path in order, and their size together. A
+// set with a part missing is left out.
+export function splitSets(files) {
+  const sets = new Map();
+  for (const f of files) {
+    const m = SPLIT_RE.exec(f.name);
+    if (!m) continue;
+    const key = `${f.name.slice(0, m.index)}|${m[2]}`;
+    if (!sets.has(key)) sets.set(key, { total: Number(m[2]), parts: [] });
+    sets.get(key).parts.push({ n: Number(m[1]), name: f.name, gb: f.gb ?? 0 });
+  }
+  const out = [];
+  for (const set of sets.values()) {
+    const parts = set.parts.sort((a, b) => a.n - b.n);
+    if (parts.length !== set.total || parts.some((p, i) => p.n !== i + 1)) continue;
+    out.push({ name: parts[0].name, split: true, parts: parts.map((p) => p.name), gb: parts.reduce((t, p) => t + p.gb, 0) || null });
+  }
+  return out;
+}
+
 // Picks the file to download for a model on a given runner. Text models on
 // Ollama want one GGUF around 4-bit; the smallest file that is still a
 // sensible quantization wins. Images and speech have their own rules.
 export function chooseFile(files, runnerId) {
   if (runnerId === "ollama" || runnerId === "sd") {
-    const ggufs = files.filter((f) => /\.gguf$/i.test(f.name) && !/mmproj/i.test(f.name) && (runnerId !== "sd" || (f.gb ?? 1) >= 0.8));
+    // A draft module for speculative decoding (DeepSeek's DSpark) is a
+    // GGUF beside the model, not a model: it answers nothing by itself.
+    const draft = (f) => runnerId === "ollama" && /^dspark[-_.]/i.test(f.name.split("/").pop());
+    const all = files.filter((f) => /\.gguf$/i.test(f.name) && !/mmproj/i.test(f.name) && !draft(f) && (runnerId !== "sd" || (f.gb ?? 1) >= 0.8));
+    // A chat model too big for one file comes as numbered parts that load
+    // together: each whole set stands as one choice, after the single files.
+    const ggufs = runnerId === "ollama" ? [...all.filter((f) => !SPLIT_RE.test(f.name)), ...splitSets(all)] : all;
     // Chat models are fine around 4 bits. Image models lose detail below 8.
-    const preferred = runnerId === "sd" ? ["Q8_0", "F16", "f16", "Q5_0", "Q4_0"] : ["Q4_K_M", "Q4_K_S", "Q4_0", "Q5_K_M", "IQ4_XS", "Q8_0", "F16", "f16"];
+    const preferred = runnerId === "sd" ? ["Q8_0", "F16", "f16", "Q5_0", "Q4_0"] : ["Q4_K_M", "Q4_K_S", "Q4_0", "Q4_K_XL", "Q5_K_M", "IQ4_XS", "Q8_0", "F16", "f16"];
     for (const q of preferred) {
       const hit = ggufs.find((f) => f.name.includes(q));
       if (hit) return hit;
@@ -325,6 +357,6 @@ export function repoFiles(files) {
 
 // The quantization suffix Ollama wants after `hf.co/user/repo:`.
 export function quantTag(fileName) {
-  const m = /[-.]((?:I?Q\d[_A-Z0-9]*)|F16|BF16|f16|bf16)\.gguf$/i.exec(fileName);
+  const m = /[-.]((?:I?Q\d[_A-Z0-9]*)|F16|BF16|f16|bf16)\.gguf$/i.exec(String(fileName).replace(SPLIT_RE, ".gguf"));
   return m ? m[1] : null;
 }

@@ -1014,6 +1014,57 @@ Not yet verified on hardware: DaSiWa loading and its clips, Civitai
 downloads with a real key, any Civitai LoRA, several LoRAs at once, a
 turbo LoRA at its borrowed steps and guidance.
 
+## Chat models in several files: DeepSeek V4 Flash (2026-11-29, image 35)
+
+The biggest chat models are published as a GGUF in numbered parts
+(`name-00001-of-00005.gguf`), since one file of 150 GB is more than
+Hugging Face takes. Ollama cannot fetch such a model: Hugging Face answers
+its pull with HTTP 400, "Ollama does not yet support pulling sharded GGUF
+via the registry". Until image 35 the file choice took one part for the
+model, sized the GPU from it, and the pull then failed.
+
+Now a split model is one choice, weighed as the whole set, and it runs on
+a machine HuggingFound rents, nowhere else:
+
+- **The choice.** `chooseFile` groups the parts of each quantization into
+  one entry named by its first part (`splitSets` in `src/hf.js`), prefers
+  a single file of the same quantization when there is one, takes
+  `Q4_K_XL` (Unsloth's 4-bit) where no `Q4_K_M` exists, and leaves out the
+  `dspark-*.gguf` draft modules, which are not models.
+- **The plan.** One step, `pull-chat-split`: the agent fetches every part
+  into the repository's folder, side by side under their own names
+  (`/download-split`). The set is listed as one model with
+  `engine: "llama"` once every part is there, and removed as one.
+- **The engine.** llama.cpp's `llama-server`, built with CUDA into the
+  image beside Ollama, loads the set from its first part with every layer
+  on the cards (`-ngl all`), spread across them when there are several. It
+  listens on the machine only (port 7862); the agent starts it at the
+  first message and stops it when a picture, a clip or one of Ollama's
+  models is asked for, and the other way round, so one of them holds the
+  cards at a time.
+- **The chat.** The page asks for the model under the name Ollama would
+  have used (`hf.co/owner/repo:Q4_K_XL`) through the agent's `/chat`, as
+  for any model. The agent sees that the name is a set on its disk,
+  rewrites the request for llama-server's OpenAI-style route and its
+  stream of events back into Ollama's lines, the thinking apart from the
+  answer. Effort, the system message, files and Stop work as before.
+- **The window.** The model is loaded with room for 32,768 tokens; a
+  conversation that asks for more (attached files) reloads it once with
+  what it asks, up to 262,144. `HF_LLAMA_CTX` and `HF_LLAMA_CTX_MAX` on
+  the machine change both.
+
+DeepSeek V4 Flash 0731 at 4 bits (`unsloth/DeepSeek-V4-Flash-0731-GGUF`,
+`UD-Q4_K_XL`) is 155 GB in five parts: it asks for the 2 × 141 GB size
+and a 170 GB disk. The first message waits while the model is read off
+the disk into the cards, a few minutes at that size. A chat server of
+your own (plain Ollama behind a tunnel) cannot run a split model, and the
+plan says so; neither can a machine on an image before 35, which is
+offered for replacement.
+
+Not yet verified on hardware: none of this has run on a rented machine.
+The image with llama-server has not been built, and DeepSeek V4 Flash
+has not been loaded or answered there. See the list below.
+
 ## Verified on hardware, and not
 
 What has actually run on a rented machine, so the same thing is not
@@ -1041,6 +1092,13 @@ picture are the two tests); the MiniMax-H3 360 orbit LoRA end to end
 the grown-disk size hint (image 21); the Machine report on a real
 machine (image 21). When one of these runs, move it up and note the
 date and the machine.
+- Split chat models through llama.cpp (image 35): the image building
+  with `llama-server` in it (the CUDA compile, its libraries resolving);
+  DeepSeek V4 Flash 0731 `UD-Q4_K_XL` downloading as five parts, loading
+  across two 141 GB cards and answering; how long the load takes and
+  what window fits beside the weights; thinking arriving apart from the
+  answer; the cards changing hands between llama-server, Ollama and the
+  image engines.
 - The speed switches of images 26 and 27: the real ratio from skipped
   passes; fp8 weights (the speed, the memory saved, and a LoRA loading on
   the fp8 blocks); the compiled blocks' gain and how long the first clip

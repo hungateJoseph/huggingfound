@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { summarize } from "../src/hf.js";
 import { buildPlan, diskFor, framesFor, imageStyle } from "../src/plans.js";
-import { FILES, MODELS } from "./stub-hub.js";
+import { FILES, MODELS, SPLIT_MODEL } from "./stub-hub.js";
 
 const machine = { platform: "darwin", arch: "arm64", os: "macOS", gpu: "Apple Silicon", comfortableGb: 11 };
 const nothing = () => ({ brew: true, ffmpeg: false, ollama: { installed: false, running: false, models: [] }, whisper: { installed: false }, sd: { installed: false }, models: [] });
@@ -142,7 +142,7 @@ test("a diffusers family runs on a rented GPU only: the plan asks for one, then 
   assert.equal(buildPlan({ model: a14b, files: a14b.files, machine, detected: gpu, hasToken: false }).tryWith.clip, undefined);
   const lucy = { ...summarize({ id: "decart-ai/Lucy-Edit-Dev", pipeline_tag: "video-to-video", library_name: "diffusers", tags: ["diffusers", "video-to-video"] }), files: wan.files };
   const edit = buildPlan({ model: lucy, files: lucy.files, machine, detected: gpu, hasToken: false });
-  assert.deepEqual([edit.runnable, edit.tryWith.kind, edit.tryWith.clip, edit.tryWith.startPicture, edit.video.fps, edit.video.maxSeconds, edit.video.frameStep, edit.video.cfg, edit.video.levels.high.expand, framesFor(3, edit.video), framesFor(10, edit.video), edit.qualities.max.frames], [true, "video", "instruction", undefined, 24, 3.4, 4, 5, undefined, 73, 81, 81]);
+  assert.deepEqual([edit.runnable, edit.tryWith.kind, edit.tryWith.clip, edit.tryWith.startPicture, edit.video.fps, edit.video.maxSeconds, edit.video.frameStep, edit.video.cfg, edit.video.levels.high.expand, framesFor(3, edit.video), framesFor(10, edit.video), edit.qualities.max.frames], [true, "video", "instruction", undefined, 24, 5, 4, 5, undefined, 73, 121, 121]);
   assert.match(edit.speed.text, /^Changes a clip of up to ten seconds that you give it/);
   assert.equal(clip.tryWith.kind, "video");
   assert.deepEqual([clip.qualities.default.frames, clip.qualities.default.width, clip.qualities.default.height], [49, 832, 480]);
@@ -389,4 +389,37 @@ test("a LoRA for MiniMax-H3 is applied on the rented GPU to MiniMax-H3 there: a 
   assert.deepEqual([plan.video.fps, plan.video.minSeconds, plan.video.defaultSeconds, plan.video.maxSeconds, plan.video.frameStep, plan.video.frameAdd, plan.video.sound], [24, 3, 3, 15, 17, 5, true], "MiniMax-H3's clips, from the three seconds the LoRA was trained on");
   assert.equal(framesFor(3, plan.video), 73, "the LoRA's 73 frames");
   assert.match(plan.speed.text, /Applied to MiniMax-H3 on the rented GPU\./);
+});
+
+test("a chat model in numbered parts runs on the rented GPU only: its agent fetches the parts and llama.cpp loads them", () => {
+  const model = { ...summarize(SPLIT_MODEL), files: FILES[SPLIT_MODEL.id].map((f) => ({ name: f.rfilename, gb: f.size / 1024 ** 3 })) };
+  assert.equal(model.runner.id, "ollama");
+  // On this computer it leads to renting, with the set's size for the card to rent.
+  const here = buildPlan({ model, files: model.files, machine, detected: nothing(), hasToken: false });
+  assert.deepEqual([here.runnable, here.needsGpu, here.file.split, here.file.gb.toFixed(1)], [false, true, true, "144.4"]);
+  assert.match(here.reason, /comes as 3 files that load together \(144\.4 GB\), which Ollama cannot fetch/);
+  // A chat server of one's own is Ollama and nothing else.
+  const own = { ...nothing(), ollama: { installed: true, running: true, remote: "http://box:11434", models: [] } };
+  const onOwn = buildPlan({ model, files: model.files, machine: { ...machine, remote: true, gpuGb: 282 }, detected: own, hasToken: false });
+  assert.deepEqual([onOwn.runnable, Boolean(onOwn.needsGpu)], [false, false]);
+  assert.match(onOwn.reason, /The chat server in Settings is Ollama/);
+  // On a rented machine with the current image: one step, the agent's.
+  const rented = { ...own, gpu: { url: "http://agent", running: true, version: 35, files: [], rented: { diskGb: 400 }, diskUsedGb: 10 } };
+  const plan = buildPlan({ model, files: model.files, machine: { ...machine, remote: true, gpuGb: 282 }, detected: rented, hasToken: false });
+  assert.equal(plan.runnable, true);
+  assert.deepEqual(plan.steps.map((s) => [s.kind, s.done]), [["pull-chat-split", false]]);
+  assert.deepEqual(plan.steps[0].args, { repo: SPLIT_MODEL.id, file: "DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf", files: model.files.filter((f) => /UD-Q4_K_XL\//.test(f.name)).map((f) => f.name), gb: plan.file.gb });
+  assert.match(plan.steps[0].title, /^Download the model's 3 files on the rented GPU \(144\.4 GB\)$/);
+  assert.deepEqual(plan.tryWith, { kind: "chat", model: "hf.co/unsloth/DeepSeek-V4-Flash-0731-GGUF:Q4_K_XL" }, "asked for by the name Ollama would have used");
+  assert.deepEqual(plan.remove, [{ kind: "gpu-file", repo: SPLIT_MODEL.id, file: "DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf" }]);
+  // Done once the agent lists the set by its first part.
+  const done = buildPlan({ model, files: model.files, machine: { ...machine, remote: true, gpuGb: 282 }, detected: { ...rented, gpu: { ...rented.gpu, files: [`${SPLIT_MODEL.id}/DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf`] } }, hasToken: false });
+  assert.equal(done.steps[0].done, true);
+  // A machine from before llama.cpp was in the image is replaced first.
+  const stale = buildPlan({ model, files: model.files, machine: { ...machine, remote: true, gpuGb: 282 }, detected: { ...rented, gpu: { ...rented.gpu, version: 34 } }, hasToken: false });
+  assert.deepEqual([stale.runnable, stale.staleMachine], [false, true]);
+  assert.match(stale.reason, /from before chat models published in several files could run there/);
+  // A disk too small for the set says so before a byte is fetched.
+  const small = buildPlan({ model, files: model.files, machine: { ...machine, remote: true, gpuGb: 282 }, detected: { ...rented, gpu: { ...rented.gpu, rented: { diskGb: 100 } } }, hasToken: false });
+  assert.deepEqual([small.runnable, small.needsDisk], [false, true]);
 });
