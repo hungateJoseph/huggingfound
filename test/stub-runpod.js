@@ -66,6 +66,8 @@ export function startStubRunpod() {
         });
         return reply(200, { records, metadata: { recordCount: records.length } });
       }
+      // The account's balance, when a test sets one; RunPod's shape.
+      if (req.method === "GET" && url.pathname === "/billing/balance") return state.balance == null ? reply(404, { message: "not found" }) : reply(200, { balanceAmount: state.balance, billingMode: state.billingMode ?? "PREPAID" });
       if (req.method === "GET" && url.pathname === "/registries") return reply(200, { registries: [{ id: "reg_abc123", name: "GitHub packages" }, { id: "reg_other", name: "Docker Hub" }] });
       if (req.method === "POST" && url.pathname === "/pods") {
         const gpu = GPUS.find((g) => g.id === data.gpu?.id);
@@ -98,6 +100,8 @@ export function startStubRunpod() {
           pod.runtime = state.noContainer ? null : { uptime: 0 };
           if (state.noContainer) pod.lastStatusChange = "Pulling image: 23%";
         } else if (pod.status === "RUNNING" && !state.noContainer) pod.runtime = { uptime: (pod.runtime?.uptime ?? 0) + 900 };
+        // A host pulling the image slowly: RunPod's note on the pod moves a little each look.
+        else if (pod.status === "RUNNING" && state.noContainer && state.pullProgress) pod.lastStatusChange = `Pulling image: ${Math.min(99, 23 + (pod.pulls = (pod.pulls ?? 0) + 1))}%`;
         return reply(200, view(pod));
       }
       if (req.method === "POST" && m[2] === "action") {

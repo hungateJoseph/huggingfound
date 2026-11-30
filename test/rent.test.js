@@ -1030,6 +1030,63 @@ test("a download asked to stop the machine when it is over does so, unless anoth
   own.close();
 });
 
+test("a download that failed does not stop the machine, and its flag never reaches a machine rented after it; a balance short of an hour of the card is said before renting", async () => {
+  const ownEnv = path.join(home, "stopfailed.env");
+  writeEnv(ownEnv, { RUNPOD_API_KEY: KEY, RUNPOD_IDLE_MINUTES: "0" });
+  const own = createServer({ adult: true, envFile: ownEnv, scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false, runpodBase: runpod.base, runpodProxy: () => ollama.url, runpodAgent: () => agent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, doneStopDelayMs: 60 });
+  await new Promise((resolve) => own.listen(0, "127.0.0.1", resolve));
+  const ownBase = `http://127.0.0.1:${own.address().port}`;
+  const post = (p, body) => fetch(ownBase + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const json = async (p) => (await fetch(ownBase + p)).json();
+  const saved = { ...machineWait };
+  Object.assign(machineWait, { ceilingMs: 600, mostMs: 1500, noteEveryMs: 300, statusEveryMs: 100, pollMs: 50 });
+  try {
+    // Short of an hour of the card: refused with the reason, and no machine made.
+    runpod.state.balance = 0.4;
+    const before = runpod.state.created.length;
+    const poor = await post("/api/rent", { gb: 24, diskGb: 50 });
+    assert.equal(poor.status, 402);
+    assert.match((await poor.json()).error, /RunPod's balance is \$0\.40, short of an hour of this card \(\$\d+\.\d\d\): RunPod stops a machine when the balance runs out, and will not start one without an hour's credit for it\. Add funds at RunPod, then rent again\./);
+    assert.equal(runpod.state.created.length, before, "nothing was rented");
+    runpod.state.balance = 40;
+    assert.deepEqual((await json("/api/rent/options?fresh=1")).balance, { usd: 40, prepaid: true });
+    // A host that never starts the container, and a download asked to stop the machine when it is over.
+    runpod.state.noContainer = true;
+    agent.state.down = true;
+    const rented = await (await post("/api/rent", { gb: 24, diskGb: 50 })).json();
+    assert.ok(rented.id);
+    const run = await (await post("/api/run", { kind: "pull-image-model", args: { repo: "stabilityai/stable-diffusion-xl-base-1.0", file: "sd_xl_base_1.0.safetensors" }, where: "rented", stopAfter: true })).json();
+    let status = "running";
+    for (let i = 0; i < 200 && status === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      status = (await json("/api/runs")).runs.find((r) => r.id === run.id)?.status ?? "running";
+    }
+    assert.equal(status, "failed", "the download gave up on a machine that never came up");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(runpod.state.pods[rented.id].status, "RUNNING", "a failed download leaves the machine as it is");
+    assert.ok(!runpod.state.actions.includes(`${rented.id}:stop`));
+    // A pull that moves is waited for past the ceiling, up to the most.
+    runpod.state.pullProgress = true;
+    const t = Date.now();
+    const slow = await (await post("/api/run", { kind: "pull-image-model", args: { repo: "stabilityai/stable-diffusion-xl-base-1.0", file: "slow.bin" }, where: "rented" })).json();
+    status = "running";
+    for (let i = 0; i < 400 && status === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      status = (await json("/api/runs")).runs.find((r) => r.id === slow.id)?.status ?? "running";
+    }
+    assert.equal(status, "failed");
+    assert.ok(Date.now() - t > 1400, `a moving pull is waited for past the ceiling (${Date.now() - t} ms)`);
+  } finally {
+    Object.assign(machineWait, saved);
+    runpod.state.noContainer = false;
+    runpod.state.pullProgress = false;
+    runpod.state.balance = null;
+    agent.state.down = false;
+    await post("/api/rent/delete", {}).catch(() => {});
+    own.close();
+  }
+});
+
 test("one machine at a time: renting is refused while another HuggingFound machine runs on the account", async () => {
   const file = path.join(home, "second.env");
   writeEnv(file, { RUNPOD_API_KEY: KEY });
@@ -1117,7 +1174,7 @@ test("a machine RunPod lists as running with no container on it: the status and 
     const status = await json("/api/rent");
     assert.deepEqual([status.status, status.imagesReady, status.containerUp, status.podNote], ["RUNNING", false, false, "Pulling image: 23%"], "running by RunPod's word, no container, and RunPod's note on it");
     const { plan } = await json("/api/model?id=Qwen/Qwen-Image");
-    assert.match(plan.steps[0].text, /RunPod lists the rented GPU as running, but its container has not started yet \(RunPod: Pulling image: 23%\): a fresh host fetches the machine image first, a few minutes; past ten, the host is not delivering, and Replace the machine from the GPU bar rents one on another host\./);
+    assert.match(plan.steps[0].text, /RunPod lists the rented GPU as running, but its container has not started yet \(RunPod: Pulling image: 23%\): a fresh host fetches the 10 GB machine image first, which can take ten minutes or more far from the registry; past fifteen with no progress, the host is not delivering, and Replace the machine from the GPU bar rents one on another host\./);
     const run = await post("/api/run", { kind: "pull-image-repo", args: plan.steps[0].args, where: "rented" });
     const runText = await run.text();
     assert.equal(run.status, 200, runText);
@@ -1127,7 +1184,7 @@ test("a machine RunPod lists as running with no container on it: the status and 
       await new Promise((r) => setTimeout(r, 150));
       log = await (await get(`/api/runs/${runId}`)).text();
     }
-    assert.match(log, /Waiting for the machine to start \(a new machine takes a few minutes\)[\s\S]*Still waiting: RunPod lists the machine as running, but no container has started on it after 0 min \(RunPod: Pulling image: 23%\)\. A fresh host fetches the 9 GB machine image first, which takes longer far from the registry \(this one is in US-KS-2\); past ten minutes the host is not delivering\.[\s\S]*the rented GPU did not come up in 0 minutes: RunPod lists it as running, but no container has started on it \(RunPod: Pulling image: 23%\)\. This host is not delivering; Replace the machine from the GPU bar rents one on another host \(its disk, and any models on it, go with it\)/);
+    assert.match(log, /Waiting for the machine to start \(a new machine takes a few minutes\)[\s\S]*Still waiting: RunPod lists the machine as running, but no container has started on it after 0 min \(RunPod: Pulling image: 23%\)\. A fresh host fetches the 10 GB machine image first, which takes longer far from the registry \(this one is in US-KS-2\); past fifteen minutes with no progress the host is not delivering\.[\s\S]*the rented GPU did not come up in 0 minutes: RunPod lists it as running, but no container has started on it \(RunPod: Pulling image: 23%\)\. This host is not delivering; Replace the machine from the GPU bar rents one on another host \(its disk, and any models on it, go with it\)/);
   } finally {
     Object.assign(machineWait, saved);
     runpod.state.noContainer = false;
@@ -1174,9 +1231,9 @@ test("a data centre where a machine never started its container is avoided by th
     for (let i = 0; i < 3; i++) await json("/api/rent");
     const status = await json("/api/rent");
     assert.deepEqual([status.containerUp, status.dataCenter, status.slowDataCenters], [false, "US-KS-2", []], "no container yet, but ten minutes have not passed");
-    runpod.state.pods[status.id].startedAt = new Date(Date.now() - 11 * 60e3).toISOString();
+    runpod.state.pods[status.id].startedAt = new Date(Date.now() - 16 * 60e3).toISOString();
     const aged = await json("/api/rent");
-    assert.deepEqual(aged.slowDataCenters, ["US-KS-2"], `listed as running with no container for ten minutes: its data centre is remembered; got ${JSON.stringify(aged)}`);
+    assert.deepEqual(aged.slowDataCenters, ["US-KS-2"], `listed as running with no container for a quarter of an hour: its data centre is remembered; got ${JSON.stringify(aged)}`);
     assert.equal((await post("/api/rent/delete", {})).status, 200);
     runpod.state.noContainer = false;
     const again = await post("/api/rent", { gb: 48, diskGb: 100 });

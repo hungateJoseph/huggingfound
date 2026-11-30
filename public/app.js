@@ -6871,6 +6871,7 @@ async function loadRentOptions({ fresh = false, quiet = false } = {}) {
     state.rentProviders = r.providers ?? { runpod: true, vast: false };
     state.rentStock = r.stock ?? {};
     state.rentCommunity = Boolean(r.community);
+    state.rentBalance = r.balance ?? null;
     state.rentCheckedAt = r.checkedAt ?? Date.now();
     state.rentOptionsError = "";
   } catch (err) {
@@ -7210,7 +7211,9 @@ function renderRental() {
     const cost = r.costPerHour != null ? `${money(r.costPerHour)} an hour. ` : "";
     const time = running && r.uptimeSeconds ? `Running for ${minutesText(r.uptimeSeconds)}${r.spent != null ? `, about ${money(r.spent)} this time` : ""}. ` : "";
     const why = stopWhy(r);
-    const stopped = r.status === "EXITED" ? `Stopped: no hourly charge. ${why}The ${r.diskGb ? `${r.diskGb} GB ` : ""}disk keeps its models for ${r.diskPerDay ? `about ${money(r.diskPerDay)} a day (${money(r.diskPerDay * 30)} a month)` : "a small charge a day"}; Start brings it back in a minute or two, Delete removes it and the models.` : "";
+    // Stopped by nothing of this site's: what RunPod or Vast.ai says of it, when they say.
+    const theirs = r.status === "EXITED" && !why && r.podNote ? `${placeOf(r)} says: ${r.podNote}. ` : "";
+    const stopped = r.status === "EXITED" ? `Stopped: no hourly charge. ${why}${theirs}The ${r.diskGb ? `${r.diskGb} GB ` : ""}disk keeps its models for ${r.diskPerDay ? `about ${money(r.diskPerDay)} a day (${money(r.diskPerDay * 30)} a month)` : "a small charge a day"}; Start brings it back in a minute or two, Delete removes it and the models.` : "";
     const todaySpend = r.spentToday ? `Today's machines have cost about ${money(r.spentToday)} so far. ` : "";
     // At the day's cap with someone here: the stop is announced, with the
     // way to put it off by raising the cap.
@@ -7221,9 +7224,9 @@ function renderRental() {
     // never started the container (the image still being fetched, or a
     // host not delivering), said plainly, with RunPod's own word on it and
     // the way out, rather than a bar that looks fine while the hour bills.
-    const stuckMin = running && !r.ready && !r.imagesReady && r.uptimeSeconds > 600 ? Math.round(r.uptimeSeconds / 60) : 0;
+    const stuckMin = running && !r.ready && !r.imagesReady && r.uptimeSeconds > 900 ? Math.round(r.uptimeSeconds / 60) : 0;
     const place = placeOf(r);
-    const stuck = stuckMin ? `<div class="notice warn"><span>Listed as running by ${place} for ${stuckMin} minutes, but ${r.containerUp === false ? "no container has started on it" : r.provider === "vast" && !r.url ? "its secure address (a Cloudflare tunnel the machine opens) has not come up" : "nothing on it answers"}${r.podNote ? ` (${place}: ${esc(r.podNote)})` : ""}. ${r.containerUp === false ? "A fresh host fetches the machine image first, a few minutes; this long, the host is not delivering." : "Stop and Start may bring it back."}${r.dataCenter ? ` Data centre ${esc(r.dataCenter)}${(r.slowDataCenters ?? []).includes(r.dataCenter) ? ", which the next rent is placed away from when the card is in stock elsewhere" : ""}.` : ""}</span> <button class="primary" id="rent-replace-stuck">Replace the machine</button></div>` : "";
+    const stuck = stuckMin ? `<div class="notice warn"><span>Listed as running by ${place} for ${stuckMin} minutes, but ${r.containerUp === false ? "no container has started on it" : r.provider === "vast" && !r.url ? "its secure address (a Cloudflare tunnel the machine opens) has not come up" : "nothing on it answers"}${r.podNote ? ` (${place}: ${esc(r.podNote)})` : ""}. ${r.containerUp === false ? "A fresh host fetches the 10 GB machine image first, which can take ten minutes or more far from the registry; this long with no progress, the host is not delivering." : "Stop and Start may bring it back."}${r.dataCenter ? ` Data centre ${esc(r.dataCenter)}${(r.slowDataCenters ?? []).includes(r.dataCenter) ? ", which the next rent is placed away from when the card is in stock elsewhere" : ""}.` : ""}</span> <button class="primary" id="rent-replace-stuck">Replace the machine</button></div>` : "";
     const older = r.agentVersion != null && r.agentCurrent != null && r.agentVersion < r.agentCurrent;
     const idle = r.idleMinutes ? `Stops by itself after ${r.idleMinutes} minutes without a ${state.hosted ? "download" : "chat or download"}${state.stopOnQuit ? ", and when HuggingFound quits" : ""}.${state.hosted ? " Chats go straight from your browser to the machine, so the site cannot see them; each message you send counts as use." : ""}` : `Never stops by itself${state.stopOnQuit ? "; quitting HuggingFound stops it" : ""}.`;
     panel.innerHTML = `<div class="rent-card">
@@ -7348,10 +7351,13 @@ function renderRental() {
   }
   // The row chosen: the one picked before, else one of the size wanted, else the first free one.
   const rows = rentRows();
+  // A RunPod balance that is nearly spent: a machine stops the moment it runs out.
+  const funds = state.rentBalance;
+  const lowFunds = funds?.prepaid && funds.usd < 5 ? `<div class="notice warn" id="rent-low-funds">RunPod's balance is ${money(funds.usd)}. RunPod stops a machine the moment the balance runs out, and will not start one without an hour's credit for the card: add funds at RunPod before renting.</div>` : "";
   const want = (rows.find((r) => r.key === state.rentWantKey && r.available) ?? rows.find((r) => r.gb === state.rentWant && r.available) ?? rows.find((r) => r.available))?.key;
   const vastError = state.vastKey ? state.rentOptions.find((t) => t.vast?.error)?.vast.error : "";
   const checked = state.rentCheckedAt ? new Date(state.rentCheckedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
-  panel.innerHTML = `<p class="tools-row stock-row"><span class="muted small">${checked ? `Checked at ${checked}.` : ""} Stock changes by the minute.</span><button class="ghost" id="rent-refresh">Check again</button></p>
+  panel.innerHTML = `${lowFunds}<p class="tools-row stock-row"><span class="muted small">${checked ? `Checked at ${checked}.` : ""} Stock changes by the minute.</span><button class="ghost" id="rent-refresh">Check again</button></p>
     ${state.runpodKey ? `<label class="check community" title="RunPod's Community Cloud is machines that third parties host. It is cheaper and often has cards when the Secure Cloud has none; its hosts are less reliable, and your models and Hugging Face token sit on someone else's machine while it runs."><input type="checkbox" id="rent-community" ${state.rentCommunity ? "checked" : ""}> Also rent from RunPod's Community Cloud <small class="muted">third-party hosts: cheaper and more often in stock, less reliable. The Secure Cloud is still used first.</small></label>` : ""}
     ${vastError ? `<p class="notice warn small">Vast.ai's cards are missing from the list: ${esc(vastError)}</p>` : ""}
     <div class="tiers">${rows.map((t) => `<label class="tier ${t.available ? "" : "off"}${t.provider === "vast" ? " vast" : ""}">

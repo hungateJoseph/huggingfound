@@ -263,6 +263,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   const HOLD_MAX_MS = 6 * 3600e3;
   const holds = () => (holdList = holdList.filter((h) => now() - h.at < HOLD_MAX_MS)).length;
   let watching = null;
+  let balanceCache = { at: 0, key: "", value: null };
+  const BALANCE_TTL = 5 * 60e3;
 
   const key = () => env().RUNPOD_API_KEY || "";
   const vastKey = () => env().VAST_API_KEY || "";
@@ -936,6 +938,24 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       };
     },
 
+    // The account's prepaid balance, as RunPod says it, kept a few minutes;
+    // null when RunPod does not say (a key without the billing scope, a
+    // postpaid account's is not a balance, an outage).
+    async balance({ fresh = false } = {}) {
+      if (!key()) return null;
+      if (!fresh && balanceCache.key === key() && now() - balanceCache.at < BALANCE_TTL) return balanceCache.value;
+      let value = null;
+      try {
+        const data = await request("GET", "/billing/balance");
+        const usd = Number(data?.balanceAmount);
+        if (Number.isFinite(usd)) value = { usd: Math.round(usd * 100) / 100, prepaid: String(data?.billingMode ?? "PREPAID").toUpperCase() !== "POSTPAID" };
+      } catch {
+        value = null;
+      }
+      balanceCache = { at: now(), key: key(), value };
+      return value;
+    },
+
     async status({ probe: wantProbe = true } = {}) {
       const id = podId();
       if (!id) {
@@ -968,9 +988,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         return { rented: false, gone: true };
       }
       const running = pod.status === "RUNNING";
-      // Ten minutes listed as running with no container: the host is not
-      // delivering, and its data centre is avoided by the next rent.
-      if (running && !pod.runtime && pod.startedAt && now() - new Date(pod.startedAt).getTime() > 10 * 60e3 && pod.dataCenterId) rememberSlowDataCenter(pod.dataCenterId);
+      // A quarter of an hour listed as running with no container: the host
+      // is not delivering, and its data centre is avoided by the next rent.
+      if (running && !pod.runtime && pod.startedAt && now() - new Date(pod.startedAt).getTime() > 15 * 60e3 && pod.dataCenterId) rememberSlowDataCenter(pod.dataCenterId);
       let ready = Boolean(last?.ready) && running;
       let imagesReady = Boolean(last?.imagesReady) && running;
       let counts = { chat: last?.chatModels ?? 0, images: last?.imageModels ?? 0, imageProblem: last?.imageProblem ?? "", agentVersion: last?.agentVersion ?? null, fp8: last?.fp8 ?? null, agentRefused: last?.agentRefused ?? false };
@@ -1098,6 +1118,12 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       let offer = (await tiers()).find((t) => t.gb === tier.gb);
       if (!offer?.gpu) throw new RentError(`RunPod lists no ${tier.gb} GB card right now.`, 503);
       if (!offer.available) throw new RentError(`Every ${tierLabel(tier)} at RunPod is taken right now. Try another size or try again later.`, 503);
+      // RunPod stops a machine the moment the balance runs out, and asks an
+      // hour's credit for the card to start one: a balance short of that is
+      // said now, rather than as a machine that stops while it starts.
+      const funds = await this.balance({ fresh: true }).catch(() => null);
+      const hour = Number(offer.pricePerHour) || 0;
+      if (funds?.prepaid && funds.usd < Math.max(1, hour)) throw new RentError(`RunPod's balance is $${funds.usd.toFixed(2)}, short of an hour of this card${hour ? ` ($${hour.toFixed(2)})` : ""}: RunPod stops a machine when the balance runs out, and will not start one without an hour's credit for it. Add funds at RunPod, then rent again.`, 402);
       const { secret, podEnv } = machineEnv(disk, origins, offer.pricePerHour);
       // The full image when it can be pulled, otherwise plain Ollama: a
       // machine for chat models only, rather than no machine. With a
