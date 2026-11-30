@@ -2310,6 +2310,32 @@ await step("hosted: clips are asked for by length and quality with a time guesse
   assert.match(await visitor.locator("#shots li:nth-child(1) .shot-text").inputValue(), /the picture's setting kept$/);
   await visitor.click("#scene-discard");
   await visitor.setInputFiles("#video-start", []);
+  // A clip to edit: its length read here and the length field following it,
+  // the frames spread over it; the job carries the clip and how much to
+  // change it. One over ten seconds is turned away.
+  const clipPath = (name) => decodeURIComponent(new URL(`./${name}`, import.meta.url).pathname);
+  await visitor.setInputFiles("#video-clip", clipPath("clip-2s.webm"));
+  await visitor.waitForFunction(() => document.querySelector("#video-seconds")?.disabled === true, null, { timeout: 15000 });
+  assert.match(await visitor.locator("#video-clip-help").innerText(), /^clip-2s\.webm, 2\.0 s: 33 frames spread over it, played back at 17 a second\.$/);
+  assert.equal(await visitor.locator("#video-change-field").isHidden(), false, "how much to change, once a clip is picked");
+  await visitor.locator("#video-change").evaluate((r) => {
+    r.value = "0.55";
+    r.dispatchEvent(new Event("input"));
+  });
+  assert.equal(await visitor.locator("#video-change-out").innerText(), "0.55");
+  assert.equal(await visitor.locator("#video-region-field").isHidden(), false, "the part to change, once a clip is picked");
+  await visitor.fill("#video-region", " the watch on his  wrist ");
+  await visitor.fill("#image-prompt", "the same scene as a watercolour");
+  await visitor.click("#image-go");
+  await visitor.waitForFunction(() => /Asking the rented GPU to edit the clip: 33 frames at 832 by 480, 20 steps/.test(document.querySelector("#image-log")?.textContent ?? ""), null, { timeout: 20000 });
+  await visitor.waitForFunction(() => !document.querySelector("#image-go").disabled, null, { timeout: 20000 });
+  const editJob = rentedAgent.state.jobs.at(-1);
+  assert.deepEqual([editJob.prompt, editJob.frames, editJob.fps, editJob.strength, editJob.video?.slice(0, 23), editJob.init ?? null, editJob.region], ["the same scene as a watercolour", 33, 17, 0.55, "data:video/webm;base64,", null, "the watch on his wrist"]);
+  assert.match(await visitor.locator("#image-log").innerText(), /Editing clip-2s\.webm \(2\.0 s\): 33 frames spread over it, repainted to strength 0\.55; the change kept to "the watch on his wrist", found in each frame on the machine\./);
+  await visitor.setInputFiles("#video-clip", clipPath("clip-11s.webm"));
+  await visitor.waitForFunction(() => /clip-11s\.webm runs 11\.0 s; a clip can be up to 10 s\. Trim it first/.test(document.querySelector("#notice")?.textContent ?? ""), null, { timeout: 15000 });
+  assert.equal(await visitor.locator("#video-seconds").isDisabled(), false, "the length field is free again");
+  await visitor.fill("#image-prompt", "");
   await pickKind(visitor, "short");
   await visitor.fill("#video-seconds", "3");
   await visitor.fill("#image-prompt", "");
@@ -2318,10 +2344,10 @@ await step("hosted: clips are asked for by length and quality with a time guesse
   await visitor.locator("#found .model", { hasText: "Wan2.2-TI2V-5B-Diffusers" }).locator(".name").click();
   // The machine is stopped, so the window offers to start it; the clips show all the same.
   await visitor.waitForSelector("#kept .image-card");
-  assert.equal(await visitor.locator("#kept .image-card").count(), 17, `the two clips, the reply, the unexpanded one, the three pieces, the joined clip, the piece made again and the clip fixed with it, the continuation, the slow clip, the three shots, the joined scene and the clip made without shots; got: ${JSON.stringify(await visitor.$$eval("#kept .caption", (els) => els.map((e) => e.textContent.slice(0, 90))))}`);
-  assert.match(await visitor.locator("#kept").innerText(), /Kept here[\s\S]*17 results made with this model[\s\S]*no shots please[\s\S]*as a scene of 3 shots[\s\S]*shot 3 of 3[\s\S]*shot 1 of 3[\s\S]*piece 2 made again for it, the rest kept[\s\S]*piece 2 of 3, made again[\s\S]*Continues an earlier clip[\s\S]*12\.2 s in 3 pieces[\s\S]*piece 3 of 3[\s\S]*piece 1 of 3[\s\S]*In reply to an earlier clip \("slower camera pan"\)[\s\S]*a long walk[\s\S]*2\.1 s at low quality[\s\S]*waves at dusk[\s\S]*5\.1 s at high quality/);
+  assert.equal(await visitor.locator("#kept .image-card").count(), 18, `the two clips, the reply, the unexpanded one, the three pieces, the joined clip, the piece made again and the clip fixed with it, the continuation, the slow clip, the three shots, the joined scene, the clip made without shots and the edited clip; got: ${JSON.stringify(await visitor.$$eval("#kept .caption", (els) => els.map((e) => e.textContent.slice(0, 90))))}`);
+  assert.match(await visitor.locator("#kept").innerText(), /Kept here[\s\S]*18 results made with this model[\s\S]*editing the clip clip-2s\.webm, only the watch on his wrist · the same scene as a watercolour · editing the clip \(2\.0 s, 33 frames\) at low quality, 832 by 480, 20 steps[\s\S]*no shots please[\s\S]*as a scene of 3 shots[\s\S]*shot 3 of 3[\s\S]*shot 1 of 3[\s\S]*piece 2 made again for it, the rest kept[\s\S]*piece 2 of 3, made again[\s\S]*Continues an earlier clip[\s\S]*12\.2 s in 3 pieces[\s\S]*piece 3 of 3[\s\S]*piece 1 of 3[\s\S]*In reply to an earlier clip \("slower camera pan"\)[\s\S]*a long walk[\s\S]*2\.1 s at low quality[\s\S]*waves at dusk[\s\S]*5\.1 s at high quality/);
   await visitor.locator("#kept .kept-remove").first().click();
-  await visitor.waitForFunction(() => document.querySelectorAll("#kept .image-card").length === 16);
+  await visitor.waitForFunction(() => document.querySelectorAll("#kept .image-card").length === 17);
   // Results from an earlier session wait under a folded bar; this
   // session's stay on show.
   const sessionWas = await visitor.evaluate(() => sessionStorage.getItem("hfSessionStart"));
@@ -2329,10 +2355,10 @@ await step("hosted: clips are asked for by length and quality with a time guesse
   await visitor.keyboard.press("Escape");
   await visitor.locator("#found .model", { hasText: "Wan2.2-TI2V-5B-Diffusers" }).locator(".name").click();
   await visitor.waitForSelector("#kept .kept-older");
-  assert.match(await visitor.locator("#kept .kept-older summary").innerText(), /^Earlier sessions · 16 results, /);
+  assert.match(await visitor.locator("#kept .kept-older summary").innerText(), /^Earlier sessions · 17 results, /);
   assert.equal(await visitor.locator("#kept .image-card").count(), 0, "folded away until asked for");
   await visitor.click("#kept .kept-older summary");
-  await visitor.waitForFunction(() => document.querySelectorAll("#kept .kept-older .image-card").length === 16);
+  await visitor.waitForFunction(() => document.querySelectorAll("#kept .kept-older .image-card").length === 17);
   await visitor.evaluate((v) => sessionStorage.setItem("hfSessionStart", v), sessionWas);
   await visitor.keyboard.press("Escape");
   // The machine stopped as asked; started again, and the clip model taken

@@ -32,12 +32,12 @@ rl.on("line", (line) => {
     const index = path.join(req.dir, "model_index.json");
     if (!fs.existsSync(index)) return say({ ok: false, error: "ValueError: that folder has no model_index.json; it is not a diffusers model" });
     const cls = JSON.parse(fs.readFileSync(index, "utf8"))._class_name ?? "";
-    loaded = { dir: req.dir, kind: /Video|Wan|LTX|Mochi|CogVideoX|Hunyuan/.test(cls) ? "video" : "image" };
+    loaded = { dir: req.dir, kind: /Video|Wan|LTX|Mochi|CogVideoX|Hunyuan|Lucy/.test(cls) ? "video" : "image" };
     return say({ ok: true, kind: loaded.kind, offloaded: false, weightsGb: 0.1, vramGb: 48 });
   }
   if (req.op === "generate") {
     if (!loaded) return say({ ok: false, error: "ValueError: no model is loaded" });
-    if (process.env.FAKE_WORKER_LOG) fs.appendFileSync(process.env.FAKE_WORKER_LOG, JSON.stringify({ ...req, init: req.init ? `${req.init.length} chars` : null, lastInit: req.lastInit ? `${req.lastInit.length} chars` : null, references: req.references ? req.references.map((r) => `${r.length} chars`) : null, ipImage: req.ipImage ? `${req.ipImage.length} chars` : null }) + "\n");
+    if (process.env.FAKE_WORKER_LOG) fs.appendFileSync(process.env.FAKE_WORKER_LOG, JSON.stringify({ ...req, init: req.init ? `${req.init.length} chars` : null, lastInit: req.lastInit ? `${req.lastInit.length} chars` : null, references: req.references ? req.references.map((r) => `${r.length} chars`) : null, ipImage: req.ipImage ? `${req.ipImage.length} chars` : null, video: req.video ? `${req.video.length} chars` : null, region: req.region ?? null }) + "\n");
     if ((loaded.adapters ?? []).some((a) => !["lora", "transformer"].includes(a.kind)) && !req.ipImage) return say({ ok: false, error: "ValueError: this add-on needs a reference picture" });
     if (/fail please/.test(req.prompt)) return say({ ok: false, error: "RuntimeError: the model choked" });
     // Out of memory drops the model, as worker.py does; "quietly" is the

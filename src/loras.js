@@ -18,6 +18,11 @@ export const CIVITAI_BASES = {
   "Wan-AI/Wan2.2-I2V-A14B-Diffusers": ["Wan Video 2.2 I2V-A14B"],
 };
 
+// A model built on another's transformer takes that model's LoRAs: Lucy
+// Edit Dev is Wan 2.2's 5B model trained to edit a clip.
+export const LORA_KIN = { "decart-ai/Lucy-Edit-Dev": "Wan-AI/Wan2.2-TI2V-5B-Diffusers" };
+const kinOf = (base) => LORA_KIN[base] ?? base;
+
 // The family and generation in a model's name: "wan 2.2" for Civitai's
 // "Wan Video 2.2 TI2V-5B" and for the Hub's Wan-AI/Wan2.2-TI2V-5B-Diffusers
 // alike, "minimax 3" for MiniMax H3 however it is spelled. A LoRA made for
@@ -32,7 +37,7 @@ export function familyOf(name) {
 export const sameFamily = (a, b) => Boolean(familyOf(a)) && familyOf(a) === familyOf(b);
 // What Civitai calls a base model's generation: the names filed under any
 // Hub model of the same family and generation.
-export const civitaiNames = (base) => Object.entries(CIVITAI_BASES).filter(([k]) => k === base || sameFamily(k, base)).flatMap(([, v]) => v);
+export const civitaiNames = (base) => Object.entries(CIVITAI_BASES).filter(([k]) => k === kinOf(base) || sameFamily(k, kinOf(base))).flatMap(([, v]) => v);
 // The Hub models on this site that take a LoRA made for a base, named as
 // Civitai names it ("Wan Video 2.2 I2V-A14B") or as a Hub repository: the
 // model it was made for first, then the others of its generation. A
@@ -43,7 +48,10 @@ export function modelsFor(name) {
   const exact = keys.filter((k) => k === name || k === `${name}-Diffusers` || CIVITAI_BASES[k].includes(name));
   const family = keys.filter((k) => !exact.includes(k) && sameFamily(k, name));
   const own = !exact.length && family.length && String(name).includes("/") ? [name] : [];
-  return [...own, ...exact, ...family];
+  const found = [...own, ...exact, ...family];
+  // Models built on one of these take the same LoRAs.
+  const built = Object.entries(LORA_KIN).filter(([k, on]) => !found.includes(k) && found.includes(on)).map(([k]) => k);
+  return [...found, ...built];
 }
 // Something made for another model, refused with the models that do take it
 // (on the error as `madeFor`, for a page to offer them).
@@ -93,7 +101,8 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
     };
     // Filed under the base itself, or under another model of its generation
     // (a LoRA for Wan 2.2's I2V-A14B fits its TI2V-5B); the base's own first.
-    const bases = [base, ...Object.keys(CIVITAI_BASES).filter((k) => k !== base && sameFamily(k, base))];
+    const kin = kinOf(base);
+    const bases = [...new Set([base, kin, ...Object.keys(CIVITAI_BASES).filter((k) => k !== kin && sameFamily(k, kin))])];
     const asked = await Promise.all(bases.flatMap((b) => [ask("adapter", 40, b), ask("finetune", 20, b)]));
     const adapters = asked.filter((_, i) => i % 2 === 0).flat();
     const finetunes = asked.filter((_, i) => i % 2 === 1).flat();
@@ -158,7 +167,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
         });
         const tags = (info?.tags ?? []).map((t) => String(t));
         const bases = tags.filter((t) => t.startsWith("base_model:")).map((t) => t.split(":").pop());
-        if (bases.length && !bases.some((b) => b === base || sameFamily(b, base))) throw madeForAnother(where.id, bases[0], base);
+        if (bases.length && !bases.some((b) => b === base || b === kinOf(base) || sameFamily(b, kinOf(base)))) throw madeForAnother(where.id, bases[0], base);
         const files = await this.hubFiles(where.id);
         const kind = files.some((f) => f.kind === "lora") ? "lora" : "finetune";
         return { source: "hf", id: where.id, name: where.id.split("/").pop(), creator: where.id.split("/")[0], url: `https://huggingface.co/${where.id}`, kind, downloads: info?.downloads ?? 0, likes: info?.likes ?? 0, adult: tags.includes("not-for-all-audiences") || tags.includes("nsfw"), files, via: where.via };
@@ -170,7 +179,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
       if (!kind) throw new Error(`${m.name ?? "That model"} is a Civitai ${m.type ?? "model"}, not a LoRA or a fine-tuned checkpoint`);
       const version = (m.modelVersions ?? []).find((v) => String(v.id) === String(where.version)) ?? (m.modelVersions ?? [])[0];
       const names = civitaiNames(base);
-      if (version?.baseModel && !names.includes(version.baseModel) && !sameFamily(version.baseModel, base)) throw madeForAnother(m.name, version.baseModel, base);
+      if (version?.baseModel && !names.includes(version.baseModel) && !sameFamily(version.baseModel, kinOf(base))) throw madeForAnother(m.name, version.baseModel, base);
       const files = civitaiFiles(m, kind, version?.id);
       if (!files.length) throw new Error(`${m.name} has no .safetensors file the machine can use`);
       return { ...civitaiItem(m, kind, files), via: where.via };
@@ -187,7 +196,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
           });
           const names = civitaiNames(base);
           const versions = m.modelVersions ?? [];
-          const picked = versions.find((v) => version != null && String(v.id) === String(version)) ?? versions.find((v) => !names.length || names.includes(v.baseModel) || sameFamily(v.baseModel, base)) ?? versions[0];
+          const picked = versions.find((v) => version != null && String(v.id) === String(version)) ?? versions.find((v) => !names.length || names.includes(v.baseModel) || sameFamily(v.baseModel, kinOf(base))) ?? versions[0];
           if (!picked) throw new Error(`${m.name ?? "That model"} has no version on Civitai`);
           const full = await getJson(new URL(`/api/v1/model-versions/${picked.id}`, civitaiBase), "Civitai").catch(() => picked);
           const stats = new Map();

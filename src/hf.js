@@ -71,7 +71,7 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
     // A search for a kind of output also asks the Hub for that kind by its
     // pipeline, since the makers of video models rarely put "video" in the name.
     const kind = wantedKind(terms);
-    const pipelines = { video: ["text-to-video", "image-to-video"], images: ["text-to-image"], speech: ["automatic-speech-recognition"] }[kind] ?? [];
+    const pipelines = { video: ["text-to-video", "image-to-video", "video-to-video"], images: ["text-to-image"], speech: ["automatic-speech-recognition"] }[kind] ?? [];
     for (const pipeline_tag of pipelines) {
       queries.push({ pipeline_tag, sort: "trendingScore", direction: "-1", limit: "25" });
       queries.push({ pipeline_tag, sort: "likes", direction: "-1", limit: "15" });

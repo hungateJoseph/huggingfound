@@ -261,8 +261,11 @@ export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull
 // Wan 2.2's 5B model, which failed every clip given one; 33: Wan's text
 // encoder off the card during the passes, which a 720p clip ran out of, and
 // MiniMax-H3 LoRAs that reach the projections outside the block stack, which
-// were refused as made for another model).
-export const AGENT_VERSION = 33;
+// were refused as made for another model; 34: a clip edited, from an
+// instruction on Lucy Edit Dev or repainted from a description on Wan 2.1
+// and Wan 2.2's 5B model, the change kept to a named part of it, and a
+// LoRA of the wrong width refused plainly).
+export const AGENT_VERSION = 34;
 
 function staleMachine(model, gpu, kind, what) {
   const have = gpu.version ?? null;
@@ -456,6 +459,14 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
   // frame counts of 17n + 5 on a canvas of multiples of 32 with a 768
   // short edge; smaller canvases are its biggest speed lever.
   const minimax = /minimax-h3/i.test(model.id);
+  // Lucy Edit Dev (Decart): Wan 2.2's 5B model trained to change a clip
+  // from an instruction, everything else kept. It makes nothing from words
+  // alone: a clip is what it takes, 81 frames at most on its 832 by 480
+  // canvas, which the clip's own shape bends. A Wan model of one transformer
+  // (2.1, and 2.2's 5B) repaints a clip from a description instead, to a
+  // strength; the A14B pair has no such pipeline in the library yet.
+  const lucy = /lucy-edit/i.test(model.id);
+  const clipEdit = lucy ? "instruction" : /wan2\.[12]/i.test(model.id) && !/a14b|vace/i.test(model.id) ? "strength" : null;
   // What a clip can be, for the page to pick a length and a quality from
   // and guess the time: frames a second, the lengths the model makes, the
   // frame counts its video VAE decodes, and three levels of steps and size.
@@ -473,6 +484,8 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
     ? { fps: 24, minSeconds: 2, maxSeconds: 10, defaultSeconds: 5, frameStep: 8, frameAdd: 1, sound: true, cfg, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 8, width: 768, height: 512, text: ltxText.low }, medium: { steps: 8, width: 1280, height: 704, text: ltxText.medium }, high: { steps: 8, width: 1280, height: 704, expand: true, text: ltxText.high } } }
     : minimax
     ? minimaxSpec(repo.gb, cfg)
+    : lucy
+    ? { fps: 24, minSeconds: 1, maxSeconds: 3.4, defaultSeconds: 3, frameStep: 4, frameAdd: 1, sound: false, cfg: 5, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 20, width: 832, height: 480, text: "20 passes" }, medium: { steps: 30, width: 832, height: 480, text: "30 passes" }, high: { steps: 50, width: 832, height: 480, text: "50 passes, the maker's setting" } } }
     : { fps: 16, minSeconds: 1, maxSeconds: 5, defaultSeconds: 3, frameStep: 4, frameAdd: 1, sound: false, cfg, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 20, width: 832, height: 480, text: levelText.low }, medium: { steps: 30, width: 1280, height: 704, text: levelText.medium }, high: { steps: 50, width: 1280, height: 704, expand: true, text: levelText.high } } }) : null;
   const qualities = withGpuSeconds(video
     ? ltx
@@ -483,6 +496,12 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
         }
       : minimax
       ? MINIMAX_QUALITIES(cfg)
+      : lucy
+      ? {
+          fast: { steps: 20, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 20 passes" },
+          default: { steps: 30, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 30 passes" },
+          max: { steps: 50, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 50 passes, the maker's setting" },
+        }
       : {
         fast: { steps: 20, width: 832, height: 480, frames: 33, fps: 16, cfg, text: "a 2-second clip at 480p" },
         default: { steps: 30, width: 832, height: 480, frames: 49, fps: 16, cfg, text: "a 3-second clip at 480p" },
@@ -521,10 +540,11 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
       command: `download ${repo.reference.files.length} files of ${model.id} (the reference part) onto the rented GPU`,
     });
   }
-  const speed = { text: video ? "A short clip takes a few minutes on a data-centre card; the first one longer while the model loads." : "A picture takes some seconds to a minute on a data-centre card; the first one longer while the model loads.", seconds: null };
-  // An image-to-video model animates a picture; a text-to-video one may take one as well.
-  const startPicture = video ? (/image-to-video/.test(model.pipeline ?? "") && !(model.tags ?? []).includes("text-to-video") ? "required" : "optional") : null;
-  return { runnable: true, runner: "diffusers", file: repo, fit, tierGb: recommendedGb(repo.gb, modular, ltx), speed, measured: "", steps, qualities, ...(videoSpec ? { video: videoSpec } : {}), fast, style: imageStyle(model), remote: detected.gpu.url, tryWith: { kind: video ? "video" : "image", repo: model.id, file: "model_index.json", agent: detected.gpu.url, engine: "diffusers", ...(startPicture ? { startPicture } : {}), ...(video ? { addonsHere: (detected.gpu.addons ?? []).slice(0, 400) } : {}), ...(repo.reference ? { references: referenceDone, referenceGb: repo.reference.gb, ...(referenceRoom ? { referenceGrowTo: referenceRoom.growTo } : {}) } : {}) }, remove: [{ kind: "gpu-file", repo: model.id, file: "model_index.json" }] };
+  const speed = { text: lucy ? "Changes a clip of up to ten seconds that you give it, as your instruction says, in a few minutes on a data-centre card; the first one longer while the model loads." : video ? "A short clip takes a few minutes on a data-centre card; the first one longer while the model loads." : "A picture takes some seconds to a minute on a data-centre card; the first one longer while the model loads.", seconds: null };
+  // An image-to-video model animates a picture; a text-to-video one may take
+  // one as well. Lucy Edit takes a clip and no picture.
+  const startPicture = video && !lucy ? (/image-to-video/.test(model.pipeline ?? "") && !(model.tags ?? []).includes("text-to-video") ? "required" : "optional") : null;
+  return { runnable: true, runner: "diffusers", file: repo, fit, tierGb: recommendedGb(repo.gb, modular, ltx), speed, measured: "", steps, qualities, ...(videoSpec ? { video: videoSpec } : {}), fast, style: imageStyle(model), remote: detected.gpu.url, tryWith: { kind: video ? "video" : "image", repo: model.id, file: "model_index.json", agent: detected.gpu.url, engine: "diffusers", ...(startPicture ? { startPicture } : {}), ...(clipEdit ? { clip: clipEdit } : {}), ...(video ? { addonsHere: (detected.gpu.addons ?? []).slice(0, 400) } : {}), ...(repo.reference ? { references: referenceDone, referenceGb: repo.reference.gb, ...(referenceRoom ? { referenceGrowTo: referenceRoom.growTo } : {}) } : {}) }, remove: [{ kind: "gpu-file", repo: model.id, file: "model_index.json" }] };
 }
 
 // How a folder model sits on the rented machine's card or cards: whole,

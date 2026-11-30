@@ -98,6 +98,8 @@ def unload():
     state["workflow"] = None
     state["fp8"] = False
     state["compiled"] = False
+    state["twins"] = {}
+    state["edit"] = None
     gc.collect()
     with contextlib.suppress(Exception):
         import torch
@@ -150,8 +152,9 @@ def load(req):
         with open(os.path.join(model_dir, "model_index.json"), encoding="utf-8") as f:
             index = json.load(f)
         cls = str(index.get("_class_name", ""))
-        # Wan, LTX, Mochi and CogVideoX name their pipelines after themselves.
-        kind = "video" if any(w in cls for w in ("Video", "Wan", "LTX", "Mochi", "CogVideoX", "Allegro", "Latte", "SkyReels", "Hunyuan", "MiniMax")) else "image"
+        # Wan, LTX, Mochi and CogVideoX name their pipelines after themselves;
+        # Lucy Edit (Decart's editing build of Wan 2.2's 5B model) after itself.
+        kind = "video" if any(w in cls for w in ("Video", "Wan", "LTX", "Mochi", "CogVideoX", "Allegro", "Latte", "SkyReels", "Hunyuan", "MiniMax", "Lucy")) else "image"
         weights = folder_gb(model_dir)
         # A fine-tuned transformer from a single file (DaSiWa's MiniMax-H3)
         # takes the base transformer's place as the pipeline loads.
@@ -181,7 +184,8 @@ def load(req):
     # picture at 121 frames ran a 141 GB card out with everything resident.
     # Wan's text encoder (11 GB of its 21) likewise: a 5-second clip at 720p
     # from a picture ran a 48 GB card out in its first pass with it resident.
-    if mode == "gpu" and type(pipe).__name__.startswith(("LTX2", "Wan")) and torch.cuda.is_available():
+    # Lucy Edit carries the same encoder.
+    if mode == "gpu" and type(pipe).__name__.startswith(("LTX2", "Wan", "Lucy")) and torch.cuda.is_available():
         try:
             pipe.enable_model_cpu_offload()
             mode = "staged"
@@ -364,6 +368,7 @@ def apply_adapter(pipe, adapter, dtype):
     folder, name = os.path.split(path)
     scale = float(adapter.get("scale") or (0.8 if kind == "lora" else 0.6))
     if kind == "lora":
+        check_lora_width(pipe, path)
         if state.get("modular") or not hasattr(pipe, "load_lora_weights"):
             apply_transformer_lora(pipe, path, scale)
             return
@@ -393,6 +398,45 @@ def apply_adapter(pipe, adapter, dtype):
         lfolder, lname = os.path.split(str(lora))
         pipe.load_lora_weights(lfolder, weight_name=lname, adapter_name="faceid")
         pipe.set_adapters(["faceid"], adapter_weights=[0.7])
+
+
+def lora_width(path):
+    """How wide a transformer the LoRA was trained on: the input width its
+    attention projections' A matrices take, read from the file's header."""
+    from safetensors import safe_open
+
+    widths = {}
+    with contextlib.suppress(Exception), safe_open(path, "pt") as f:
+        for k in f.keys():
+            if not k.endswith("weight") or not (".lora_A." in k or ".lora_down." in k or k.endswith("lora_A.weight")):
+                continue
+            if not any(x in k for x in ("attn", "to_q", "q_proj", "qkv")):
+                continue
+            shape = f.get_slice(k).get_shape()
+            if len(shape) == 2:
+                widths[int(shape[1])] = widths.get(int(shape[1]), 0) + 1
+    return max(widths, key=widths.get) if widths else None
+
+
+def transformer_width(pipe):
+    cfg = {}
+    with contextlib.suppress(Exception):
+        cfg = dict(pipe.transformer.config)
+    heads, head = cfg.get("num_attention_heads"), cfg.get("attention_head_dim")
+    if heads and head:
+        return int(heads) * int(head)
+    return cfg.get("hidden_size")
+
+
+WIDTH_NAMES = {3072: "Wan 2.2's 5B model and Lucy Edit", 5120: "Wan's 14B models (2.1's, and 2.2's A14B pair)", 1536: "Wan 2.1's 1.3B model"}
+
+
+def check_lora_width(pipe, path):
+    """A LoRA trained on a transformer of another width cannot load; said
+    plainly, with the models it was made for, before the library trips."""
+    want, have = lora_width(path), transformer_width(pipe)
+    if want and have and want != have:
+        raise ValueError(f"{os.path.basename(path)} was trained for a transformer {want} wide ({WIDTH_NAMES.get(want, 'another model')}); this model's is {have} wide ({WIDTH_NAMES.get(have, 'this family')}): pick a LoRA made for it, or open the model it was made for")
 
 
 # ---- LoRAs on a video model's transformer ------------------------------------------
@@ -947,20 +991,26 @@ def ltx_rate(pipe):
 
 def ltx_twin(pipe):
     """The image-to-video pipeline over the loaded one's components, made once."""
-    if state.get("twin_of") is pipe and state.get("twin") is not None:
-        return state["twin"]
     from diffusers import LTX2ImageToVideoPipeline
 
-    return keep_twin(pipe, LTX2ImageToVideoPipeline.from_pipe(pipe))
+    return twin_for(pipe, "LTX2ImageToVideoPipeline") or keep_twin(pipe, LTX2ImageToVideoPipeline.from_pipe(pipe))
+
+
+def twin_for(pipe, name):
+    """A twin pipeline of this class over the loaded one, when made already."""
+    held = (state.get("twins") or {}).get(name)
+    return held[1] if held and held[0] is pipe else None
 
 
 def keep_twin(pipe, twin):
-    """A twin pipeline set up like the loaded one and remembered for the next clip."""
+    """A twin pipeline set up like the loaded one and remembered for the next
+    clip, by its class: a Wan model has one twin that animates a picture and
+    another that repaints a clip."""
     with contextlib.suppress(Exception):
         twin.set_progress_bar_config(disable=True)
     if state.get("mode") == "staged":
         twin.enable_model_cpu_offload()
-    state["twin"], state["twin_of"] = twin, pipe
+    state.setdefault("twins", {})[type(twin).__name__] = (pipe, twin)
     return twin
 
 
@@ -974,8 +1024,9 @@ def keep_twin(pipe, twin):
 
 
 def wan_twin(pipe):
-    if state.get("twin_of") is pipe and state.get("twin") is not None:
-        return state["twin"]
+    made = twin_for(pipe, "WanImageToVideoPipeline")
+    if made is not None:
+        return made
     cfg = {}
     with contextlib.suppress(Exception):
         cfg = dict(pipe.config)
@@ -986,21 +1037,175 @@ def wan_twin(pipe):
     return keep_twin(pipe, WanImageToVideoPipeline.from_pipe(pipe, expand_timesteps=True, boundary_ratio=cfg.get("boundary_ratio")))
 
 
+def canvas_grain(pipe):
+    """The grid a model's VAE and patches want the canvas on."""
+    with contextlib.suppress(Exception):
+        return int(pipe.vae_scale_factor_spatial) * int(pipe.transformer.config.patch_size[1])
+    return 16
+
+
+def fit_canvas(width, height, source, grain):
+    """A canvas of the preset's area in the source's shape, on the grid."""
+    w, h = int(width or 1280), int(height or 704)
+    if source and source[0] and source[1]:
+        area, ratio = w * h, source[0] / source[1]
+        w, h = math.sqrt(area * ratio), math.sqrt(area / ratio)
+    return max(grain, round(w / grain) * grain), max(grain, round(h / grain) * grain)
+
+
 def fit_wan_request(pipe, kwargs, image):
     """The canvas keeps the preset's area but follows the picture's shape, on
     the grid Wan's VAE and patches want; the pipeline would otherwise stretch
     the picture onto the preset."""
-    grain = 16
-    with contextlib.suppress(Exception):
-        grain = int(pipe.vae_scale_factor_spatial) * int(pipe.transformer.config.patch_size[1])
-    w, h = int(kwargs.get("width") or 1280), int(kwargs.get("height") or 704)
-    if getattr(image, "width", 0) and getattr(image, "height", 0):
-        area, ratio = w * h, image.width / image.height
-        w, h = math.sqrt(area * ratio), math.sqrt(area / ratio)
-    w, h = max(grain, round(w / grain) * grain), max(grain, round(h / grain) * grain)
+    size = (image.width, image.height) if getattr(image, "width", 0) and getattr(image, "height", 0) else None
+    w, h = fit_canvas(kwargs.get("width"), kwargs.get("height"), size, canvas_grain(pipe))
     if (w, h) != (kwargs.get("width"), kwargs.get("height")):
         say({"progress": 0, "note": f"within what this model makes: canvas {kwargs.get('width')} by {kwargs.get('height')} to {w} by {h}, the picture's shape"})
         kwargs["width"], kwargs["height"] = w, h
+
+
+# ---- A clip to edit -------------------------------------------------------------
+# A short clip (ten seconds at most, from the page) arrives as MP4 or WebM
+# bytes. Its frames are read with PyAV, spread evenly over the whole clip to
+# the frame count asked for, and sized to the canvas: the preset's area in
+# the clip's own shape, on the model's grid. Lucy Edit (Decart's editing
+# build of Wan 2.2's 5B model) takes them as the clip to change from an
+# instruction, everything else kept; a Wan model repaints them from a
+# description through its video-to-video pipeline, to a strength. The page
+# sets the frame rate so the frames play back over the clip's own length.
+
+
+def read_clip(data, frames, width, height, grain):
+    """The clip's frames, `frames` of them spread evenly over it, each sized
+    to the canvas; and the clip's own size."""
+    import av
+    import numpy as np
+    from PIL import Image
+
+    pics = []
+    source = None
+    canvas = None
+    try:
+        with av.open(io.BytesIO(data)) as container:
+            stream = container.streams.video[0]
+            stream.thread_type = "AUTO"
+            for frame in container.decode(stream):
+                if source is None:
+                    source = (frame.width, frame.height)
+                    canvas = fit_canvas(width, height, source, grain)
+                pics.append(frame.to_image().convert("RGB").resize(canvas, Image.LANCZOS))
+    except Exception as err:  # noqa: BLE001
+        raise ValueError(f"the clip could not be read ({type(err).__name__}: {str(err)[:160]}); MP4 and WebM work") from err
+    if not pics:
+        raise ValueError("the clip has no frames the machine can read")
+    n = max(1, int(frames or len(pics)))
+    picked = np.linspace(0, len(pics) - 1, n).round().astype(int)
+    return [pics[i] for i in picked], source
+
+
+def region_masks(frames, words):
+    """Where the named part is in each frame, as a soft mask at the frame's
+    size: CLIPSeg (a small text-to-mask model) on every frame, smoothed over
+    neighbouring frames, grown a little and feathered. Says in how many
+    frames the part was found and how much of the picture it covers."""
+    import numpy as np
+    import torch
+    from PIL import Image, ImageFilter
+
+    seg = state.get("seg")
+    if seg is None:
+        try:
+            from transformers import CLIPSegForImageSegmentation, CLIPSegProcessor
+
+            processor = CLIPSegProcessor.from_pretrained(SEG_MODEL)
+            model = CLIPSegForImageSegmentation.from_pretrained(SEG_MODEL).eval()
+        except Exception as err:  # noqa: BLE001
+            raise ValueError(f"the part finder ({SEG_MODEL}) could not be fetched ({type(err).__name__}: {str(err)[:160]}); leave the part empty to let the words alone steer the change") from err
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        model.to(device)
+        state["seg"] = seg = (processor, model, device)
+    processor, model, device = seg
+    w, h = frames[0].size
+    probs = []
+    with torch.inference_mode():
+        for i in range(0, len(frames), 16):
+            batch = frames[i : i + 16]
+            inputs = processor(text=[words] * len(batch), images=batch, return_tensors="pt", padding=True).to(device)
+            logits = model(**inputs).logits
+            if logits.ndim == 2:
+                logits = logits[None]
+            probs.extend(torch.sigmoid(logits.float()).cpu().numpy())
+    probs = np.stack(probs)
+    # Smoothed over neighbouring frames, so the mask does not flicker.
+    smooth = probs.copy()
+    if len(probs) > 2:
+        smooth[1:-1] = (probs[:-2] + probs[1:-1] + probs[2:]) / 3
+    found = int((smooth.reshape(len(smooth), -1).max(axis=1) > SEG_THRESHOLD).sum())
+    if found < max(1, len(frames) // 2):
+        raise ValueError(f"nothing in the clip answered to \"{words}\" (found in {found} of {len(frames)} frames); name the part in other words, or leave it empty to let the words alone steer the change")
+    masks = []
+    grow = max(3, int(round(min(w, h) * 0.03)) | 1)
+    for m in smooth:
+        hard = (m > SEG_THRESHOLD).astype(np.uint8) * 255
+        pic = Image.fromarray(hard).resize((w, h), Image.BILINEAR).filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(grow))
+        masks.append(np.asarray(pic, dtype=np.float32) / 255.0)
+    cover = float(np.mean([m.mean() for m in masks]))
+    say({"progress": 0, "note": f"the change kept to \"{words}\": found in {found} of {len(frames)} frames, about {max(1, round(cover * 100))}% of the picture"})
+    return masks
+
+
+SEG_MODEL = "CIDAS/clipseg-rd64-refined"
+SEG_THRESHOLD = 0.4
+
+
+def keep_outside(edited, originals, masks):
+    """The edited frames inside the masks, the originals outside."""
+    import numpy as np
+    from PIL import Image
+
+    out = []
+    for e, o, m in zip(edited, originals, masks):
+        a = np.asarray(frame_to_pil(e).convert("RGB").resize(o.size), dtype=np.float32)
+        b = np.asarray(o, dtype=np.float32)
+        k = m[..., None]
+        out.append(Image.fromarray(np.clip(a * k + b * (1 - k), 0, 255).astype(np.uint8)))
+    return out
+
+
+def edit_clip(pipe, kwargs, req):
+    """The pipeline that edits a clip, with the clip's frames in the request:
+    Lucy Edit itself, or a Wan model's video-to-video twin."""
+    name = type(pipe).__name__
+    if name.startswith("Lucy"):
+        twin = pipe
+    elif name.startswith("Wan") and not name.startswith("WanVACE"):
+        if getattr(pipe, "transformer_2", None) is not None:
+            raise ValueError("Wan's A14B pair has no clip-editing pipeline in the library yet; Wan 2.2's 5B model and Wan 2.1 repaint a clip, and Lucy Edit Dev changes one from an instruction")
+        from diffusers import WanVideoToVideoPipeline
+
+        twin = twin_for(pipe, "WanVideoToVideoPipeline") or keep_twin(pipe, WanVideoToVideoPipeline.from_pipe(pipe))
+    else:
+        raise ValueError("this model cannot edit a clip; Lucy Edit Dev changes one from an instruction, and Wan 2.1 and Wan 2.2's 5B model repaint one from a description")
+    params = accepted(twin)
+    frames, source = read_clip(base64.b64decode(req["video"]), int(req.get("frames") or 81), req.get("width") or 832, req.get("height") or 480, canvas_grain(twin))
+    w, h = frames[0].size
+    kwargs["video"] = frames
+    # Wan's video-to-video pipeline takes the count from the clip itself.
+    if "num_frames" in params:
+        kwargs["num_frames"] = len(frames)
+    else:
+        kwargs.pop("num_frames", None)
+    if "width" in params:
+        kwargs["width"], kwargs["height"] = w, h
+    strength = None
+    if "strength" in params:
+        strength = min(0.95, max(0.1, float(req.get("strength") or 0.7)))
+        kwargs["strength"] = strength
+    say({"progress": 0, "note": f"editing a clip of {source[0]} by {source[1]}: {len(frames)} frames of it on a {w} by {h} canvas" + (f", repainted to strength {strength:g}" if strength is not None else ", changed as the words say")})
+    # A part named: the change is kept to where the part is in each frame.
+    words = " ".join(str(req.get("region") or "").split())[:120]
+    state["edit"] = {"frames": frames, "masks": region_masks(frames, words) if words else None}
+    return twin, params
 
 
 def fit_ltx_request(kwargs, params, fps, image=None):
@@ -1266,6 +1471,7 @@ def generate(req):
     kind = state["kind"]
     params = accepted(pipe)
     ltx2 = type(pipe).__name__.startswith("LTX2")
+    state["edit"] = None
     steps = int(req.get("steps") or 28)
     kwargs = {"prompt": req.get("prompt", ""), "num_inference_steps": steps}
     if "negative_prompt" in params and req.get("negative"):
@@ -1314,6 +1520,15 @@ def generate(req):
     last_init = req.get("lastInit")
     if last_init and "last_image" in params:
         kwargs["last_image"] = Image.open(io.BytesIO(base64.b64decode(last_init))).convert("RGB")
+    # A clip to edit: its frames go to the pipeline that changes them, and a
+    # starting picture given beside it is left aside.
+    if type(pipe).__name__.startswith("Lucy") and not req.get("video"):
+        raise ValueError("Lucy Edit changes a clip you give it, and makes nothing from words alone; pick the clip to change")
+    if req.get("video"):
+        pipe, params = edit_clip(pipe, kwargs, req)
+        if req.get("init"):
+            say({"progress": 0, "note": "a clip and a starting picture were both given; the clip is the one edited"})
+            req = {**req, "init": None}
     init = req.get("init")
     if init:
         image = Image.open(io.BytesIO(base64.b64decode(init))).convert("RGB")
@@ -1398,6 +1613,11 @@ def generate(req):
 
     if getattr(result, "frames", None) is not None:
         frames = result.frames[0]
+        # A part named for an edited clip: the rest of every frame is the
+        # clip's own, pixel for pixel.
+        edit = state.get("edit")
+        if edit and edit.get("masks") is not None:
+            frames = keep_outside(frames, edit["frames"], edit["masks"])
         data, sound = write_clip(frames, fps, audio, rate)
         # The last frame apart, as a picture: the next piece of a longer
         # clip, or a continuation, starts from it.
