@@ -112,12 +112,21 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     const rental = ctx.rental;
     if (!rental || !run?.finished) return;
     run.stopAfter = on;
+    // The machine the flag was set for: a replacement rented meanwhile is
+    // not the one asked about, and is left to start.
+    run.stopAfterMachine ??= rental.cached()?.id ?? null;
     if (run.stopAfterWatched) return;
     run.stopAfterWatched = true;
-    run.finished.then(async () => {
+    run.finished.then(async (status) => {
       if (!run.stopAfter) return;
+      // Only a download that finished stops the machine. One that failed
+      // leaves it as it is: a machine that never came up is still starting
+      // (a stop then is what a start that failed looks like), and a machine
+      // nobody uses is stopped by the idle watch in any case.
+      if (status !== "done") return;
       await new Promise((r) => setTimeout(r, doneStopDelayMs));
       if (!run.stopAfter) return;
+      if (run.stopAfterMachine && rental.cached()?.id !== run.stopAfterMachine) return;
       if (listRuns(ctx.user?.id ?? null).some((r) => r.status === "running" && r.id !== run.id)) return;
       if ((await rental.machineBusy().catch(() => null)) === true) return;
       await rental.stop({ reason: "done" }).catch(() => {});
@@ -908,7 +917,9 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
           const tiers = mine.configured() ? await mine.tiers({ fresh: url.searchParams.get("fresh") === "1" }) : TIERS.map((t) => ({ ...t, gpu: null, pricePerHour: null, available: false }));
           // With each size, what the site has seen of its stock: how long it
           // has been sold out and how long it took to come back before.
-          return send(res, 200, { configured: mine.configured(), providers: mine.providers(), community: mine.usesCommunity(), tiers, stock: stock.summaries(tiers.map((t) => t.gb)), checkedAt: Date.now() });
+          // RunPod's balance beside the sizes: a machine stops the moment it runs out.
+          const balance = mine.configured() ? await mine.balance({ fresh: url.searchParams.get("fresh") === "1" }).catch(() => null) : null;
+          return send(res, 200, { configured: mine.configured(), providers: mine.providers(), community: mine.usesCommunity(), tiers, stock: stock.summaries(tiers.map((t) => t.gb)), checkedAt: Date.now(), balance });
         }
         if (req.method === "GET" && action === "registries") return send(res, 200, { registries: mine.configured() ? await mine.registries() : [] });
         // The other HuggingFound machines on the RunPod account, each still

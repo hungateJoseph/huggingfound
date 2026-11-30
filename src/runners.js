@@ -17,7 +17,10 @@ export const DATA_DIR = process.env.HUGGINGFOUND_HOME || path.join(os.homedir(),
 // How long a download waits for a rented machine to come up before it
 // gives up and says why, and how often it says the machine is listed as
 // running with no container yet. Tests shorten both.
-export const machineWait = { ceilingMs: 10 * 60e3, noteEveryMs: 2 * 60e3, statusEveryMs: 30e3, pollMs: 5000 };
+// A download waits for its machine up to the ceiling with nothing moving;
+// while RunPod's note on the pod moves (the image's pull, by percent) it
+// waits on, up to `mostMs`.
+export const machineWait = { ceilingMs: 15 * 60e3, mostMs: 30 * 60e3, noteEveryMs: 2 * 60e3, statusEveryMs: 30e3, pollMs: 5000 };
 export const MODELS_DIR = path.join(DATA_DIR, "models");
 export const BIN_DIR = path.join(DATA_DIR, "bin");
 export const OUTPUT_DIR = path.join(DATA_DIR, "output");
@@ -934,8 +937,7 @@ function goneError(status) {
 // Why a machine waited for never answered: RunPod lists it as running
 // with no container on it (a host not delivering), or its container is up
 // but nothing on it answers.
-function notUp(status) {
-  const minutes = Math.round(machineWait.ceilingMs / 60e3);
+function notUp(status, minutes = Math.round(machineWait.ceilingMs / 60e3)) {
   if (status?.status === "RUNNING" && status.containerUp === false) return `the rented GPU did not come up in ${minutes} minutes: RunPod lists it as running, but no container has started on it${status.podNote ? ` (RunPod: ${status.podNote})` : ""}. This host is not delivering; Replace the machine from the GPU bar rents one on another host (its disk, and any models on it, go with it)`;
   if (status?.status === "RUNNING") return `the rented GPU did not answer in ${minutes} minutes: its container is up, but nothing on it answers. Stop it and start it again from the GPU bar; if it still does not answer, replace it`;
   return `the rented GPU did not answer in ${minutes} minutes; check the machine in Settings`;
@@ -1035,6 +1037,10 @@ function agentDownload(title, route, body, fetchImpl, agent, owner, { machine = 
     let status = null;
     let statusAt = -Infinity;
     let noted = 0;
+    // RunPod's word on the pod and when it last changed: a note that moves
+    // is a host delivering, slowly.
+    let note = null;
+    let moved = 0;
     for (;;) {
       if (cancelled()) return;
       try {
@@ -1053,11 +1059,17 @@ function agentDownload(title, route, body, fetchImpl, agent, owner, { machine = 
         status = (await machine?.().catch(() => null)) ?? null;
         const gone = goneError(status);
         if (gone) throw gone;
+        if (status?.podNote && status.podNote !== note) {
+          note = status.podNote;
+          moved = waited;
+        }
       }
-      if (waited > machineWait.ceilingMs) throw new Error(notUp(status));
+      // Past the ceiling with nothing moving, or past the most it waits
+      // whatever moves, the download gives up and names the way out.
+      if (waited > machineWait.ceilingMs && (waited - moved > machineWait.ceilingMs || waited > machineWait.mostMs)) throw new Error(notUp(status, Math.round(waited / 60e3)));
       if (status?.status === "RUNNING" && status.containerUp === false && waited >= machineWait.noteEveryMs && waited - noted >= machineWait.noteEveryMs) {
         noted = waited;
-        emit(`Still waiting: RunPod lists the machine as running, but no container has started on it after ${Math.round(waited / 60e3)} min${status.podNote ? ` (RunPod: ${status.podNote})` : ""}. A fresh host fetches the 9 GB machine image first, which takes longer far from the registry${status.dataCenter ? ` (this one is in ${status.dataCenter})` : ""}; past ten minutes the host is not delivering.`);
+        emit(`Still waiting: RunPod lists the machine as running, but no container has started on it after ${Math.round(waited / 60e3)} min${status.podNote ? ` (RunPod: ${status.podNote})` : ""}. A fresh host fetches the 10 GB machine image first, which takes longer far from the registry${status.dataCenter ? ` (this one is in ${status.dataCenter})` : ""}; past fifteen minutes with no progress the host is not delivering.`);
       }
       if (!said) emit("Waiting for the machine to start (a new machine takes a few minutes)");
       said = true;
