@@ -22,6 +22,12 @@ function downloadSteps(route, data) {
     const total = 0.5 * 1024 ** 3;
     return { lines: [{ status: `file 1 of ${data.files.length}: ${data.files[0]}` }, { status: `downloading ${data.files[0]}`, total, completed: total, file: data.files[0] }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: "model_index.json", gb: 20.4, engine: "diffusers" }) };
   }
+  if (route === "/download-split") {
+    const total = 72 * 1024 ** 3;
+    const names = data.files.map((f) => f.split("/").pop());
+    // As the real agent lists it: one model, by its first part, run by llama.cpp.
+    return { lines: [{ status: `file 1 of ${names.length}: ${names[0]}` }, { status: `downloading ${names[0]}`, total, completed: total, file: names[0] }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: [...names].sort()[0], gb: 144.4, engine: "llama", parts: names.length }) };
+  }
   const total = 1.3 * 1024 ** 3;
   return { lines: [{ status: `file 1 of ${data.files.length}: ${data.files[0].from}` }, { status: `downloading ${data.files[0].from}`, total, completed: total, file: data.files[0].from }, { status: "merging the parts into one checkpoint" }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: data.into, gb: 6.5 }) };
 }
@@ -67,8 +73,8 @@ export function startStubAgent() {
         res.setHeader("Content-Type", "application/json");
         return res.end(JSON.stringify({ error: "Bad model name" }));
       }
-      if (["/download", "/download-addon", "/download-repo", "/download-folder"].includes(req.url)) {
-        state.downloads.push(req.url === "/download" ? { repo: data.repo, file: data.file, token: data.token ?? null } : req.url === "/download-addon" ? { repo: data.repo, files: data.files, addon: true, token: data.token ?? null } : req.url === "/download-repo" ? { repo: data.repo, files: data.files, token: data.token ?? null } : { repo: data.repo, files: data.files, into: data.into, token: data.token ?? null });
+      if (["/download", "/download-addon", "/download-repo", "/download-folder", "/download-split"].includes(req.url)) {
+        state.downloads.push(req.url === "/download-split" ? { repo: data.repo, files: data.files, split: true, gb: data.gb ?? null, token: data.token ?? null } : req.url === "/download" ? { repo: data.repo, file: data.file, token: data.token ?? null } : req.url === "/download-addon" ? { repo: data.repo, files: data.files, addon: true, token: data.token ?? null } : req.url === "/download-repo" ? { repo: data.repo, files: data.files, token: data.token ?? null } : { repo: data.repo, files: data.files, into: data.into, token: data.token ?? null });
         Object.defineProperty(data, "__state", { value: state, enumerable: false });
       }
       res.setHeader("Content-Type", "application/json");
@@ -94,7 +100,7 @@ export function startStubAgent() {
       }
       // The four download routes stream their lines, or run detached with
       // an id the site polls, as the real agent does.
-      if (["/download", "/download-addon", "/download-repo", "/download-folder"].includes(req.url)) {
+      if (["/download", "/download-addon", "/download-repo", "/download-folder", "/download-split"].includes(req.url)) {
         const steps = downloadSteps(req.url, data);
         const run = async (write) => {
           for (const line of steps.lines) {
@@ -104,7 +110,7 @@ export function startStubAgent() {
           steps.done();
         };
         if (data.detach) {
-          const key = req.url === "/download" ? `/download|${data.repo}|${data.file}` : req.url === "/download-folder" ? `/download-folder|${data.repo}|${data.into}` : `${req.url}|${data.repo}`;
+          const key = req.url === "/download" ? `/download|${data.repo}|${data.file}` : req.url === "/download-folder" ? `/download-folder|${data.repo}|${data.into}` : req.url === "/download-split" ? `/download-split|${data.repo}|${data.files.map((f) => f.split("/").pop()).sort()[0]}` : `${req.url}|${data.repo}`;
           const running = [...state.tasks.values()].find((t) => t.key === key && t.status === "running");
           res.statusCode = 202;
           if (running) return res.end(JSON.stringify({ id: running.id, status: "running", attached: true }));

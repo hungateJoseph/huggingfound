@@ -63,6 +63,11 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
     const viaPull = !model.gated && quant;
     const localName = model.name.toLowerCase().replace(/-gguf$/i, "").replace(/[^a-z0-9.-]/g, "-");
     const ollamaName = viaPull ? `hf.co/${model.id}:${quant}` : localName;
+    // A model published in numbered parts: Hugging Face hands Ollama no
+    // such model, so the rented machine's agent fetches the parts and
+    // llama.cpp's own server there loads them as one. It is asked for
+    // under the name Ollama would have used, and the agent tells them apart.
+    if (file.split) return splitChatPlan({ model, file, fit, speed, quant, detected, hasToken });
     // On a chat server the only step is the download, done by the server.
     if (detected.ollama.remote) {
       if (!viaPull) {
@@ -252,7 +257,7 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
 // The agent on a rented machine grows with the app; a machine rented
 // before a feature runs an older image. Each feature names the version it
 // needs, and a plan for an older machine says to replace it.
-export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull-addon": 4, "pull-lora": 19 };
+export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull-addon": 4, "pull-lora": 19, "pull-chat-split": 35 };
 // The version a machine needs to be current: the newest image whose
 // change a machine on an older one cannot do without (30: fp8 weights
 // kept off a model that takes turns on the card, where they failed every
@@ -264,8 +269,44 @@ export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull
 // were refused as made for another model; 34: a clip edited, from an
 // instruction on Lucy Edit Dev or repainted from a description on Wan 2.1
 // and Wan 2.2's 5B model, the change kept to a named part of it, and a
-// LoRA of the wrong width refused plainly).
-export const AGENT_VERSION = 34;
+// LoRA of the wrong width refused plainly; 35: the face and hair kept out
+// of a named part, and the clip's own sound kept on the edited clip; 35
+// also brings llama.cpp's server, for chat models in several files).
+export const AGENT_VERSION = 35;
+
+// A chat model in numbered parts runs only on a machine HuggingFound
+// rents: its agent fetches every part onto the disk, and llama.cpp's
+// server (in the image from version 35) loads them from the first.
+function splitChatPlan({ model, file, fit, speed, quant, detected, hasToken }) {
+  const size = file.gb ? `${file.gb.toFixed(1)} GB` : "size unknown";
+  const count = file.parts.length;
+  const base = { file, fit, speed, link: model.url };
+  if (!quant) return { ...base, runnable: false, reason: `${model.name} comes as ${count} files whose names say no quantization HuggingFound knows, so it cannot tell which set to fetch.`, steps: [] };
+  if (model.gated && !hasToken) return { ...base, runnable: false, gated: true, reason: `${model.name} is gated: accept its licence on Hugging Face and add a read token in Settings, and the rented GPU fetches it with that token.`, steps: [] };
+  if (!detected.ollama.remote) {
+    return { ...base, runnable: false, needsGpu: true, diskGb: diskFor(file.gb), reason: `${model.name} comes as ${count} files that load together (${size}), which Ollama cannot fetch from Hugging Face. A GPU rented through HuggingFound runs it: the machine downloads the files and llama.cpp loads them as one model.`, steps: [] };
+  }
+  const gpu = detected.gpu;
+  if (!gpu?.url) {
+    return { ...base, runnable: false, reason: `${model.name} comes as ${count} files that load together (${size}). The chat server in Settings is Ollama, which cannot fetch a model published that way; a GPU rented through HuggingFound can.`, steps: [] };
+  }
+  const stale = staleMachine(model, gpu, "pull-chat-split", "chat models published in several files could run there");
+  if (stale) return stale;
+  const first = file.name.split("/").pop();
+  const done = gpu.files.includes(`${model.id}/${first}`);
+  const room = done ? null : diskRoom(gpu, model, file.gb || 0);
+  if (room) return room;
+  const name = `hf.co/${model.id}:${quant}`;
+  const steps = [{
+    kind: "pull-chat-split",
+    args: { repo: model.id, file: first, files: file.parts, gb: file.gb || 0 },
+    title: `Download the model's ${count} files on the rented GPU (${size})`,
+    text: `The machine fetches the ${quant} version of ${model.name} straight from Hugging Face onto its own disk, ${count} files that load as one model; nothing comes to this computer. llama.cpp runs it there, and the first message waits while the model loads into the GPU. ${fit.text}.${gpu.running ? "" : ` ${serverDownNote(gpu.rented)}`}`,
+    done,
+    command: `download ${count} files of ${model.id} (${quant}) onto the rented GPU`,
+  }];
+  return { runnable: true, runner: "ollama", engine: "llama", file, fit, speed, measured: "", steps, remote: detected.ollama.remote, tryWith: { kind: "chat", model: name }, remove: [{ kind: "gpu-file", repo: model.id, file: first }] };
+}
 
 function staleMachine(model, gpu, kind, what) {
   const have = gpu.version ?? null;
@@ -461,7 +502,7 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
   const minimax = /minimax-h3/i.test(model.id);
   // Lucy Edit Dev (Decart): Wan 2.2's 5B model trained to change a clip
   // from an instruction, everything else kept. It makes nothing from words
-  // alone: a clip is what it takes, 81 frames at most on its 832 by 480
+  // alone: a clip is what it takes, 121 frames at most on its 832 by 480
   // canvas, which the clip's own shape bends. A Wan model of one transformer
   // (2.1, and 2.2's 5B) repaints a clip from a description instead, to a
   // strength; the A14B pair has no such pipeline in the library yet.
@@ -485,7 +526,7 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
     : minimax
     ? minimaxSpec(repo.gb, cfg)
     : lucy
-    ? { fps: 24, minSeconds: 1, maxSeconds: 3.4, defaultSeconds: 3, frameStep: 4, frameAdd: 1, sound: false, cfg: 5, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 20, width: 832, height: 480, text: "20 passes" }, medium: { steps: 30, width: 832, height: 480, text: "30 passes" }, high: { steps: 50, width: 832, height: 480, text: "50 passes, the maker's setting" } } }
+    ? { fps: 24, minSeconds: 1, maxSeconds: 5, defaultSeconds: 5, frameStep: 4, frameAdd: 1, sound: false, cfg: 5, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 20, width: 832, height: 480, text: "20 passes" }, medium: { steps: 30, width: 832, height: 480, text: "30 passes" }, high: { steps: 50, width: 832, height: 480, text: "50 passes, the maker's setting" } } }
     : { fps: 16, minSeconds: 1, maxSeconds: 5, defaultSeconds: 3, frameStep: 4, frameAdd: 1, sound: false, cfg, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 20, width: 832, height: 480, text: levelText.low }, medium: { steps: 30, width: 1280, height: 704, text: levelText.medium }, high: { steps: 50, width: 1280, height: 704, expand: true, text: levelText.high } } }) : null;
   const qualities = withGpuSeconds(video
     ? ltx
@@ -498,9 +539,9 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
       ? MINIMAX_QUALITIES(cfg)
       : lucy
       ? {
-          fast: { steps: 20, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 20 passes" },
-          default: { steps: 30, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 30 passes" },
-          max: { steps: 50, width: 832, height: 480, frames: 81, fps: 24, cfg: 5, text: "the clip changed in 50 passes, the maker's setting" },
+          fast: { steps: 20, width: 832, height: 480, frames: 121, fps: 24, cfg: 5, text: "the clip changed in 20 passes" },
+          default: { steps: 30, width: 832, height: 480, frames: 121, fps: 24, cfg: 5, text: "the clip changed in 30 passes" },
+          max: { steps: 50, width: 832, height: 480, frames: 121, fps: 24, cfg: 5, text: "the clip changed in 50 passes, the maker's setting" },
         }
       : {
         fast: { steps: 20, width: 832, height: 480, frames: 33, fps: 16, cfg, text: "a 2-second clip at 480p" },

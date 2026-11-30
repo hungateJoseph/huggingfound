@@ -1103,11 +1103,39 @@ def read_clip(data, frames, width, height, grain):
     return [pics[i] for i in picked], source
 
 
-def region_masks(frames, words):
+def region_masks(frames, words, keep=None):
     """Where the named part is in each frame, as a soft mask at the frame's
     size: CLIPSeg (a small text-to-mask model) on every frame, smoothed over
     neighbouring frames, grown a little and feathered. Says in how many
-    frames the part was found and how much of the picture it covers."""
+    frames the part was found and how much of the picture it covers. The
+    person's face and hair are kept out of it unless the part names them:
+    an outfit changed is not a face changed."""
+    import numpy as np
+
+    masks, found = soft_masks(frames, words)
+    if found < max(1, len(frames) // 2):
+        raise ValueError(f"nothing in the clip answered to \"{words}\" (found in {found} of {len(frames)} frames); name the part in other words, or leave it empty to let the words alone steer the change")
+    if keep is None:
+        keep = () if any(w in words.lower() for w in KEEP_NAMED) else KEEP_OUT
+    kept = []
+    for other in keep:
+        theirs, seen = soft_masks(frames, other)
+        if seen:
+            masks = [np.clip(m - o, 0, 1) for m, o in zip(masks, theirs)]
+            kept.append(other.split()[-1])
+    cover = float(np.mean([m.mean() for m in masks]))
+    say({"progress": 0, "note": f"the change kept to \"{words}\": found in {found} of {len(frames)} frames, about {max(1, round(cover * 100))}% of the picture" + (f"; the {' and '.join(kept)} kept out of it" if kept else "")})
+    return masks
+
+
+# What stays out of a named part unless the part names it.
+KEEP_OUT = ("the person's face", "the person's hair")
+KEEP_NAMED = ("face", "hair", "head", "person", "woman", "man", "girl", "boy", "body", "skin", "whole")
+
+
+def soft_masks(frames, words):
+    """CLIPSeg's masks for the words on every frame, smoothed, grown and
+    feathered, at the frame's size; and in how many frames it found them."""
     import numpy as np
     import torch
     from PIL import Image, ImageFilter
@@ -1141,17 +1169,13 @@ def region_masks(frames, words):
     if len(probs) > 2:
         smooth[1:-1] = (probs[:-2] + probs[1:-1] + probs[2:]) / 3
     found = int((smooth.reshape(len(smooth), -1).max(axis=1) > SEG_THRESHOLD).sum())
-    if found < max(1, len(frames) // 2):
-        raise ValueError(f"nothing in the clip answered to \"{words}\" (found in {found} of {len(frames)} frames); name the part in other words, or leave it empty to let the words alone steer the change")
     masks = []
     grow = max(3, int(round(min(w, h) * 0.03)) | 1)
     for m in smooth:
         hard = (m > SEG_THRESHOLD).astype(np.uint8) * 255
         pic = Image.fromarray(hard).resize((w, h), Image.BILINEAR).filter(ImageFilter.MaxFilter(grow)).filter(ImageFilter.GaussianBlur(grow))
         masks.append(np.asarray(pic, dtype=np.float32) / 255.0)
-    cover = float(np.mean([m.mean() for m in masks]))
-    say({"progress": 0, "note": f"the change kept to \"{words}\": found in {found} of {len(frames)} frames, about {max(1, round(cover * 100))}% of the picture"})
-    return masks
+    return masks, found
 
 
 SEG_MODEL = "CIDAS/clipseg-rd64-refined"
@@ -1204,8 +1228,31 @@ def edit_clip(pipe, kwargs, req):
     say({"progress": 0, "note": f"editing a clip of {source[0]} by {source[1]}: {len(frames)} frames of it on a {w} by {h} canvas" + (f", repainted to strength {strength:g}" if strength is not None else ", changed as the words say")})
     # A part named: the change is kept to where the part is in each frame.
     words = " ".join(str(req.get("region") or "").split())[:120]
-    state["edit"] = {"frames": frames, "masks": region_masks(frames, words) if words else None}
+    state["edit"] = {"frames": frames, "masks": region_masks(frames, words) if words else None, "source": base64.b64decode(req["video"])}
     return twin, params
+
+
+def with_source_sound(video, source):
+    """The edited clip with the soundtrack of the clip it came from, when
+    that one had a soundtrack; the clip as it was otherwise. The frames were
+    spread over the whole clip, so the sound lines up."""
+    import imageio_ffmpeg
+
+    paths = []
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as v, tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as src, tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as out:
+            paths = [v.name, src.name, out.name]
+            v.write(video)
+            src.write(source)
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-i", paths[0], "-i", paths[1], "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", paths[2]], check=True, timeout=600, capture_output=True)
+        with open(paths[2], "rb") as f:
+            return f.read(), True
+    except Exception:  # noqa: BLE001
+        return video, False
+    finally:
+        for p in paths:
+            with contextlib.suppress(OSError):
+                os.remove(p)
 
 
 def fit_ltx_request(kwargs, params, fps, image=None):
@@ -1619,6 +1666,8 @@ def generate(req):
         if edit and edit.get("masks") is not None:
             frames = keep_outside(frames, edit["frames"], edit["masks"])
         data, sound = write_clip(frames, fps, audio, rate)
+        if edit and not sound and edit.get("source"):
+            data, sound = with_source_sound(data, edit["source"])
         # The last frame apart, as a picture: the next piece of a longer
         # clip, or a continuation, starts from it.
         last = None
