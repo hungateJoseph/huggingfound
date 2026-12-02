@@ -114,9 +114,12 @@ button.ghost { background: transparent; }
 .model .said .line { display: flex; gap: 6px; }
 .model .said .line b { color: var(--muted); font-weight: 600; flex: none; }
 .model .said .line.author b { color: var(--accent-ink); }
-.model .more { align-self: flex-start; font-size: 12px; padding: 2px 8px; }
-.model .expanded { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 4px; }
-.model .expanded .by { font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+/* A card's review lines stay two lines tall at most, so cards in a row line up. */
+.model .said .line span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.model .said.none { color: var(--muted); }
+/* The numbers sit at the foot of every card, whatever is above them. */
+.model .meta.stats { margin-top: auto; padding-top: 2px; }
+.model .meta.tags { gap: 6px; }
 details#web-found summary { cursor: pointer; margin-top: 8px; }
 .model .voice { font-size: 12.5px; color: var(--muted); font-style: italic; }
 .model .voice::before { content: "\201C"; }
@@ -513,14 +516,25 @@ body[data-hosted="1"] button.hosted-only { display: inline-block; }
 button.danger { color: var(--bad); }
 button.danger:hover { border-color: var(--bad); }
 /* Sign in and create an account: the form first, Google under it when it is set up. */
-.auth-form { display: grid; gap: 4px; }
-.auth-form .field { margin: 4px 0; }
-.auth-form button { justify-self: start; margin-top: 6px; }
-.or { text-align: center; margin: 12px 0 4px; }
+/* One column, one width: the fields, the button and Google's button all span it.
+   400px across is the widest Google draws its button, so the card is sized to that. */
+.modal-card.auth { width: min(450px, 100%); padding: 24px 24px 22px; }
+.modal-card.auth .modal-head { align-items: center; margin-bottom: 18px; }
+.auth-form { display: grid; gap: 14px; }
+.auth-form .field { margin: 0; }
+.auth-form .field small { margin-top: -2px; }
+.auth-form button { justify-self: stretch; width: 100%; margin-top: 4px; padding: 10px 14px; font-size: 15px; }
+.auth-error { color: var(--bad); margin: 12px 0 0; }
+.auth-error:empty { display: none; }
+.or { display: flex; align-items: center; gap: 12px; margin: 18px 0; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.or[hidden] { display: none; }
+.auth-foot { text-align: center; margin: 18px 0 0; }
 .account .avatar { width: 26px; height: 26px; border-radius: 50%; }
 .account button { font-size: 13px; padding: 4px 10px; }
 .account-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-.google-host { min-height: 44px; margin: 8px 0; }
+.google-host { min-height: 44px; margin: 0; display: flex; justify-content: center; }
+.google-host[hidden] { display: none; }
 /* What an account keeps, said once, when it is made. */
 .keeps { margin: 0 0 16px; display: grid; gap: 10px; }
 .keeps div { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: baseline; font-size: 14px; }
@@ -560,6 +574,7 @@ a.button { display: inline-block; border: 1px solid var(--line); border-radius: 
 .effort small { flex-basis: 100%; }
 /* What a model makes, and models a person has hidden. */
 .pill.makes { background: var(--chip); color: var(--ink); }
+.pill.runs-at { background: var(--chip); color: var(--muted); }
 .pill.cannot { background: var(--warn-soft); color: var(--warn); }
 .pill.hidden-by { background: var(--chip); color: var(--muted); }
 .modal-buttons { display: flex; gap: 6px; flex-shrink: 0; }

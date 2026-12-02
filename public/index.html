@@ -232,7 +232,7 @@ npm start</code>
   </div>
 
   <div class="modal" id="signin" hidden>
-    <div class="modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="signin-title">
+    <div class="modal-card narrow auth" role="dialog" aria-modal="true" aria-labelledby="signin-title">
       <div class="modal-head">
         <h2 id="signin-title">Sign in</h2>
         <button class="ghost" id="close-signin" aria-label="Close" title="Close">&times;</button>
@@ -242,15 +242,15 @@ npm start</code>
         <label class="field"><span>Password</span><input type="password" id="signin-password" autocomplete="current-password" required></label>
         <button class="primary" type="submit">Sign in</button>
       </form>
-      <p class="muted small" id="signin-error"></p>
-      <p class="muted small or">or</p>
+      <p class="small auth-error" id="signin-error" role="alert"></p>
+      <p class="muted small or"><span>or</span></p>
       <div id="google-button" class="google-host"></div>
-      <p class="muted small">New here? <a href="#" id="to-signup">Create an account</a>.</p>
+      <p class="muted small auth-foot">New here? <a href="#" id="to-signup">Create an account</a>.</p>
     </div>
   </div>
 
   <div class="modal" id="signup" hidden>
-    <div class="modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="signup-title">
+    <div class="modal-card narrow auth" role="dialog" aria-modal="true" aria-labelledby="signup-title">
       <div class="modal-head">
         <h2 id="signup-title">Create an account</h2>
         <button class="ghost" id="close-signup" aria-label="Close" title="Close">&times;</button>
@@ -261,10 +261,10 @@ npm start</code>
         <label class="field"><span>Password</span><input type="password" id="signup-password" autocomplete="new-password" minlength="8" required><small class="muted">At least 8 characters.</small></label>
         <button class="primary" type="submit">Create account</button>
       </form>
-      <p class="muted small" id="signup-error"></p>
-      <p class="muted small or">or</p>
+      <p class="small auth-error" id="signup-error" role="alert"></p>
+      <p class="muted small or"><span>or</span></p>
       <div id="google-button-signup" class="google-host"></div>
-      <p class="muted small"><a href="/privacy.html">How privacy works here</a>. Already have one? <a href="#" id="to-signin">Sign in</a>.</p>
+      <p class="muted small auth-foot">Already have one? <a href="#" id="to-signin">Sign in</a>. <a href="/privacy.html">How privacy works here</a>.</p>
     </div>
   </div>
 

@@ -350,7 +350,9 @@ await step("turning the runnable filter off shows Python-only models with their 
   const card = page.locator("#models .model", { hasText: "Llama-3.1-8B-Instruct" });
   await card.waitFor();
   assert.match(await card.innerText(), /Gated/);
-  assert.match(await card.innerText(), /Python \+ transformers/);
+  // The card says it in plain words; the runner's own name is in the tooltip.
+  assert.match(await card.innerText(), /Not set up to run here/);
+  assert.match(await card.locator(".pill.runs-at").getAttribute("title"), /Python \+ transformers/);
   await page.check("#only-runnable");
 });
 
@@ -408,19 +410,16 @@ await step("a trait search asks the hub and lists what it finds", async () => {
   await page.waitForFunction(() => document.querySelector("#results").hidden);
 });
 
-await step("gathering what people say puts summary lines on cards, with More to expand", async () => {
+await step("gathering what people say puts summary lines on cards, and the card opens the rest", async () => {
   await page.click("#gather-voices");
   await page.waitForFunction(() => /Gathered for \d+ models/.test(document.querySelector("#voices-status").textContent));
   await page.click("#home-categories [data-cat=easy]");
   const card = page.locator("#models .model", { hasText: "Llama-3.2-3B-Instruct-GGUF" });
   assert.match(await card.locator(".said").innerText(), /roleplay/i);
   assert.match(await card.locator(".said .line").first().innerText(), /^Users/);
-  await card.locator("button[data-more]").click();
-  await card.locator(".expanded:not([hidden])").waitFor();
-  assert.match(await card.locator(".expanded").innerText(), /Open the model for every source/);
-  assert.equal(await page.locator("#modal").isVisible(), false, "More does not open the model window");
-  await card.locator("button[data-more]").click();
-  assert.equal(await card.locator(".expanded").isVisible(), false);
+  assert.equal(await card.locator("button").count(), 0, "no More button: the card itself opens the model");
+  assert.equal(await card.locator(".said .line.setting, .said .line.missing").count(), 0, "settings advice is not on cards");
+  assert.equal(await card.locator(".meta.stats").count(), 1, "the numbers sit in one row at the foot");
 });
 
 await step("one search box finds models by name and by what people say", async () => {
@@ -1029,14 +1028,8 @@ await step("cards carry what users say and one tag for what the model makes; the
   const card = page.locator("#models .model", { hasText: "Llama-3.2-3B-Instruct-GGUF" });
   assert.equal(await card.locator(".pill.makes").count(), 1);
   assert.equal(await card.locator(".pill.runner").count(), 0, "the runner is not a card tag");
-  assert.ok((await card.locator(".said .line").count()) <= 2, "at most two lines before More");
-  await card.locator("button[data-more]").click();
-  await card.locator(".expanded:not([hidden])").waitFor();
-  const shown = await card.locator(".said > .line span").allTextContents();
-  const more = await card.locator(".expanded .line span").allTextContents();
-  assert.ok(more.every((t) => !shown.includes(t)), "More shows only what the card did not");
-  assert.doesNotMatch(await card.locator(".expanded .by").innerText(), /lifted from the comments/);
-  await card.locator("button[data-more]").click();
+  assert.ok((await card.locator(".said .line").count()) <= 2, "at most two lines on a card");
+  assert.equal(await card.locator("button[data-more]").count(), 0, "the rest is in the window, not behind a More button");
   // The window still names the author and the runner, and keeps the facts to one row.
   await card.locator(".name").click();
   await page.waitForSelector("#modal-body .fit-card");
@@ -1341,7 +1334,7 @@ await step("a Vast.ai key adds its cards to the same list, each marked Vast.ai, 
   await page.click("#close-settings");
 });
 
-await step("every card says what the model makes, and a search for pictures marks the text models that cannot", async () => {
+await step("every card says what the model makes, and a search for pictures leaves out the text models that cannot", async () => {
   await toBrowse(page);
   await page.click("#home-categories [data-cat=chat]");
   assert.match(await page.locator("#models .model", { hasText: "Cydonia-24B-v2-GGUF" }).locator(".pill.makes").innerText(), /Text only, no pictures/);
@@ -1355,12 +1348,9 @@ await step("every card says what the model makes, and a search for pictures mark
   await page.fill("#trait", "pictures of a chat");
   await page.click("#trait-go");
   await page.waitForSelector("#found .model");
-  const cannotCards = page.locator("#found .model", { has: page.locator(".pill.cannot") });
-  assert.ok((await cannotCards.count()) > 0, "a picture search still turns up chat models, marked");
-  assert.equal(await cannotCards.first().locator(".pill.cannot").innerText(), "Does not make images");
-  assert.equal(await cannotCards.first().locator(".pill.makes").count(), 0, "one tag, not two");
-  const imageCards = page.locator("#found .model", { has: page.locator(".pill.makes", { hasText: "Makes images" }) });
-  if (await imageCards.count()) assert.equal(await imageCards.first().locator(".pill.cannot").count(), 0);
+  // Something makes pictures, so the chat models the words also matched are left out.
+  assert.equal(await page.locator("#found .model .pill.cannot").count(), 0, "nothing that cannot make pictures is listed");
+  assert.equal(await page.locator("#found .model").count(), await page.locator("#found .model", { has: page.locator(".pill.makes", { hasText: "Makes images" }) }).count(), "every result makes images");
   await page.fill("#trait", "");
   await page.click("#trait-go");
   await page.waitForFunction(() => document.querySelector("#results").hidden);

@@ -561,11 +561,7 @@ function render() {
   }
 
   for (const card of document.querySelectorAll(".model")) {
-    const open = (e) => {
-      if (e.target.closest(".expanded") || e.target.closest("[data-more]")) return;
-      openModel(card.dataset.id);
-    };
-    card.addEventListener("click", open);
+    card.addEventListener("click", () => openModel(card.dataset.id));
     card.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && e.target === card) {
         e.preventDefault();
@@ -573,7 +569,6 @@ function render() {
       }
     });
   }
-  wireMore(document);
 }
 
 // Civitai models and Reddit posts from a "what people say" search.
@@ -703,38 +698,46 @@ function modelCard(m, wants = null) {
   const makes = makesOf(m);
   // One tag for what it makes; when the search wanted something else, the tag says so instead.
   const makesTag = wants && !makes.fits(wants) ? `<span class="pill cannot">Does not make ${wants}</span>` : `<span class="pill makes">${esc(makes.text)}</span>`;
-  // A model that needs a Python setup says so; the runnable ones need no tag.
-  const python = m.runner && !m.runner.easy ? `<span class="pill">${esc(m.runner.name)}</span>` : "";
+  // Every card is laid out the same way: the name, what it makes and where
+  // it runs, what users say, then the numbers. Clicking the card opens the rest.
   return `<div class="model" role="button" tabindex="0" data-id="${esc(m.id)}">
     <div class="name" title="${esc(m.name)}">${esc(m.name)}</div>
-    ${saidHtml(m)}
-    ${m.speed ? `<div class="speed" title="${esc(m.speed)}">${esc(m.speedWord || m.speed)}</div>` : ""}
-    <div class="meta">
+    <div class="meta tags">
       ${makesTag}
+      ${runsTag(m)}
       ${readsTag(m)}
-      ${state.hidden.has(m.id) ? '<span class="pill hidden-by">Hidden by you</span>' : ""}
+      ${m.fast ? '<span class="pill fast">Fast, 4 steps</span>' : ""}
       ${m.isNew ? '<span class="pill new">New</span>' : ""}
       ${m.adult ? '<span class="pill adult">18+</span>' : ""}
-      ${m.refusals?.refuses ? `<span class="pill no" title="${esc(m.refusals.example ?? "")}">Users report refusals</span>` : ""}
-      ${m.fast ? '<span class="pill fast">Fast, 4 steps</span>' : ""}
       ${m.gated ? '<span class="pill gated">Gated</span>' : ""}
-      ${python}
-      <span>${fmt(m.downloads)} downloads</span>
-      <span>${fmt(m.likes)} likes</span>
+      ${m.refusals?.refuses ? `<span class="pill no" title="${esc(m.refusals.example ?? "")}">Users report refusals</span>` : ""}
+      ${state.hidden.has(m.id) ? '<span class="pill hidden-by">Hidden by you</span>' : ""}
     </div>
+    ${saidHtml(m)}
+    ${m.speed ? `<div class="speed" title="${esc(m.speed)}">${esc(m.speedWord || m.speed)}</div>` : ""}
+    <div class="meta stats"><span>${fmt(m.downloads)} downloads</span><span>${fmt(m.likes)} likes</span></div>
   </div>`;
 }
 
-// The one or two summary lines on a card, with a More button that opens the
-// rest in place.
+// Where a model runs, in plain words, when it is not simply this computer:
+// the runner's own name (a library, a Python stack) means little to someone
+// choosing a model, so it goes in the tooltip.
+function runsTag(m) {
+  if (!m.runner || m.runner.easy) return "";
+  const name = String(m.runner.name ?? "");
+  if (m.runner.gpu) return `<span class="pill runs-at" title="Too heavy for a laptop. HuggingFound rents a GPU by the hour, sets the model up on it and runs it there (with ${esc(name.replace(/ on a rented GPU$/, ""))}).">Runs on a rented GPU</span>`;
+  return `<span class="pill runs-at" title="Published for ${esc(name)}, which needs a Python setup HuggingFound does not do. Look for a GGUF version of the same model.">Not set up to run here</span>`;
+}
+
 // What users say about a model, in a line or two; the author's own card
-// text stays in the model window, where it belongs.
-const userLines = (lines) => (lines ?? []).filter((l) => !/^Author:/.test(l));
+// text and any advice about settings stay in the model window, where they
+// belong. Opening the card shows every line and its sources.
+const userLines = (lines) => (lines ?? []).filter((l) => !/^(Author|In HuggingFound|Not here yet):/.test(l));
 function saidHtml(m) {
   const lines = userLines(m.summary?.short).slice(0, 2);
-  if (!lines.length) return m.voiceMatch && m.voiceMatch.from === "discussion" ? `<div class="voice match">A discussion titled: ${esc(m.voiceMatch.text)}</div>` : "";
-  const rest = userLines(m.summary?.long).filter((l) => !lines.includes(l));
-  return `<div class="said">${lines.map(lineHtml).join("")}${rest.length || m.talked ? `<button class="ghost more" data-more="${esc(m.id)}">More</button>` : ""}<div class="expanded" hidden></div></div>`;
+  if (lines.length) return `<div class="said">${lines.map(lineHtml).join("")}</div>`;
+  if (m.voiceMatch && m.voiceMatch.from === "discussion") return `<div class="voice match">A discussion titled: ${esc(m.voiceMatch.text)}</div>`;
+  return m.talked != null ? `<div class="said none">No user reviews yet</div>` : "";
 }
 
 // "In HuggingFound:" lines say which preset or box carries the settings
@@ -744,33 +747,6 @@ function lineHtml(line) {
   const m = /^(Users|Author|In HuggingFound|Not here yet):\s*(.*)$/.exec(line);
   if (!m) return `<div class="line"><b>Users</b><span>${esc(line)}</span></div>`;
   return `<div class="line ${LINE_KINDS[m[1]]}"><b>${m[1]}</b><span>${esc(m[2])}</span></div>`;
-}
-
-function wireMore(root) {
-  for (const btn of root.querySelectorAll("button[data-more]")) {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const card = btn.closest(".model");
-      const box = card.querySelector(".expanded");
-      const m = [...state.models, ...(state.found?.models ?? []), ...state.picks].find((x) => x.id === btn.dataset.more);
-      if (!box.hidden) {
-        box.hidden = true;
-        btn.textContent = "More";
-        return;
-      }
-      // Only the lines not already on the card.
-      const shown = userLines(m?.summary?.short).slice(0, 2);
-      const rest = userLines(m?.summary?.long).filter((l) => !shown.includes(l));
-      box.innerHTML = `${rest.map(lineHtml).join("") || "<span class=\"muted small\">Nothing more gathered.</span>"}<div class="by">${m?.talked ? `From ${m.talked} discussion${m.talked === 1 ? "" : "s"}. ` : ""}<a href="#" data-open-model="${esc(m?.id ?? "")}">Open the model for every source</a></div>`;
-      box.hidden = false;
-      btn.textContent = "Less";
-      box.querySelector("[data-open-model]")?.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        openModel(m.id);
-      });
-    });
-  }
 }
 
 function fmt(n) {
@@ -6643,7 +6619,9 @@ function mountGoogle(host, text) {
     if (!window.google?.accounts?.id) return;
     window.google.accounts.id.initialize({ client_id: state.auth.google, callback: onGoogleCredential });
     host.innerHTML = "";
-    window.google.accounts.id.renderButton(host, { theme: "outline", size: "large", width: 300, text });
+    // As wide as the fields above it; Google draws between 200 and 400 across.
+    const width = Math.max(200, Math.min(400, Math.floor(host.clientWidth || 300)));
+    window.google.accounts.id.renderButton(host, { theme: "outline", size: "large", width, text, logo_alignment: "center" });
   };
   if (window.google?.accounts?.id) return ready();
   if (!state.gsi) {

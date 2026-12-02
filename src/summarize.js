@@ -67,7 +67,7 @@ export function extractiveSummary(entry, web = null) {
   const scored = [];
   for (const u of users) {
     for (const s of sentences(u.text)) {
-      if (NOISE.test(s) || REQUEST.test(s) || META.test(s) || ERRORISH.test(s) || givesSetting(s)) continue;
+      if (NOISE.test(s) || REQUEST.test(s) || META.test(s) || ERRORISH.test(s) || givesSetting(s) || !isReview(s)) continue;
       const hits = (s.match(new RegExp(OPINION.source, "gi")) ?? []).length;
       if (!hits && !/^People make:|thumbs up/.test(s)) continue;
       const topical = (s.match(new RegExp(TOPIC.source, "gi")) ?? []).length;
@@ -134,6 +134,21 @@ export async function modelSummary(model, entry, web, fetchImpl = fetch) {
   return { short: lines.slice(0, 2), long: lines, by: model, sources: users.length, settings: settingsAdvice({ users, author }) };
 }
 
+// A line that reads as a review says how the model did. A bug report's
+// title ("Crash in LTXV Base Sampler"), a feature request, a question, an
+// announcement ("V2 has arrived!") and a sentence cut off at a comma do
+// not, and a card that shows them as "Users" misleads.
+const REPORT = /^(\[?(bug|issue|error|problem|help|question|request|feature|fix|solved|resolved|discussion|suggestion|proposal|idea|tutorial|guide|workflow|update|news|announcement|release)\]?\s*(request|report)?\s*[:\-–\]])|\bfeature requests?\b|\b(crash|crashes|crashed|errors?|exception|fails?|failed|failure|problem|issue|bug)\s+(in|when|while|during|loading|running|importing|installing|starting)\b|\b(how (do|to|can|does|would|should)|is there (a|any)|does anyone|has anyone|anyone (else|know|tried|got)|any (way|chance|idea|tips?|advice))\b/i;
+const ANNOUNCE = /\b(has (arrived|landed|dropped)|is (out|here|live) ?(now|!|$)|now (available|out|live)|just (dropped|released|landed)|(was|been|is) released|coming soon)\b/i;
+// Words for the author rather than about the model ("Great work!!"), a wish
+// ("Something I'd love"), somebody's tutorial, a pasted error's name.
+const ASIDE = /\b(great|good|nice|amazing|awesome|excellent|fantastic|incredible|impressive) (work|job|stuff|release|effort)\b|\bkeep (it up|up the|doing)\b|\bwell done\b|\b(i'?d|i would|we'?d|would) (love|like)\b|\bi wish\b|\btutorials?\b|\bstep[- ]by[- ]step\b|\.(dll|so|py|exe)\b|\berrors?\s*[.!]*$/i;
+export function isReview(line) {
+  const s = String(line).replace(/^users:\s*/i, "").trim();
+  if (/\?\s*$/.test(s) || /[,;:]$/.test(s)) return false;
+  return !REPORT.test(s) && !ANNOUNCE.test(s) && !ASIDE.test(s);
+}
+
 // Filler a chat model tends to add ("Users: No complaints mentioned.") and
 // empty headings are dropped; the rest is trimmed to a readable length.
 const FILLER = /^(users|author):\s*(no (user )?(complaints?|comments?|issues?|concerns?|problems?|feedback|reviews?)( (were |are )?(mentioned|reported|noted|found|available|yet))?\.?|none( mentioned| reported)?\.?|nothing (said|mentioned|reported|to report|useful)( yet)?\.?|n\/a\.?|not (mentioned|specified|available)\.?|(strengths?|weaknesses?|complaints?|pros|cons)\s*:?)\s*$/i;
@@ -142,6 +157,7 @@ export function cleanLines(lines) {
   return lines
     .map((l) => String(l).trim())
     .filter((l) => /^(users|author):\s*\S/i.test(l) && !FILLER.test(l) && !SELF_REFUSAL.test(l) && !/^nothing said yet/i.test(l) && !/:\s*$/.test(l))
+    .filter((l) => !/^users:/i.test(l) || isReview(l))
     .map((l) => tidy(l, 130))
     .slice(0, 5);
 }
@@ -149,14 +165,15 @@ export function cleanLines(lines) {
 // What a summary shows: the opinions, cleaned, then the settings advice for
 // this kind of model in HuggingFound's terms (settingsLines). Settings lines
 // are written here, not stored, so their wording follows the code. The card's
-// two lines never carry a "Not here yet" line; the model window does.
+// two lines are opinions only: settings advice does not help anyone choose a
+// model, so it waits in the model window, beside the settings it is about.
 const SETTING_LINE = /^(In HuggingFound|Not here yet):/;
 export function cleanSummary(summary, kind = null) {
   if (!summary) return summary;
   const opinions = cleanLines((summary.long ?? []).filter((l) => !SETTING_LINE.test(l)));
   const settings = settingsLines(summary.settings, kind);
   const long = [...opinions, ...settings];
-  return { ...summary, long, short: long.filter((l) => !/^Not here yet:/.test(l)).slice(0, 2) };
+  return { ...summary, long, short: opinions.slice(0, 2) };
 }
 
 // The summary for one model: by the local chat model when there is one and

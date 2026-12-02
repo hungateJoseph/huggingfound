@@ -1,6 +1,6 @@
 import { voiceText } from "./voices.js";
 import { refusalSignals } from "./refusals.js";
-import { kindOf, qualityScore, wantedKind } from "./quality.js";
+import { isAddon, kindOf, qualityScore, wantedKind } from "./quality.js";
 
 // Ranks models for a plain-language search ("model good for creative
 // writing", "anime images", "porn writing") by how well the name, the
@@ -69,8 +69,13 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
   const words = queryWords(q);
   const intents = intentCategories(q);
   // A search for a kind of output (video, pictures, speech) is answered by
-  // models that make it; the rest follow, marked, however well they match.
+  // models that make it. For video and pictures the rest are left out when
+  // anything fits (a chat model is no answer to "a clip of the first snow");
+  // otherwise they follow, marked, however well they match.
   const kind = wantedKind(q);
+  // A LoRA or an adapter makes nothing by itself: it answers a search for
+  // a kind of output only when the search names add-ons.
+  const wantsAddon = isAddon(q);
   // A search that only names a kind ("video generation", "pictures") is
   // answered by capability and standing, not by which card happens to
   // contain those words.
@@ -152,11 +157,18 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
     // worth less than any relevance signal, so it orders equals.
     const quality = qualityScore(m);
     score += quality * (kindOnly ? 2 : 0.6);
-    const fits = !kind || kindOf(m) === kind;
+    const fits = !kind || (kindOf(m) === kind && (wantsAddon || !isAddon(String(m.id ?? "").split("/").pop())));
     if (kind && fits) why.push(`makes ${kind}`);
     ranked.push({ ...m, score: Math.round(score * 100) / 100, quality, fits, why });
   }
   ranked.sort((a, b) => Number(b.fits) - Number(a.fits) || b.score - a.score || b.quality - a.quality || (b.likes ?? 0) - (a.likes ?? 0));
-  // `hiddenRefusing` is the number of models people report as refusing, whether hidden or shown.
-  return { words, intents: [...intents], kind, models: ranked, hiddenRefusing };
+  // "Describe this photo" names pictures but wants a model that reads them,
+  // so a search that points at vision keeps everything.
+  const reads = intents.has("vision") || /\b(describe|describes|caption|captions|captioning|read|reads|understand|understands|analy[sz]e|explain|recogni[sz]e|identify|classify|what is in)\b/i.test(q);
+  const strict = (kind === "video" || kind === "images") && !reads;
+  const fitting = strict ? ranked.filter((m) => m.fits) : ranked;
+  const models = fitting.length ? fitting : ranked;
+  // `hiddenRefusing` is the number of models people report as refusing, whether hidden or shown;
+  // `leftOut` the number that cannot make what was asked for.
+  return { words, intents: [...intents], kind, models, hiddenRefusing, leftOut: ranked.length - models.length };
 }
