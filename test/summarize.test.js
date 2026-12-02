@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-sum-"));
-const { cleanSummary, collectVoices, extractiveSummary, modelSummary, summarize } = await import("../src/summarize.js");
+const { cleanSummary, collectVoices, extractiveSummary, isReview, modelSummary, summarize } = await import("../src/summarize.js");
 
 const entry = {
   name: "Llama-3.2-3B-Instruct-GGUF",
@@ -80,4 +80,16 @@ test("modelSummary drops the filler a model adds", async () => {
   const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ message: { content: "Users:\n- Good for coding\nUsers: No complaints mentioned.\nAuthor: Trained on code." } }) });
   const s = await modelSummary("m", entry, null, fetchImpl);
   assert.deepEqual(s.long, ["Users: Good for coding", "Author: Trained on code."]);
+});
+
+test("a card's lines are reviews: no bug titles, requests, questions, announcements or settings advice", () => {
+  for (const line of ["Diffusers fails loading 0.9.7", "Crash in LTXV Base Sampler", "Feature Request: Project-Based Character Memory with Smart Extend", "LTX-2.5 on an RTX 3060 12 GB: how do you keep lips and eyes stable in dialogue shots?", "Nice V2 has arrived!", "The result is great,", "Great work!!", "Keep doing a good job!", "Something I'd love", "2x Wan 2.1 Step by Step Tutorials for Windows", "Torch_cpu.dll crash error"]) assert.equal(isReview(line), false, line);
+  for (const line of ["Great at roleplay and keeps characters consistent.", "Refuses some prompts", "Fails at hands", "Crashes on 8 GB cards", "Users: Works well for anime", "Works as low as 4GB VRAM", "Incredible model much better than Veo 3 or even Sora 2", "Distilled works fine, base doesn't"]) assert.equal(isReview(line), true, line);
+  const s = extractiveSummary({ name: "LTX-Video", card: "", discussions: [{ num: 1, title: "Crash in LTXV Base Sampler", comments: 3 }, { num: 2, title: "Nice V2 has arrived!", comments: 1 }, { num: 3, title: "Motion is smooth and faces stay consistent", comments: 2 }] });
+  assert.deepEqual(s.long, ["Users: Motion is smooth and faces stay consistent"]);
+  // A summary stored before the filter is cleaned when it is served.
+  const stored = cleanSummary({ long: ["Users: Diffusers fails loading 0.9.7", "Users: Motion is smooth"], settings: [{ id: "steps", values: { "4–8": 1 }, users: 1, author: 0, asked: 0 }] }, "video");
+  assert.deepEqual(stored.short, ["Users: Motion is smooth"], "the card shows the review and no settings advice");
+  assert.ok(stored.long.includes("Users: Motion is smooth") && !stored.long.some((l) => /fails loading/.test(l)));
+  assert.ok(stored.long.some((l) => /^In HuggingFound:/.test(l)), "the settings advice is still there for the model window");
 });

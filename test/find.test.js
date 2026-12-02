@@ -60,3 +60,18 @@ test("models users report as refusing are hidden unless asked for, and marked wh
   assert.ok(p && p.why.includes("users report refusals"));
   assert.ok(shown.models.findIndex((m) => m.id === chat.id) < shown.models.findIndex((m) => m.id === prude.id), "even when shown it ranks below a model with no such reports");
 });
+
+test("a search for video leaves out what cannot make video, add-ons included, unless nothing can", () => {
+  const video = { id: "Lightricks/LTX-Video", name: "LTX-Video", pipeline: "text-to-video", categories: ["images"], runner: { id: "diffusers", easy: false, gpu: true }, likes: 2000, downloads: 1500000, summary: null };
+  const lora = { id: "someone/Pika-H3-Flex-Turbo-LoRA", name: "Pika-H3-Flex-Turbo-LoRA", pipeline: "text-to-video", categories: ["images"], runner: { id: "diffusers", easy: false, gpu: true }, likes: 209, downloads: 220000, summary: null };
+  const talker = { ...chat, summary: { long: ["Users: Wrote a nice script for a clip of the first snow"] } };
+  const found = rankModels("a ten second clip of the first snow", { hub: [video, lora], scanned: [talker, image] });
+  assert.deepEqual(found.models.map((m) => m.id), [video.id], "only the model that makes video answers");
+  assert.equal(found.leftOut, 2, "the add-on and the chat model are counted as left out");
+  assert.ok(rankModels("video lora for snow clips", { hub: [video, lora], scanned: [] }).models.some((m) => m.id === lora.id), "a search that names add-ons gets them");
+  const none = rankModels("a ten second clip of the first snow", { hub: [], scanned: [talker] });
+  assert.deepEqual(none.models.map((m) => m.id), [talker.id], "with nothing that fits, what matched is still shown");
+  assert.equal(none.models[0].fits, false);
+  const reading = rankModels("describe this photo for me", { hub: [], scanned: [{ ...chat, categories: ["easy", "vision", "chat"], summary: { long: ["Users: Describes a photo well"] } }, image] });
+  assert.ok(reading.models.length === 2 && reading.leftOut === 0, "a search about reading pictures keeps the models that read them");
+});
