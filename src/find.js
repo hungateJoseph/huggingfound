@@ -65,14 +65,19 @@ function saidHits(words, m) {
 
 // `hub` is the Hub's own name search (in its order), `scanned` the scan with
 // summaries attached, `voices` the gathered index by id.
-export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {}, hideRefusing = true }) {
-  const words = queryWords(q);
+// `intent` is the request as a model read it (intent.js), when one did: it
+// then says what kind of output is wanted and which pipelines do the job,
+// in place of the word lists here.
+export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {}, hideRefusing = true, intent = null }) {
+  const words = [...new Set([...queryWords(q), ...(intent?.terms ?? []).flatMap((t) => queryWords(t))])];
   const intents = intentCategories(q);
+  for (const c of intent?.categories ?? []) intents.add(c);
   // A search for a kind of output (video, pictures, speech) is answered by
   // models that make it. For video and pictures the rest are left out when
   // anything fits (a chat model is no answer to "a clip of the first snow");
   // otherwise they follow, marked, however well they match.
-  const kind = wantedKind(q);
+  const kind = intent ? intent.kind : wantedKind(q);
+  const jobs = new Set(intent?.pipelines ?? []);
   // A LoRA or an adapter makes nothing by itself: it answers a search for
   // a kind of output only when the search names add-ons.
   const wantsAddon = isAddon(q);
@@ -138,6 +143,13 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
       score += 2;
       why.push("category");
     }
+    // Published for the very job asked for. For a request to change a
+    // picture or a video that is most of the answer: a model that only
+    // makes pictures from words cannot take the one the person has.
+    if (jobs.size && jobs.has(String(m.pipeline ?? ""))) {
+      score += intent.edit ? 4 : 1.5;
+      why.push("does this job");
+    }
     if (m.isPick) {
       score += 1;
       why.push("curated pick");
@@ -164,7 +176,7 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
   ranked.sort((a, b) => Number(b.fits) - Number(a.fits) || b.score - a.score || b.quality - a.quality || (b.likes ?? 0) - (a.likes ?? 0));
   // "Describe this photo" names pictures but wants a model that reads them,
   // so a search that points at vision keeps everything.
-  const reads = intents.has("vision") || /\b(describe|describes|caption|captions|captioning|read|reads|understand|understands|analy[sz]e|explain|recogni[sz]e|identify|classify|what is in)\b/i.test(q);
+  const reads = intent ? false : intents.has("vision") || /\b(describe|describes|caption|captions|captioning|read|reads|understand|understands|analy[sz]e|explain|recogni[sz]e|identify|classify|what is in)\b/i.test(q);
   const strict = (kind === "video" || kind === "images") && !reads;
   const fitting = strict ? ranked.filter((m) => m.fits) : ranked;
   const models = fitting.length ? fitting : ranked;

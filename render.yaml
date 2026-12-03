@@ -28,10 +28,15 @@ services:
       - key: YOUTUBE_API_KEY # video reviews; without it YouTube is skipped
         sync: false
       # The Claude check: visitors bring their own Anthropic key; the key
-      # here is the owner's and answers only to the dev code. Set both or
-      # neither. Pick a long random dev code and keep it private.
+      # here is the owner's and answers only to the dev code, and to the
+      # reading of searches below. Set both or neither. Pick a long random dev code and keep it private.
       - key: ANTHROPIC_API_KEY
         sync: false
+      # The same key reads each search (a small model says what kind of
+      # model is wanted). It stops at this many dollars a day; 0 turns
+      # the reading off.
+      - key: HF_SEARCH_BUDGET_USD
+        value: "10"
       - key: REVIEW_DEV_CODE
         sync: false
       # Sign in with Google, for accounts that keep a visitor's own keys and

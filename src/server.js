@@ -28,6 +28,7 @@ import { gatherVoices, headline, isFresh, readVoices, searchVoices, writeVoices 
 import { createCivitai, createGithub, createHackerNews, createLemmy, createReddit, createYoutube, matchKnown } from "./sources.js";
 import { cleanSummary, collectVoices, extractiveSummary, summarize, summarizerModel } from "./summarize.js";
 import { rankModels } from "./find.js";
+import { ATTACH_KINDS, attachmentIntent, createIntentReader } from "./intent.js";
 import { isAddon, kindOf, qualityScore } from "./quality.js";
 import { settingsAdvice, wantedSettings } from "./settings.js";
 import { refusalSignals } from "./refusals.js";
@@ -63,7 +64,7 @@ const ACCOUNT_KEYS = new Set(["RUNPOD_API_KEY", "VAST_API_KEY", "CIVITAI_TOKEN",
 const MODEL_ID_RE = /^[\w.-]+\/[\w.-]+$/;
 const hiddenList = (raw) => String(raw ?? "").split(",").map((x) => x.trim()).filter((x) => MODEL_ID_RE.test(x));
 
-export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1" } = {}) {
+export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60 } = {}) {
   // Calls to a rented machine's agent carry the secret it was started with.
   fetchImpl = agentFetch(fetchImpl);
   // A hosted copy does not know the visitor's computer; it describes a
@@ -233,6 +234,13 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const NOT_HERE = "This model is not available here.";
   const claudeReady = () => Boolean(reviewer || claudeKey() || process.env.ANTHROPIC_AUTH_TOKEN);
   const checker = reviewer ?? createReviewer({ apiKey: claudeKey, outputDir: OUTPUT_DIR });
+  // A search is read by a small Claude model before it is run (intent.js).
+  // On the hosted site the owner's key pays for everyone's searches, so
+  // they stop at a sum a day (HF_SEARCH_BUDGET_USD, ten dollars unless
+  // set) and each address gets so many an hour; past either, and on a copy
+  // with no key, the words are read by the rules instead. HF_SMART_SEARCH=0,
+  // or `intentReader: null`, leaves Claude out of search altogether.
+  const intents = intentReader === undefined ? (process.env.HF_SMART_SEARCH === "0" ? null : createIntentReader({ apiKey: claudeKey, budgetUsd: hosted ? searchBudget : Infinity, spendFile: hosted ? searchSpendFile : null })) : intentReader;
   // On the hosted site the server's key is the owner's: it answers only to
   // the dev code. Anyone else brings their own key with each check; it is
   // handed to Anthropic for that one call and never stored or logged here.
@@ -660,10 +668,19 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       const scan = readScan(scanFile) ?? { models: [] };
       const scanned = scan.models.map(withVoice).filter((m) => visible(m, ctx));
       const known = [...new Set([...Object.keys(index), ...scan.models.map((m) => m.id)])];
+      // What came with the search, by kind only ("image,image,code"): the
+      // files themselves never leave the browser for a search.
+      const attached = (url.searchParams.get("with") ?? "").split(",").map((k) => k.trim()).filter((k) => ATTACH_KINDS.includes(k)).slice(0, 8);
+      let intent = null;
+      if (intents?.ready()) {
+        const who = ctx.user?.id ?? (String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "unknown");
+        if (!hosted || !tooMany(who, "search", searchLimit)) intent = await intents.read(q, { attachments: attached, capped: hosted });
+      }
+      intent = intent ?? attachmentIntent(q, attached);
       let hub = [];
       let hubError = null;
       const [hubResult, asked] = await Promise.all([
-        hub_().search(q).then((models) => models.map((m) => withSpeed(m, ctx)).map(withVoice).filter((m) => visible(m, ctx))).catch((err) => {
+        hub_().search(q, intent).then((models) => models.map((m) => withSpeed(m, ctx)).map(withVoice).filter((m) => visible(m, ctx))).catch((err) => {
           hubError = err.message;
           return [];
         }),
@@ -673,8 +690,13 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !i.nsfw);
       // Models users report as refusing are left out, always.
       const hideRefusing = true;
-      const ranked = rankModels(q, { hub, scanned, picks: PICKS.map((p) => ({ ...p, ...speedOf({ runnerId: p.runner, sizeGb: p.gb, fileName: p.file, machine: machineFor(p.runner, ctx) }) })).filter((p) => visible(p, ctx)), voices: index, hideRefusing });
-      return send(res, 200, { q, ...ranked, models: ranked.models.slice(0, 60), hideRefusing, hubError, gathered: Object.keys(index).length, scanned: scan.models.length, took: Date.now() - started, ...asked });
+      const ranked = rankModels(q, { hub, scanned, picks: PICKS.map((p) => ({ ...p, ...speedOf({ runnerId: p.runner, sizeGb: p.gb, fileName: p.file, machine: machineFor(p.runner, ctx) }) })).filter((p) => visible(p, ctx)), voices: index, hideRefusing, intent });
+      return send(res, 200, { q, ...ranked, models: ranked.models.slice(0, 60), understood: intent ? { about: intent.about, wants: intent.wants, by: intent.by } : null, attached, locked: ranked.kind === "video" && !fullAccess(ctx) ? VISITOR_ONLY : null, hideRefusing, hubError, gathered: Object.keys(index).length, scanned: scan.models.length, took: Date.now() - started, ...asked });
+    }
+    // What reading searches has cost today, for the site's owner.
+    if (req.method === "GET" && url.pathname === "/api/search/spend") {
+      if (hosted && !isAdmin(ctx)) return send(res, 404, { error: "Not found" });
+      return send(res, 200, intents ? intents.spent() : { off: true });
     }
     if (req.method === "GET" && url.pathname === "/api/search") {
       const q = url.searchParams.get("q") ?? "";

@@ -52,15 +52,16 @@ test("the state says it is hosted and describes a typical laptop, not this machi
   assert.equal(s.refresh.hours, 0);
 });
 
-test("the about page is served, links the developer's GitHub, and names this site's repository", async () => {
+test("the about page is served, is about the product, and links GitHub and LinkedIn without a personal bio", async () => {
   const res = await get("/about.html");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
   const page = await res.text();
   assert.match(page, /github\.com\/hungateJoseph"/);
   assert.match(page, /href="https:\/\/www\.linkedin\.com\/in\/joseph-hungate\/"/);
-  assert.doesNotMatch(page, /mailto:|REPLACE-WITH|huggingfound\.git|oopsiblinked/, "one sentence and two links, nothing else");
-  assert.match(page, /Amazon Web Services[\s\S]*Cyber Officer[\s\S]*AI models can be put to work most efficiently/);
+  assert.doesNotMatch(page, /mailto:|REPLACE-WITH|huggingfound\.git|oopsiblinked/);
+  assert.doesNotMatch(page, /Amazon Web Services|Cyber Officer|software engineer in San Francisco/, "no personal bio, only the two links");
+  assert.match(page, /<h1>HuggingFound makes open-source AI models easy to find and easy to run\.<\/h1>/);
   // The front page and the privacy page both point at it.
   for (const p of ["/", "/privacy.html"]) assert.match(await (await get(p)).text(), /href="\/about\.html"/, p);
 });

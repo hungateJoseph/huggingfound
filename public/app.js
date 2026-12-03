@@ -233,6 +233,148 @@ function renderTabs() {
 
 for (const id of ["#only-runnable", "#only-new", "#search", "#sort", "#since"]) $(id).addEventListener("input", render);
 
+// ---- files that go with a search ------------------------------------------------
+// A photo, a clip, a recording or code can be attached to the search, by
+// the paperclip or by dropping it on the bar. Only what kind of file each
+// is goes with the search, to steer it towards models that work on such a
+// file; the files stay in this tab and are handed to the model's window
+// when one is opened (carryInto), with the words as the first prompt.
+const CODE_FILE_RE = /\.(py|js|mjs|cjs|ts|tsx|jsx|java|kt|go|rs|rb|php|c|h|cc|cpp|hpp|cs|swift|sh|bash|zsh|sql|html|css|scss|json|ya?ml|toml|ipynb|r|lua|pl|scala|dart|vue|svelte)$/i;
+const MAX_CARRIED = 8;
+const KIND_WORDS = { image: "picture", video: "clip", audio: "recording", code: "code", document: "file" };
+function fileKind(file) {
+  const type = String(file.type ?? "");
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("video/")) return "video";
+  if (type.startsWith("audio/")) return "audio";
+  return CODE_FILE_RE.test(file.name ?? "") ? "code" : "document";
+}
+state.carry = { files: [], q: "", used: new Set() };
+function renderCarried() {
+  const list = $("#trait-attached");
+  const files = state.carry.files;
+  list.hidden = !files.length;
+  list.innerHTML = files.length
+    ? `${files.map((f, i) => `<li><span class="what">${KIND_WORDS[fileKind(f)]}</span><span class="name" title="${esc(f.name)}">${esc(f.name)}</span><button type="button" data-drop="${i}" aria-label="Remove ${esc(f.name)}" title="Remove">&times;</button></li>`).join("")}<li class="kept">Kept on your computer. Only what kind of file it is goes with the search; the file itself goes to a model when you run one.</li>`
+    : "";
+  for (const btn of list.querySelectorAll("[data-drop]")) {
+    btn.addEventListener("click", () => {
+      state.carry.files.splice(Number(btn.dataset.drop), 1);
+      state.carry.used.clear();
+      renderCarried();
+    });
+  }
+}
+function carryFiles(list) {
+  const had = state.carry.files;
+  const fresh = [...(list ?? [])].filter((f) => f && f.name && !had.some((h) => h.name === f.name && h.size === f.size));
+  const room = MAX_CARRIED - had.length;
+  if (fresh.length > room) notice(`Up to ${MAX_CARRIED} files go with a search; the first ${MAX_CARRIED} were kept.`, "warn");
+  had.push(...fresh.slice(0, Math.max(0, room)));
+  state.carry.used.clear();
+  renderCarried();
+  if (fresh.length) $("#trait").focus();
+}
+$("#trait-attach").addEventListener("click", () => $("#trait-files").click());
+$("#trait-files").addEventListener("change", (e) => {
+  carryFiles(e.target.files);
+  e.target.value = "";
+});
+{
+  // The bar, and the whole opening section around it, take a dropped file.
+  const bar = $("#trait-form");
+  const zone = $("#home");
+  const carriesFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+  let depth = 0;
+  zone.addEventListener("dragenter", (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    depth++;
+    bar.classList.add("dropping");
+  });
+  zone.addEventListener("dragover", (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  zone.addEventListener("dragleave", (e) => {
+    if (!carriesFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) bar.classList.remove("dropping");
+  });
+  zone.addEventListener("drop", (e) => {
+    if (!carriesFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    bar.classList.remove("dropping");
+    carryFiles(e.dataTransfer.files);
+  });
+  // A picture pasted into the box is attached the same way.
+  $("#trait").addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (!files.length) return;
+    e.preventDefault();
+    carryFiles(files);
+  });
+}
+
+// What was attached to the search goes into the window of the model that
+// is opened: a picture to the starting or reference picture, a clip to the
+// clip to change, a recording to the transcriber, code to the chat's
+// files, and the words into an empty prompt. Once per model and box, so a
+// file the person takes off stays off.
+function carryInto() {
+  const c = state.carry;
+  const id = state.open;
+  if (!id || !c.files.length) return;
+  const of = (kind) => c.files.filter((f) => fileKind(f) === kind);
+  const give = (sel, files, max = 1) => {
+    const input = $(sel);
+    const key = `${id}|${sel}`;
+    if (!input || !files.length || c.used.has(key)) return;
+    c.used.add(key);
+    try {
+      const dt = new DataTransfer();
+      for (const f of files.slice(0, input.multiple ? max : 1)) dt.items.add(f);
+      input.files = dt.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } catch {
+      return;
+    }
+    const given = [...input.files].map((f) => f.name);
+    const shown = input.type === "file" && !input.hidden && input.offsetParent ? input : null;
+    if (shown && given.length && !shown.parentElement.querySelector(".carried-note")) shown.insertAdjacentHTML("afterend", `<small class="carried-note">From your search: ${esc(given.join(", "))}</small>`);
+  };
+  const pictures = of("image");
+  if ($("#video-start")) give("#video-start", pictures);
+  else give("#video-refs", pictures, 3);
+  give("#video-clip", of("video"));
+  give("#audio", [...of("audio"), ...of("video")]);
+  give("#chat-files", [...of("code"), ...of("document")], MAX_CARRIED);
+  for (const sel of ["#image-prompt", "#chat-text"]) {
+    const box = $(sel);
+    const key = `${id}|${sel}`;
+    if (!box || !c.q || c.used.has(key)) continue;
+    c.used.add(key);
+    if (box.value.trim()) continue;
+    box.value = c.q;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+{
+  // The window's boxes are drawn and redrawn in several places; this
+  // watches for them rather than asking each place to remember.
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued || !state.carry.files.length || !state.open) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      carryInto();
+    });
+  }).observe($("#modal"), { childList: true, subtree: true });
+}
+
 // The search: a plain description of what is wanted. The server ranks
 // models by name, category and what people say, and asks the outside
 // sources at the same time.
@@ -240,6 +382,11 @@ $("#trait-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#trait").value.trim();
   const btn = $("#trait-go");
+  if (!q && state.carry.files.length) {
+    notice("Say what you want done with the file, for example: brighten this photo.", "warn");
+    $("#trait").focus();
+    return;
+  }
   if (!q) {
     state.found = null;
     notice("");
@@ -250,8 +397,11 @@ $("#trait-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.textContent = "Searching";
   try {
-    const result = await api.get(`/api/find?q=${encodeURIComponent(q)}`);
-    state.found = { q, models: result.models, kind: result.kind ?? null, web: result, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
+    const carried = state.carry.files.map(fileKind);
+    state.carry.q = carried.length ? q : "";
+    state.carry.used.clear();
+    const result = await api.get(`/api/find?q=${encodeURIComponent(q)}${carried.length ? `&with=${carried.join(",")}` : ""}`);
+    state.found = { q, models: result.models, kind: result.kind ?? null, understood: result.understood ?? null, locked: result.locked ?? null, attached: state.carry.files.map((f) => f.name), web: result, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
     notice(result.hubError ? `Hugging Face did not answer (${result.hubError}); showing what is known locally.` : "", "warn");
     if (state.mode !== "browse") setMode("results");
   } catch (err) {
@@ -507,14 +657,21 @@ function render() {
   if (foundSort === "capable") found.sort((a, b) => Number(b.fits ?? true) - Number(a.fits ?? true) || (b.quality ?? 0) - (a.quality ?? 0) || b.score - a.score);
   else if (foundSort === "likes") found.sort((a, b) => Number(b.fits ?? true) - Number(a.fits ?? true) || (b.likes ?? 0) - (a.likes ?? 0) || b.score - a.score);
   const foundHidden = state.found ? state.found.models.filter((m) => state.hidden.has(m.id)).length : 0;
-  const wants = state.found ? wantsFrom(state.found.q) : null;
+  // What the search was taken to want: the server's reading when there is one, else the words.
+  const wants = state.found ? (["video", "images"].includes(state.found.kind) ? state.found.kind : state.found.understood ? null : wantsFrom(state.found.q)) : null;
   $("#found").innerHTML = found.map((m) => modelCard(m, wants)).join("");
   $("#results").hidden = !(state.found && (state.mode === "results" || state.mode === "browse"));
   if (state.found) {
     const f = state.found;
     $("#found-title").textContent = `${found.length} model${found.length === 1 ? "" : "s"} for "${f.q}"`;
+    // What the request was taken to mean, and what came with it.
+    const understood = $("#found-understood");
+    understood.hidden = !f.understood?.about;
+    understood.innerHTML = f.understood?.about ? `<b>Looking for</b>${esc(f.understood.about)}${f.attached?.length ? ` <span class="muted">· with ${esc(f.attached.join(", "))}</span>` : ""}` : "";
     // Only what can be acted on: hidden models and the way to see them.
     const bits = [];
+    // Video models are kept for people the site knows; a visitor who asked for one is told how to see them.
+    if (f.locked) bits.push(`<b>${esc(f.locked)}</b> <a href="#" id="found-signin">Sign in</a>`);
     if (foundHidden) bits.push(`<a href="#" id="toggle-hidden">${state.showHidden ? `hide the ${foundHidden} you hid` : `${foundHidden} hidden by you`}</a>`);
     if (!f.gathered && !state.hosted) bits.push("gather what people say in Browse to rank by reviews");
     $("#found-hint").innerHTML = bits.join(" · ");
@@ -523,6 +680,10 @@ function render() {
       e.preventDefault();
       state.showHidden = !state.showHidden;
       render();
+    });
+    $("#found-signin")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openSignIn();
     });
     $("#found-empty").hidden = found.length > 0;
     $("#found-empty").textContent = f.models.length ? "Every match needs a Python setup; untick the runnable filter in Browse to see them." : `Nothing matches "${f.q}". Try other words, or Browse the categories.`;

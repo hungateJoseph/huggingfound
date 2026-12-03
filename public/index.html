@@ -46,9 +46,12 @@
         <h1 id="home-title">Find a free model.<br>Run it anywhere.</h1>
         <p class="lead" id="home-lead">Coding help, photo editing, video production. Say what you need and pick a free model from Hugging Face. Small models can run on your laptop. For the larger models, rent a GPU by the hour right here.</p>
         <form class="trait-search big" id="trait-form">
+          <button class="attach" type="button" id="trait-attach" aria-label="Attach a file" title="Attach a photo, a clip, a recording or code to work on. It stays on your computer until you run a model."><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M14.5 9.2l-4.9 4.9a2.6 2.6 0 0 1-3.7-3.7l5.6-5.6a1.7 1.7 0 0 1 2.5 2.5l-5.5 5.5a.8.8 0 0 1-1.2-1.2l4.7-4.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           <input type="search" id="trait" placeholder="coding help, photo editing, video production" autofocus>
           <button class="primary" type="submit" id="trait-go">Search</button>
+          <input type="file" id="trait-files" multiple hidden>
         </form>
+        <ul class="attached" id="trait-attached" hidden></ul>
         <p class="examples" id="examples">
           <button class="chip" data-example="code">code</button>
           <button class="chip" data-example="video generation">video generation</button>
@@ -71,7 +74,7 @@
       </div>
     </div>
     <div class="wrap hero-foot">
-      <nav class="hero-links"><a href="/about.html">About the developer</a><a class="hosted-only" href="/privacy.html">Privacy</a></nav>
+      <nav class="hero-links"><a href="/how.html">How to use</a><a href="/about.html">About</a><a class="hosted-only" href="/privacy.html">Privacy</a></nav>
     </div>
     <div class="wrap browse-invite" id="browse-invite">
       <div class="cats">
@@ -95,6 +98,7 @@
           </select>
         </label>
       </div>
+      <p class="understood small" id="found-understood" hidden></p>
       <p class="muted small" id="found-hint"></p>
       <div id="found" class="cards"></div>
       <p id="found-empty" class="muted" hidden></p>
@@ -475,7 +479,8 @@ npm start</code>
     <button class="link muted small" id="nav-browse">Browse all models</button>
     <a class="muted small" id="nav-try" href="/demo.html">Try a model in your browser</a>
     <button class="link hosted-only muted small" id="open-checker">Check an answer</button>
-    <a class="muted small" id="nav-about" href="/about.html">About the developer</a>
+    <a class="muted small" id="nav-about" href="/about.html">About</a>
+    <a class="muted small" href="/how.html">How to use</a>
     <a class="hosted-only muted small" id="nav-privacy" href="/privacy.html">Privacy</a>
   </footer>
   <script src="app.js"></script>

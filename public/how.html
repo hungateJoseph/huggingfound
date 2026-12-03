@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to use HuggingFound</title>
+  <meta name="description" content="From a search to a running model: how to find a model, read its card, and run it on your computer or on a rented GPU.">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .prose { max-width: 720px; margin: 48px auto 64px; font-size: 17px; line-height: 1.6; }
+    .prose h1 { margin-bottom: 12px; text-wrap: balance; }
+    .prose h2 { margin: 36px 0 10px; font-size: 22px; }
+    .prose p { margin: 0 0 16px; }
+    .prose ul, .prose ol { margin: 0 0 16px; padding-left: 22px; }
+    .prose li { margin-bottom: 8px; }
+    .prose .lead { font-size: 20px; line-height: 1.5; }
+    .prose code { font-size: 0.9em; }
+    .links { display: flex; flex-wrap: wrap; gap: 8px; }
+    .links a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; }
+    .links a:hover { border-color: var(--accent); color: var(--accent-ink); }
+    .links a.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .links svg { width: 16px; height: 16px; fill: currentColor; }
+    .prose h2 span { color: var(--accent-ink); margin-right: 8px; font-variant-numeric: tabular-nums; }
+    .prose pre { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow-x: auto; font-size: 14px; line-height: 1.5; }
+    .prose .aside { color: var(--muted); font-size: 15px; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="icon.svg" alt="" width="28" height="28"><span>HuggingFound</span></a>
+      <div class="top-right"></div>
+    </div>
+  </header>
+  <main class="wrap prose how">
+    <h1>How to use HuggingFound</h1>
+    <p class="lead">From a search to a running model in five steps. Searching and browsing need no account; running a model needs either the app on your computer or a GPU rented with your own key.</p>
+
+    <h2><span>1</span>Say what you need</h2>
+    <p>Type the job into the search box in your own words: <i>fix the failing tests in my python project</i>, <i>a ten second clip of the first snow</i>, <i>transcribe a meeting</i>. You do not need to know what kind of model does it.</p>
+    <p>If the job is about a file, attach it with the paperclip or drop it on the search bar: a photo to brighten, a clip to change, a recording to transcribe, code to fix. The file stays on your computer. Only what kind of file it is goes with the search, and above the results a line starting <b>Looking for</b> says how the request was understood.</p>
+
+    <h2><span>2</span>Read the cards</h2>
+    <p>Each result is a card laid out the same way:</p>
+    <ul>
+      <li><b>What it makes:</b> text, images, video, a transcript.</li>
+      <li><b>Where it runs:</b> <b>Runs on a rented GPU</b> marks a model that only runs there. For the rest, the model's window says whether it fits your computer.</li>
+      <li><b>What users say:</b> up to two lines from the model's discussions on Hugging Face.</li>
+      <li><b>Downloads and likes</b> on Hugging Face.</li>
+    </ul>
+    <p>The Order menu above the results puts the best match, the most capable or the most liked first. Click a card to open the model.</p>
+
+    <h2><span>3</span>Check the fit</h2>
+    <p>The model's window opens on <b>Fit</b>: how large the model is, whether it fits on a typical 16 GB laptop (or on your own computer, when you run the app there), and roughly how fast it will be. <b>What people say</b> shows every review and where it came from.</p>
+
+    <h2><span>4</span>Run it</h2>
+    <p><b>Try model</b> offers two ways.</p>
+    <p><b>On your computer.</b> HuggingFound's own app is free and open source. Install it once:</p>
+    <pre>git clone https://github.com/hungateJoseph/huggingfound.git
+cd huggingfound
+npm install
+npm start</pre>
+    <p>It opens this same page from your machine, installs what the model needs (Ollama for chat models, whisper.cpp for speech, stable-diffusion.cpp for pictures), downloads the model and runs each step at a click.</p>
+    <p><b>On a rented GPU.</b> For larger models, and for video. You need an account with <a href="https://www.runpod.io" target="_blank" rel="noopener">RunPod</a> or <a href="https://vast.ai" target="_blank" rel="noopener">Vast.ai</a> and an API key from it, saved in Settings. Sign in to keep the key with your account, or enter it as a guest and it is forgotten after 12 hours. Then:</p>
+    <ol>
+      <li>Pick a GPU size. The price per hour is shown before you rent, and the provider bills your own account.</li>
+      <li>HuggingFound starts the machine, downloads the model onto it and tells you when it is ready.</li>
+      <li>Use the model in the same window.</li>
+    </ol>
+    <p class="aside">The machine stops by itself after 30 minutes without use and when a session reaches its spending cap; both can be changed in Settings. The bar at the top of the page shows what the machine is costing and stops it at a click.</p>
+
+    <h2><span>5</span>Use the model</h2>
+    <ul>
+      <li><b>Chat and code:</b> type a message, attach code or text files, and set the model's instructions if you want a persona or rules.</li>
+      <li><b>Pictures:</b> describe the picture and choose Fast, Default or Max.</li>
+      <li><b>Video:</b> describe the clip, choose its length and quality, and add a starting picture or reference pictures when the model takes them.</li>
+      <li><b>Speech:</b> choose a recording and get the transcript.</li>
+    </ul>
+    <p>Files you attached to the search are already in the model's window, and your words are in its prompt box.</p>
+    <p>With an Anthropic API key saved in Settings, <b>Claude</b> can check an answer or a picture and suggest a better prompt. This is optional.</p>
+
+    <h2>What it costs</h2>
+    <ul>
+      <li><b>The site and the app:</b> free.</li>
+      <li><b>A model on your computer:</b> free.</li>
+      <li><b>A rented GPU:</b> the hourly price shown when you rent, paid to RunPod or Vast.ai from your own account.</li>
+      <li><b>Claude's checks:</b> paid from your own Anthropic key, if you use them.</li>
+    </ul>
+
+    <h2>Privacy</h2>
+    <p>What you say to a model on a rented GPU goes from your browser to that machine and does not pass through this site. <a href="/privacy.html">The privacy page</a> lists exactly what the site sees and keeps.</p>
+    <div class="links"><a class="go" href="/">Start with a search</a><a href="/about.html">About HuggingFound</a></div>
+  </main>
+  <footer class="site-foot">
+    <span class="muted small">HuggingFound</span>
+    <a class="muted small" href="/about.html">About</a>
+    <a class="muted small" href="/how.html">How to use</a>
+    <a class="muted small" href="/privacy.html">Privacy</a>
+  </footer>
+</body>
+</html>

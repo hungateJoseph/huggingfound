@@ -1,0 +1,40 @@
+# HuggingFound
+
+> HuggingFound finds a free, open-source AI model on Hugging Face for a job described in plain words and gets it running: on the person's own computer through an open-source app, or on a GPU rented by the hour with their own RunPod or Vast.ai key. It is a solo project by Joseph Hungate, hosted at huggingfound.com, with the source on GitHub under the MIT licence.
+
+Base URL: https://huggingfound.com/
+
+What a person does on the site, in order:
+
+- Search: type a task ("fix the failing tests in my python project", "a ten second clip of the first snow") and optionally attach a file the task is about. A small Claude model reads the request to decide what kind of model would do it; the files themselves stay in the browser.
+- Read the results: each card says what the model makes (text, images, video, a transcript), whether it runs only on a rented GPU, what its users say, and its downloads and likes.
+- Check the fit: a model's window shows its size, whether it fits the computer, and an estimated speed, before anything is downloaded.
+- Run it: on the person's computer (the app installs Ollama, whisper.cpp or stable-diffusion.cpp and the model), or on a rented GPU (the site starts the machine, downloads the model onto it and stops it when idle or at a spending cap).
+- Use it: chat with files attached, make pictures or video, transcribe a recording. Claude can check an answer or a picture with the person's own Anthropic key.
+
+Facts worth knowing:
+
+- Searching and browsing need no account. Running a model on a rented GPU needs the person's own RunPod or Vast.ai API key; the provider bills them directly.
+- On a rented GPU the browser talks to the machine directly. Conversations, pictures and recordings do not pass through or get stored on the site.
+- Without an account, video models and LoRAs are not shown.
+- The site itself runs no models for visitors and has no public API for running them. `GET /api/find?q=<words>` returns the ranked search results as JSON.
+- Built as a small Node.js server and a hand-written page with no front-end framework, two runtime dependencies, about 300 automated tests and a Playwright run in a real browser. Hosted as one Docker image on Render.
+
+## Pages
+
+- [Home and search](https://huggingfound.com/): The search box, the results, and Browse by category.
+- [How to use](https://huggingfound.com/how.html): The five steps from a search to a running model, what each part of a card means, and what it costs.
+- [About](https://huggingfound.com/about.html): What the project is, how it works, and who builds it.
+- [Privacy](https://huggingfound.com/privacy.html): Exactly what the site sees, keeps and never receives.
+- [Try a model in your browser](https://huggingfound.com/demo.html): A small model that runs in the browser tab, nothing to install.
+
+## Source
+
+- [Repository](https://github.com/hungateJoseph/huggingfound): The server, the page, the rented machine's agent and its container image, and the tests.
+- [README](https://github.com/hungateJoseph/huggingfound/blob/main/README.md): Every feature, how to run the app on a computer, and the layout of the code.
+- [REMOTE.md](https://github.com/hungateJoseph/huggingfound/blob/main/REMOTE.md): How the rented GPU works: the agent, the image, and what has been verified on real hardware.
+- [DEPLOY.md](https://github.com/hungateJoseph/huggingfound/blob/main/DEPLOY.md): How the hosted copy is deployed on Render and what it costs.
+
+## Run it yourself
+
+- [Install](https://github.com/hungateJoseph/huggingfound#run-it): `git clone https://github.com/hungateJoseph/huggingfound.git && cd huggingfound && npm install && npm start`, then open the address it prints.
