@@ -1014,6 +1014,29 @@ Not yet verified on hardware: DaSiWa loading and its clips, Civitai
 downloads with a real key, any Civitai LoRA, several LoRAs at once, a
 turbo LoRA at its borrowed steps and guidance.
 
+## 4K clips on LTX-2 (2026-12-02, image 36): not yet run on hardware
+
+LTX-2 has a fourth quality level, 4K, beside Low, Medium and High: a canvas
+of 3840 by 2176 (the 32-pixel grain nearest 2160), the words expanded as at
+High. Lightricks publishes the model as drawing up to 4K; no clip has been
+made at this size on a machine HuggingFound rented, so whether it fits, how
+long it takes and how it looks are all unknown.
+
+- The agent took a side of 2048 at most and fell back to 1024 above it. From
+  version 36 a diffusers model may ask for 3840. A machine on an older image
+  has the level greyed out in the model's window.
+- The level is offered on cards of 141 GB and more (`minGb` on the level in
+  `src/plans.js`) and greyed out on smaller ones. That floor is a guess: the
+  canvas is about nine times 720p's, and a first 720p clip from a picture
+  once ran a 141 GB card out before the parts took turns on it.
+- The time guess scales with the canvas, so expect about nine times a 720p
+  clip of the same length. A clip that runs out of memory is remembered in
+  the browser as for any other level, and a shorter one is suggested.
+
+To check on hardware: a 2-second and a 5-second clip on a 141 GB card, the
+peak memory in each, the time against the guess, and whether the picture
+holds together or tiles show in the decode.
+
 ## Chat models in several files: DeepSeek V4 Flash (2026-11-29, image 35)
 
 The biggest chat models are published as a GGUF in numbered parts

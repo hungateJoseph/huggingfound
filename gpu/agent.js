@@ -127,7 +127,7 @@ function tunnels() {
 const ADDONS_DIR = process.env.HF_ADDONS_DIR || path.join(MODELS_DIR, "..", "addons");
 const ORIGINS = (process.env.HF_ORIGINS || process.env.OLLAMA_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
 const TOKEN = process.env.HF_AGENT_TOKEN || "";
-const VERSION = "35";
+const VERSION = "36";
 
 const REPO_RE = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
 const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
@@ -1868,7 +1868,9 @@ const server = http.createServer(async (req, res) => {
       const diffusers = file === INDEX || Boolean(addon);
       // sd-server wants multiples of 64; the diffusers families take 16.
       const grain = diffusers ? 16 : 64;
-      const size = (n, fallback) => (Number.isInteger(n) && n >= 256 && n <= 2048 && n % grain === 0 ? n : fallback);
+      // A side goes to 2048, and to 3840 for the diffusers families, where
+      // LTX-2 has a 4K level (3840 by 2176) from version 36.
+      const size = (n, fallback) => (Number.isInteger(n) && n >= 256 && n <= (diffusers ? 3840 : 2048) && n % grain === 0 ? n : fallback);
       const steps = Number.isInteger(body.steps) && body.steps >= 1 && body.steps <= 150 ? body.steps : diffusers ? 28 : 20;
       // Up to fifteen seconds at 24 fps, the longest clip a family here makes.
       const frames = Number.isInteger(body.frames) && body.frames >= 9 && body.frames <= 361 ? body.frames : 33;

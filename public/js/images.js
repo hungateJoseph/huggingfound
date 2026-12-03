@@ -33,6 +33,15 @@ function renderImage(box, t) {
   const video = t.kind === "video";
   // A clip is asked for by length and quality; a picture by preset.
   const spec = video && plan?.video ? plan.video : null;
+  // A level a model does not have, or one this machine's cards are too
+  // small for (4K on LTX-2), falls back to Medium.
+  const levelBlocked = (l) => {
+    const lv = spec?.levels?.[l];
+    if (lv?.needsAgent && state.rental?.agentVersion != null && state.rental.agentVersion < lv.needsAgent) return "needs a machine on the current image";
+    if (lv?.minGb && state.rental?.gb && state.rental.gb < lv.minGb) return `this machine has ${state.rental.gb} GB`;
+    return "";
+  };
+  if (spec && (!spec.levels[level] || levelBlocked(level))) level = "medium";
   // Beyond what the model makes in one shot, a clip is made as pieces,
   // each from the last frame of the one before, when the model can start
   // from a picture; up to a minute.
@@ -97,8 +106,8 @@ function renderImage(box, t) {
       </div>` : ""}
       <label class="field seconds"><span>Length in seconds</span><input type="number" id="video-seconds" min="${lengthRange(clipKind).min}" max="${lengthRange(clipKind).max}" step="1" value="${lengthRange(clipKind).value}"><small class="muted" id="seconds-help">${lengthHelp(clipKind)}</small></label>
       <div class="effort-title">Quality</div>
-      <div class="quality" id="video-level">${["low", "medium", "high"].map((l) => `<label><input type="radio" name="level" value="${l}" ${l === level ? "checked" : ""}> <b>${l[0].toUpperCase() + l.slice(1)}</b> <span class="muted">${esc(spec.levels[l].text)}</span></label>`).join("")}</div>
-      <details class="levels-note muted small"><summary>What the levels change</summary>Low draws smaller with fewer passes. Medium and High draw at the model's full size; High adds passes${claudeAvailable() ? " and has Claude expand your words first" : ""}.</details>
+      <div class="quality" id="video-level">${Object.keys(spec.levels).map((l) => `<label><input type="radio" name="level" value="${l}" ${l === level ? "checked" : ""} ${levelBlocked(l) ? "disabled" : ""}> <b>${esc(spec.levels[l].label ?? l[0].toUpperCase() + l.slice(1))}</b> <span class="muted">${esc(spec.levels[l].text)}${levelBlocked(l) ? ` (${levelBlocked(l)})` : ""}</span></label>`).join("")}</div>
+      <details class="levels-note muted small"><summary>What the levels change</summary>Low draws smaller with fewer passes. Medium and High draw at the model's full size; High adds passes${claudeAvailable() ? " and has Claude expand your words first" : ""}.${spec.levels.ultra ? " 4K draws about nine times the canvas of 720p, so it takes about nine times as long and needs the largest cards." : ""}</details>
       ${video && t.engine === "diffusers" && t.agent ? `<div class="speed-switches">
         <label class="check small fast-passes"><input type="checkbox" id="fast-passes" ${fastPasses(t.repo) ? "checked" : ""}> Skip passes that barely change <span class="muted">about a third quicker at any level; fine detail softens a little. ${cacheMachineTooOld() ? "Needs a machine on the current image." : "Off for the keeper if it shows."}</span></label>
         <label class="check small fp8-weights"><input type="checkbox" id="fp8-weights" ${fp8Weights(t.repo) ? "checked" : ""} ${state.rental?.fp8 === false ? "disabled" : ""}> fp8 weights <span class="muted">the passes' arithmetic on the card's fp8 units: about a quarter quicker, more with the blocks compiled; a touch less precise. ${state.rental?.fp8 === false ? `This card (${esc(state.rental?.gpu ?? "")}) has no fp8 units; L40S, RTX 4090 and 5090, H100, H200 and B200 do.` : speedMachineTooOld() ? "Needs a machine on the current image." : "The model is loaded again when this changes."}</span></label>
