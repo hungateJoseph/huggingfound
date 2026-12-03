@@ -1,32 +1,49 @@
 # HuggingFound
 
-Find open-source models on Hugging Face, see which ones your computer can run, and get them running locally in a few clicks. Made for people who have heard about local models and would like to try one without learning the tooling first.
+[![Tests](https://github.com/hungateJoseph/huggingfound/actions/workflows/test.yml/badge.svg)](https://github.com/hungateJoseph/huggingfound/actions/workflows/test.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-- **Start with a search.** The app opens on one box: say what you want in plain words ("coding help", "summarize documents", "product photos", "transcribe meetings") and get models ranked by name, by the category the words point at, and above all by what people say about them, runnable ones first, each card saying why it is there. Curated picks answer before any scan.
-- **Browse** the rest: scan Hugging Face for what is trending and what is new, then browse it by what you want to do: easy to set up, chat and writing, coding, math and reasoning, understanding images, making images and speech to text.
-- **Know the wait.** Every model shows a rough speed line for this computer: words per second for chat, minutes per image, seconds per minute of audio. It is a guess from the file size and the hardware; after a real run the measured time takes its place.
-- **Hear what people say, in a line or two.** "Gather what people say" reads each scanned model's card and its community discussions on Hugging Face and sums them up on every card: one or two short lines, users' strengths and complaints first, the author's claim last, with More to read the rest. A chat model installed in Ollama writes the lines on this computer; without one they are lifted from the most opinionated sentences. Nothing is quoted at length. The search box finds models by name on Hugging Face and by those gathered words ("coding help", "long documents", "blurry hands"). The same search also asks, all at once: Civitai (thumbs up, comments and downloads for image models, most of which are mirrored on the Hub), GitHub issues on llama.cpp, Ollama, stable-diffusion.cpp, whisper.cpp, SillyTavern, ComfyUI and related projects, Hacker News, Lemmy communities such as localllama and stable_diffusion, and, with free keys in Settings, YouTube (video reviews) and Reddit (r/LocalLLaMA, r/StableDiffusion, r/SillyTavernAI and related). Results that name a scanned model link to it. A model's window shows the same sources for that model, plus the prompts people post with their pictures on its Civitai page, kept for a week.
-- **Find what you want.** Sort by trending, user likes, downloads or newest, narrow to this week or month, or type the traits you are after ("7b instruct", "japanese", "medical") to search Hugging Face directly.
-- **See the fit.** Every model card shows whether the file fits in this computer's memory, before you download anything.
-- **Set the model's instructions.** The chat box has an optional system message (persona and rules) that is sent before every conversation and remembered per model.
-- **A long clip as Claude's shots, all shown first.** A scene, or a long clip at High quality, comes back from Claude as the shots it would make, every one on show before anything runs: each card has its words, length and its own avoid list (what that shot must keep out, on top of the request's), a folded line to add a LoRA at a strength for that shot alone, and a line to ask Claude to change that shot; one more line under the list changes all of them. What goes to the machine is what the cards say.
-- **Give a coding model your files.** Attach files, or a whole folder, to a chat message: each goes under its name in a fenced block, pictures and build output are left out, and the model's window is widened to hold them. An executable is read, never run: its format, header and the strings inside it worth reading (paths, addresses, registry keys, file and API names, messages, anything about hardware, serials and licences) go to the model as a digest that fits a model's window. The files stay folded under the message and travel with the follow-up questions. Every chat card says what the model reads: "Reads code" for any chat model, "Trained on code" for one trained on it, "Reads code and binaries" for one trained on disassembly or decompilation.
-- **Say what to avoid.** The image box has an Avoid field that becomes the negative prompt, since models cannot read "not" in a description, and each image model is labelled anime or realistic so the right one gets asked.
-- **Pick the speed.** Every image model offers Fast (12 steps, a sharper sampler), Default (the plain 20 steps) and Max (40 steps), each with a time estimate for this computer. Distilled models such as SDXL Turbo and SDXL Lightning are marked fast and make a picture in four steps. After the first picture the model stays loaded in memory for a quarter of an hour, so the next ones skip the loading time.
-- **Relevance first, then capability.** A search ranks by how well a model matches, then by how capable it is likely to be: a bigger chat model, a newer image family (FLUX over SDXL over SD 1.5), a stronger video family (Wan over Hunyuan over CogVideoX), a larger Whisper. Browse has a "Most capable" sort for the same thing.
-- **Run it here or on a rented GPU, your choice.** Every chat model's window asks where to run it: on this computer, or on a GPU rented by the hour. Picking the GPU without one asks whether you have a RunPod key and walks you to one if not.
-- **Hand an answer or a picture on to be improved.** Under every answer and every picture, "Improve this" takes a request ("shorter", "fix the loop", "make the sky darker") and hands the work to Claude or to another model HuggingFound runs: another chat model revises text, an image model paints over a picture (img2img) from Claude's edit or from your words. The chain of hands is kept with the result, so a model that cannot do something passes its work to one that can.
-- **Download what a model made.** Conversations save as Markdown, transcripts as text, pictures as files, wherever the model ran.
-- **Rent from the hosted site** at huggingfound.com: enter a RunPod key in a model's window as a guest, kept for 12 hours after your last use, or sign in to keep your RunPod and Anthropic keys with an account. Your browser talks to the rented machine directly; what you say to a model never passes through the site, and nothing you ask or get back is stored. [How privacy works](public/privacy.html).
-- **Image models on the rented GPU too.** The machine HuggingFound rents runs stable-diffusion.cpp next to Ollama, with a small agent of its own (`gpu/`): an image model is downloaded onto the machine with one click (a model published in the diffusers folder layout is fetched in parts and merged there into one checkpoint, as on your own computer), pictures are made there in seconds, and the families only Python's diffusers library loads (FLUX, Qwen-Image, Wan and other video models) run there too, through a Python worker on the machine that makes pictures and short clips, and add-ons (an IP-Adapter that keeps a face or a subject from a reference picture, a LoRA) are applied there to a Stable Diffusion base, shown in the page and saved with Download, and the same model there can paint over a picture from your words or Claude's edit.
-- **Run the big ones on a rented GPU.** Some models are far too big for a laptop. With a RunPod key in Settings, HuggingFound rents a GPU by the hour for you: pick a size, see the price, and it starts a machine with Ollama on it, points the chat server at it, shows the running cost in a bar, stops it when it sits idle or when you quit, and deletes it when you say. Or point Settings at a chat server of your own, Ollama on any GPU box reached through an SSH tunnel. Either way every card shows whether a model fits that GPU, a model's window has one step, and the chat box works as before; nothing large comes to this computer. [REMOTE.md](REMOTE.md) covers both.
-- **The biggest chat models, published in several files.** A model such as DeepSeek V4 Flash comes as a GGUF in numbered parts that Ollama cannot fetch from Hugging Face. On a rented GPU the machine downloads every part and llama.cpp's server loads them as one model, across two cards when it needs them; the chat box works as for any other model. [REMOTE.md](REMOTE.md) has the details, and what has not yet run on real hardware.
-- **Use a GPU elsewhere.** Point Settings at a stable-diffusion.cpp server (`sd-server`) on another computer or a rented GPU box, and pictures are made there in seconds with the model it has loaded; nothing is downloaded here.
-- **Keep your disk.** Models are gigabytes each. "Scan this computer" on the front page lists everything downloaded with its size, how much space is free on the drive, a Use button that opens the model ready to try, and a Remove button for each; the free-space figure updates as things go. The same list is in Settings, and a set-up model has a Remove button in its own window.
-- **Get a second opinion.** Small open models make mistakes: code that does not run, a wrong fact, a picture that misses the description. Under every chat answer and every generated picture is "Ask Claude to check this". With your own Anthropic API key in Settings, that one answer and its question (or that picture and its description) go to Claude Opus, and the review streams in underneath: a verdict, the problems, corrected code, or a better description and avoid list you can try with one click. Nothing is sent until you click, and reviews are kept with the conversation.
-- **Try it locally.** Pick a model and HuggingFound lays out the steps: install the runner, start it, download the file. Each step shows the exact command, runs when you confirm, and streams its output. When the steps are done, a chat box, an image prompt or a transcription box appears right there.
+Find open-source models on Hugging Face, see which ones your computer can run, and get them running in a few clicks: on your own machine, or on a GPU rented by the hour when the model is too big for it. Made for people who have heard about local models and would like to try one without learning the tooling first.
+
+**Live at [huggingfound.com](https://huggingfound.com).** Three small models also run entirely in the browser on the [demo page](https://huggingfound.com/demo.html).
+
+[![HuggingFound: find a free model, run it anywhere](public/og.png)](https://huggingfound.com)
+
+## What it does
+
+- **Search in plain words.** "Coding help", "brighten these photos" or "transcribe meetings" returns models ranked by how well they match, how capable they are, and what people who used them say.
+- **Says what fits.** Every model shows whether it fits this computer's memory and roughly how fast it will run, before anything is downloaded.
+- **Sets it up for you.** Pick a model and the app installs the runner, starts it and downloads the file, one confirmed step at a time, then opens a chat box, an image prompt or a transcription box on the same page.
+- **Rents a GPU for the big ones.** With your own RunPod key it rents a machine by the hour, puts the model on it, and runs chat, pictures and video there from the page, with the price on show and the machine stopped when the work is done.
+- **Checks the work.** Any answer or picture can be handed to Claude, with your own Anthropic key, to be checked or improved.
+
+The full list is under [Everything it does](#everything-it-does).
 
 Chat, coding, math and vision models run through [Ollama](https://ollama.com). Image models run through [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp). Speech models run through [whisper.cpp](https://github.com/ggerganov/whisper.cpp). All three are open source and run entirely on your machine.
+
+## How it is built
+
+Plain Node and plain browser JavaScript: no framework, no bundler and no build step. There are two runtime dependencies (Anthropic's SDK for the optional Claude features, and `web-push` for notifications), and Playwright for the browser test.
+
+```
+ browser (public/)                 server (src/)                     outside
+ ┌──────────────────┐   HTTP    ┌──────────────────────┐
+ │ index.html       │──────────▶│ server.js   the API  │──▶ Hugging Face Hub, Civitai, GitHub, Reddit ...
+ │ js/*.js          │◀──────────│ hf.js       the scan │──▶ Anthropic (search reading, checks)
+ │                  │  streams  │ find.js     ranking  │──▶ RunPod / Vast.ai (renting a machine)
+ │                  │           │ runners.js  installs │──▶ Ollama, whisper.cpp, stable-diffusion.cpp
+ └────────┬─────────┘           └──────────────────────┘     on this computer
+          │ pictures, clips and chat go straight to the machine
+          ▼
+ rented GPU (gpu/): agent.js next to Ollama, with worker.py for diffusers models
+```
+
+- **The server** (`src/server.js`) is one `node:http` server. It serves the page and a JSON API, and streams the output of long steps line by line. Each concern is a module beside it: the Hub client and scan (`hf.js`), ranking (`find.js`, `quality.js`, `intent.js`), what people say (`voices.js`, `sources.js`, `summarize.js`), the step plans and the commands that carry them out (`plans.js`, `runners.js`), renting (`rent.js`, `vast.js`), accounts (`accounts.js`) and the Claude check (`review.js`).
+- **Only fixed commands run.** The page names a step; it never sends a command. The server builds each command from checked model and file names ([What it installs, and how](#what-it-installs-and-how)).
+- **The page** (`public/`) is one HTML file and a set of plain scripts in `public/js/`, loaded in order and sharing one scope, split by what they are for (search, the model window, chat, pictures and clips, renting, accounts and so on).
+- **The rented machine** (`gpu/`) is a Docker image built by GitHub Actions: Ollama for chat models, stable-diffusion.cpp for single-file image models, and a Python worker on diffusers for the families that need it (FLUX, Qwen-Image, Wan and others). A small agent (`gpu/agent.js`, no dependencies) downloads models onto the machine and takes requests from the browser directly, so what a person asks a model never passes through the site.
+- **Two modes, one codebase.** On a computer the app installs and runs things. Served on the web (`HUGGINGFOUND_HOSTED=1`) it runs nothing itself: it is the catalogue, the accounts and the renting. `Dockerfile` and `render.yaml` describe the hosted copy; [DEPLOY.md](DEPLOY.md) walks through hosting it.
+- **Tests** are `node:test` suites that run against stand-ins for the Hub, RunPod, Vast.ai, Ollama and the machine's agent, so they need no network or keys, and a Playwright run that drives the real page. The unit tests run on every push.
 
 ## A hosted copy
 
@@ -84,6 +101,10 @@ Gated chat models are downloaded with your token and registered with `ollama cre
 
 No package manager is involved. Ollama comes from its GitHub releases; on a macOS version Homebrew no longer builds bottles for, `brew install ollama` compiles from source inside a sandbox and fails, while the release build works everywhere. stable-diffusion.cpp publishes macOS builds compiled on the newest macOS only, so a release that fails to load is replaced by a build from source; whisper.cpp publishes no macOS or Linux builds and is always built. Building needs git and a C compiler (on a Mac, `xcode-select --install`); CMake is fetched as a self-contained release into `~/HuggingFound/bin/cmake` when it is not installed. Anything already on the PATH is used as is. Every step runs from `~/HuggingFound`, never from the folder the app was started in.
 
+## The daily tester
+
+`tools/tester` has Claude play a person with an errand, use the site in a real browser, and write a report of what was broken, confusing or missing, with screenshots. It may rent a small GPU, held to a dollar a day. See `tools/tester/README.md`.
+
 ## Tests
 
 ```sh
@@ -92,24 +113,67 @@ npm install            # once, for the browser test
 npm run test:browser   # drives the page in real Chrome against a stand-in hub
 ```
 
+## Everything it does
+
+- **Start with a search.** The app opens on one box: say what you want in plain words ("coding help", "summarize documents", "product photos", "transcribe meetings") and get models ranked by name, by the category the words point at, and above all by what people say about them, runnable ones first, each card saying why it is there. Curated picks answer before any scan.
+- **Attach what the job is about.** A photo to brighten, a clip to change, a recording to transcribe or code to fix goes on the search bar by the paperclip, by dropping it, or by pasting. Only the kind of file goes with the search, to steer it towards models that work on such a file; the file stays in the browser and is already in the window of the model you open, with your words in its prompt box.
+- **A search that is read, not matched.** With an Anthropic key, a small Claude model (Haiku 5.5; `HF_SEARCH_MODEL` names another) reads each search and says what kind of model would do it, so "a ten second clip of the first snow" is answered with video models and "brighten these photos" with ones that edit a picture. The results say what was understood. On a hosted copy the owner's key pays, held to $10 a day (`HF_SEARCH_BUDGET_USD`) and sixty searches an hour per address; past that, or without a key, or with `HF_SMART_SEARCH=0`, the words are read by rules as before.
+- **Browse** the rest: scan Hugging Face for what is trending and what is new, then browse it by what you want to do: easy to set up, chat and writing, coding, math and reasoning, understanding images, making images and speech to text.
+- **Know the wait.** Every model shows a rough speed line for this computer: words per second for chat, minutes per image, seconds per minute of audio. It is a guess from the file size and the hardware; after a real run the measured time takes its place.
+- **Hear what people say, in a line or two.** "Gather what people say" reads each scanned model's card and its community discussions on Hugging Face and sums them up on every card: one or two short lines, users' strengths and complaints first, the author's claim last, with More to read the rest. A chat model installed in Ollama writes the lines on this computer; without one they are lifted from the most opinionated sentences. Nothing is quoted at length. The search box finds models by name on Hugging Face and by those gathered words ("coding help", "long documents", "blurry hands"). The same search also asks, all at once: Civitai (thumbs up, comments and downloads for image models, most of which are mirrored on the Hub), GitHub issues on llama.cpp, Ollama, stable-diffusion.cpp, whisper.cpp, SillyTavern, ComfyUI and related projects, Hacker News, Lemmy communities such as localllama and stable_diffusion, and, with free keys in Settings, YouTube (video reviews) and Reddit (r/LocalLLaMA, r/StableDiffusion, r/SillyTavernAI and related). Results that name a scanned model link to it. A model's window shows the same sources for that model, plus the prompts people post with their pictures on its Civitai page, kept for a week.
+- **Find what you want.** Sort by trending, user likes, downloads or newest, narrow to this week or month, or type the traits you are after ("7b instruct", "japanese", "medical") to search Hugging Face directly.
+- **See the fit.** Every model card shows whether the file fits in this computer's memory, before you download anything.
+- **Set the model's instructions.** The chat box has an optional system message (persona and rules) that is sent before every conversation and remembered per model.
+- **A long clip as Claude's shots, all shown first.** A scene, or a long clip at High quality, comes back from Claude as the shots it would make, every one on show before anything runs: each card has its words, length and its own avoid list (what that shot must keep out, on top of the request's), a folded line to add a LoRA at a strength for that shot alone, and a line to ask Claude to change that shot; one more line under the list changes all of them. What goes to the machine is what the cards say.
+- **Give a coding model your files.** Attach files, or a whole folder, to a chat message: each goes under its name in a fenced block, pictures and build output are left out, and the model's window is widened to hold them. An executable is read, never run: its format, header and the strings inside it worth reading (paths, addresses, registry keys, file and API names, messages, anything about hardware, serials and licences) go to the model as a digest that fits a model's window. The files stay folded under the message and travel with the follow-up questions. Every chat card says what the model reads: "Reads code" for any chat model, "Trained on code" for one trained on it, "Reads code and binaries" for one trained on disassembly or decompilation.
+- **Say what to avoid.** The image box has an Avoid field that becomes the negative prompt, since models cannot read "not" in a description, and each image model is labelled anime or realistic so the right one gets asked.
+- **Pick the speed.** Every image model offers Fast (12 steps, a sharper sampler), Default (the plain 20 steps) and Max (40 steps), each with a time estimate for this computer. Distilled models such as SDXL Turbo and SDXL Lightning are marked fast and make a picture in four steps. After the first picture the model stays loaded in memory for a quarter of an hour, so the next ones skip the loading time.
+- **Relevance first, then capability.** A search ranks by how well a model matches, then by how capable it is likely to be: a bigger chat model, a newer image family (FLUX over SDXL over SD 1.5), a stronger video family (Wan over Hunyuan over CogVideoX), a larger Whisper. Browse has a "Most capable" sort for the same thing.
+- **Run it here or on a rented GPU, your choice.** Every chat model's window asks where to run it: on this computer, or on a GPU rented by the hour. Picking the GPU without one asks whether you have a RunPod key and walks you to one if not.
+- **Hand an answer or a picture on to be improved.** Under every answer and every picture, "Improve this" takes a request ("shorter", "fix the loop", "make the sky darker") and hands the work to Claude or to another model HuggingFound runs: another chat model revises text, an image model paints over a picture (img2img) from Claude's edit or from your words. The chain of hands is kept with the result, so a model that cannot do something passes its work to one that can.
+- **Download what a model made.** Conversations save as Markdown, transcripts as text, pictures as files, wherever the model ran.
+- **Rent from the hosted site** at huggingfound.com: enter a RunPod key in a model's window as a guest, kept for 12 hours after your last use, or sign in to keep your RunPod and Anthropic keys with an account. Your browser talks to the rented machine directly; what you say to a model never passes through the site, and nothing you ask or get back is stored. [How privacy works](public/privacy.html).
+- **Image models on the rented GPU too.** The machine HuggingFound rents runs stable-diffusion.cpp next to Ollama, with a small agent of its own (`gpu/`): an image model is downloaded onto the machine with one click (a model published in the diffusers folder layout is fetched in parts and merged there into one checkpoint, as on your own computer), pictures are made there in seconds, and the families only Python's diffusers library loads (FLUX, Qwen-Image, Wan and other video models) run there too, through a Python worker on the machine that makes pictures and short clips, and add-ons (an IP-Adapter that keeps a face or a subject from a reference picture, a LoRA) are applied there to a Stable Diffusion base, shown in the page and saved with Download, and the same model there can paint over a picture from your words or Claude's edit.
+- **Run the big ones on a rented GPU.** Some models are far too big for a laptop. With a RunPod key in Settings, HuggingFound rents a GPU by the hour for you: pick a size, see the price, and it starts a machine with Ollama on it, points the chat server at it, shows the running cost in a bar, stops it when it sits idle or when you quit, and deletes it when you say. Or point Settings at a chat server of your own, Ollama on any GPU box reached through an SSH tunnel. Either way every card shows whether a model fits that GPU, a model's window has one step, and the chat box works as before; nothing large comes to this computer. [REMOTE.md](REMOTE.md) covers both.
+- **The biggest chat models, published in several files.** A model such as DeepSeek V4 Flash comes as a GGUF in numbered parts that Ollama cannot fetch from Hugging Face. On a rented GPU the machine downloads every part and llama.cpp's server loads them as one model, across two cards when it needs them; the chat box works as for any other model. [REMOTE.md](REMOTE.md) has the details, and what has not yet run on real hardware.
+- **Use a GPU elsewhere.** Point Settings at a stable-diffusion.cpp server (`sd-server`) on another computer or a rented GPU box, and pictures are made there in seconds with the model it has loaded; nothing is downloaded here.
+- **Keep your disk.** Models are gigabytes each. "Scan this computer" on the front page lists everything downloaded with its size, how much space is free on the drive, a Use button that opens the model ready to try, and a Remove button for each; the free-space figure updates as things go. The same list is in Settings, and a set-up model has a Remove button in its own window.
+- **Get a second opinion.** Small open models make mistakes: code that does not run, a wrong fact, a picture that misses the description. Under every chat answer and every generated picture is "Ask Claude to check this". With your own Anthropic API key in Settings, that one answer and its question (or that picture and its description) go to Claude Opus, and the review streams in underneath: a verdict, the problems, corrected code, or a better description and avoid list you can try with one click. Nothing is sent until you click, and reviews are kept with the conversation.
+- **Try it locally.** Pick a model and HuggingFound lays out the steps: install the runner, start it, download the file. Each step shows the exact command, runs when you confirm, and streams its output. When the steps are done, a chat box, an image prompt or a transcription box appears right there.
+
 ## Layout
 
 ```
 bin/huggingfound.js   start the server and open the window
+src/server.js         the HTTP API and the static files
 src/hf.js             Hugging Face Hub client, the scan, file choice
 src/categorize.js     categories and runner detection from Hub metadata
 src/machine.js        memory, GPU, and whether a file fits
 src/picks.js          curated known-good models per category
 src/speed.js          rough speed guesses per runner, size and hardware
 src/find.js           ranks a plain-language search by name, category and what people say
+src/intent.js         reads a search with a small Claude model, within a daily budget
+src/quality.js        how capable a model is likely to be, from its family and size
 src/voices.js         gathers model cards and Hub discussions; searches them
 src/sources.js        Civitai, GitHub, Hacker News, Lemmy, YouTube and Reddit
 src/summarize.js      sums up what people say, by a local chat model or by extraction
+src/refusals.js       spots models that users report as refusing
+src/settings.js       the settings people recommend for a model
+src/loras.js          LoRAs and fine-tunes for a video model, from Hugging Face and Civitai
 src/convert.js        merges a diffusers folder into one checkpoint file
 src/plans.js          the step plan for a model on this computer
 src/runners.js        commands, downloads, releases, live step output
-src/server.js         the local HTTP API
-public/               the page
+src/rent.js           renting a GPU at RunPod and looking after the machine
+src/vast.js           the same at Vast.ai
+src/stock.js          which GPU sizes have been free, and when
+src/review.js         the Claude check and the hand-offs to Claude
+src/accounts.js       accounts and the keys kept with them on the hosted site
+src/push.js           browser notifications for a GPU watch
+src/envfile.js        reads and writes the .env file
+public/               the page: index.html, style.css and the scripts in js/
+gpu/                  the rented machine: its image, agent and Python worker
+tools/video/          the demo film, rendered frame by frame
+tools/tester/         the daily tester
 test/                 node:test suites and the Playwright browser test
 ```
 
