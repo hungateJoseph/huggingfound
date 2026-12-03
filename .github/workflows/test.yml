@@ -1,0 +1,31 @@
+# Runs the unit tests (`npm test`) on every push and pull request, on the
+# oldest Node the project supports and on the one the hosted copy runs.
+# The browser scan (`npm run test:browser`) needs a Chromium and takes
+# several minutes, so it is left to be run by hand.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test

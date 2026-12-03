@@ -111,14 +111,26 @@ test("it answers health, and only the allowed origins may call it from a page", 
   }
   const h = await (await get("/health")).json();
   assert.ok(h.diskFreeGb > 0 && h.diskTotalGb >= h.diskFreeGb, "the room on the models disk");
-  // The disk is a 50 GB quota on this computer's far larger disk: the room is the quota less what the agent's folders hold.
-  assert.equal(h.diskTotalGb, 50, "the size the site gave, not the pool's");
-  assert.ok(typeof h.diskUsedGb === "number" && h.diskUsedGb >= 0 && h.diskUsedGb < 1, "what is on it so far");
-  assert.ok(h.diskFreeGb <= 50 && h.diskFreeGb > 49, "the quota less that");
+  // The disk is a 50 GB quota on a pool the agent takes for far larger (twice
+  // the quota or more): the room is the quota less what the agent's folders
+  // hold, and never more than the pool really has free. On a smaller disk,
+  // a CI runner's say, there is no quota to speak of and the pool is reported.
+  const fsStat = fs.statfsSync(home);
+  const pool = { freeGb: (fsStat.bavail * fsStat.bsize) / 1024 ** 3, totalGb: (fsStat.blocks * fsStat.bsize) / 1024 ** 3 };
+  const roomOf = (quota) => Math.min(quota, pool.freeGb);
+  if (pool.totalGb > 100) {
+    assert.equal(h.diskTotalGb, 50, "the size the site gave, not the pool's");
+    assert.ok(typeof h.diskUsedGb === "number" && h.diskUsedGb >= 0 && h.diskUsedGb < 1, "what is on it so far");
+    assert.ok(h.diskFreeGb <= roomOf(50) + 1 && h.diskFreeGb > roomOf(50) - 2, "the quota less that");
+  } else {
+    assert.equal(h.diskTotalGb, Math.round(pool.totalGb), "a disk too small for the quota is reported as it is");
+  }
   // Grown since: the site says the new size with its health call, and the agent goes by it.
   const grownH = await (await get("/health?diskGb=70")).json();
-  assert.deepEqual([grownH.diskTotalGb, grownH.diskFreeGb > 69], [70, true]);
-  assert.equal((await (await get("/health")).json()).diskTotalGb, 70, "and keeps it");
+  if (pool.totalGb > 140) {
+    assert.deepEqual([grownH.diskTotalGb, grownH.diskFreeGb > roomOf(70) - 2], [70, true]);
+    assert.equal((await (await get("/health")).json()).diskTotalGb, 70, "and keeps it");
+  }
   assert.ok(!fs.existsSync(path.join(modelsDir, "x", "y", "unet", "stale.safetensors.part")), "a half-written part from before the restart is swept at startup");
   delete h.diskFreeGb;
   delete h.diskTotalGb;
