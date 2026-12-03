@@ -60,7 +60,9 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
   // A free-text search for the traits someone wants ("uncensored roleplay
   // 7b", "japanese", "medical"): the plain Hub search plus the same search
   // narrowed to GGUF, so runnable models are never crowded out.
-  async function search(q) {
+  // `intent` is the search as read by intent.js, when it was: the pipelines
+  // and terms to ask the Hub for, in place of guessing them from the words.
+  async function search(q, intent = null) {
     const terms = String(q).trim().slice(0, 120);
     if (!terms) return [];
     const queries = [
@@ -70,8 +72,11 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
     ];
     // A search for a kind of output also asks the Hub for that kind by its
     // pipeline, since the makers of video models rarely put "video" in the name.
-    const kind = wantedKind(terms);
-    const pipelines = { video: ["text-to-video", "image-to-video", "video-to-video"], images: ["text-to-image"], speech: ["automatic-speech-recognition"] }[kind] ?? [];
+    const kind = intent ? intent.kind : wantedKind(terms);
+    const byKind = { video: ["text-to-video", "image-to-video", "video-to-video"], images: ["text-to-image"], speech: ["automatic-speech-recognition"] }[kind] ?? [];
+    // A reading names the pipelines itself (changing a picture is
+    // image-to-image, not text-to-image); the kind's own follow it.
+    const pipelines = intent ? [...new Set([...intent.pipelines, ...(intent.edit ? [] : byKind)])].slice(0, 4) : byKind;
     for (const pipeline_tag of pipelines) {
       queries.push({ pipeline_tag, sort: "trendingScore", direction: "-1", limit: "25" });
       queries.push({ pipeline_tag, sort: "likes", direction: "-1", limit: "15" });
@@ -88,18 +93,32 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
       for (const m of items) if (!seen.has(m.id)) seen.set(m.id, m);
     };
     for (const query of queries) await collect(query, query === queries[queries.length - 1]);
+    // What the reading says fitting models are called or tagged: each term
+    // by itself, and within the pipelines that do the job.
+    if (intent?.terms?.length) {
+      const asked = [];
+      for (const term of intent.terms) {
+        asked.push({ search: term, sort: "trendingScore", direction: "-1", limit: "20" });
+        if (kind === "text") asked.push({ search: term, sort: "trendingScore", direction: "-1", limit: "20", filter: "gguf" });
+        for (const pipeline_tag of intent.pipelines.slice(0, 2)) asked.push({ search: term, pipeline_tag, sort: "likes", direction: "-1", limit: "15" });
+      }
+      await Promise.all(asked.slice(0, 12).map((query) => collect(query, false)));
+    }
 
     // The Hub matches every word against the repository name, so several
     // traits at once often find nothing. Then each word is searched on its
     // own and the models matching the most words come first.
     const words = terms.toLowerCase().split(/\s+/).filter((w) => w.length > 1);
-    if (seen.size < 10 && words.length > 1) {
+    // A request that was read needs no such guessing: "first" and "ten" from
+    // "a ten second clip of the first snow" name nothing worth finding.
+    if (!intent && seen.size < 10 && words.length > 1) {
       for (const w of words) {
         await collect({ search: w, sort: "trendingScore", direction: "-1", limit: "20", filter: "gguf" });
         await collect({ search: w, sort: "trendingScore", direction: "-1", limit: "15" });
       }
     }
-    const matches = (m) => words.filter((w) => m.id.toLowerCase().includes(w)).length;
+    const named = intent?.terms?.length ? [...new Set([...words, ...intent.terms.flatMap((t) => t.split(" "))])] : words;
+    const matches = (m) => named.filter((w) => m.id.toLowerCase().includes(w)).length;
     return [...seen.values()].sort((a, b) => matches(b) - matches(a)).map(summarize);
   }
 

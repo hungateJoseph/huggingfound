@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { SEEDS, addUsage, claudeCost, gateRent, pickSeed, renderReport } from "../tools/tester/lib.mjs";
+
+test("the tester rents only a cheap card, and only while the day's money buys a session", () => {
+  const cheap = gateRent({ spentToday: 0, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
+  assert.equal(cheap.allow, true);
+  assert.equal(cheap.minutes, 30, "never longer than half an hour, however much is left");
+  const later = gateRent({ spentToday: 0.9, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
+  assert.equal(later.allow, true);
+  assert.equal(later.minutes, 18, "what is left buys twenty minutes; a tenth is kept back for the stop");
+  const spent = gateRent({ spentToday: 0.96, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
+  assert.equal(spent.allow, false);
+  assert.match(spent.reason, /budget of \$1\.00 is used up \(\$0\.96 spent\)/);
+  const dear = gateRent({ spentToday: 0, pricePerHour: 2.5, budgetUsd: 1, maxPricePerHour: 0.6 });
+  assert.equal(dear.allow, false);
+  assert.match(dear.reason, /\$2\.50 an hour; the tester rents nothing over \$0\.60/);
+  assert.equal(gateRent({ spentToday: 0, pricePerHour: NaN }).allow, false, "an unknown price is not rented");
+  assert.equal(gateRent({ spentToday: 1.4, pricePerHour: 0.3, budgetUsd: 1 }).allow, false, "over the budget already");
+});
+
+test("Claude's own cost is counted from the usage, cache reads at a tenth", () => {
+  const total = {};
+  addUsage(total, { input_tokens: 1000, output_tokens: 500, cache_read_input_tokens: 100000 });
+  addUsage(total, { input_tokens: 1000, output_tokens: 500, cache_creation_input_tokens: 20000 });
+  assert.deepEqual(total, { input_tokens: 2000, output_tokens: 1000, cache_creation_input_tokens: 20000, cache_read_input_tokens: 100000 });
+  // (2000 + 25000 + 10000) in at $4, 1000 out at $20, per million.
+  assert.equal(Math.round(claudeCost(total, "claude-opus-5-5") * 1e4) / 1e4, 0.168);
+  assert.ok(claudeCost(total, "some-model-not-listed") > claudeCost(total, "claude-opus-5-5"), "an unknown model is counted dear");
+});
+
+test("the report puts bugs first and says what the run cost and what was left behind", () => {
+  const report = renderReport({
+    date: "2026-12-02", site: "https://huggingfound.com", model: "claude-opus-5-5", signedIn: true, seconds: 600, turns: 31,
+    scenario: "A student. Fix a failing test", outcome: "Fixed it on a rented GPU.", gpuBudget: 1, gpuSpentToday: 0.12, rented: true, machineAfter: "none", claudeUsd: 1.234,
+    findings: [
+      { kind: "good", title: "Search understood the request", detail: "It said what it was looking for.", where: "/", shot: "02-good.png" },
+      { kind: "bug", title: "The price | was blank", detail: "The tier list showed no price.", where: "/", shot: "01-bug.png" },
+    ],
+    blocked: ["Today's GPU budget is used up."], steps: ["open /", 'click "Rent a GPU"'],
+  });
+  assert.ok(report.indexOf("Bug: The price \\| was blank") < report.indexOf("Worked well: Search understood"), "bugs come before praise");
+  assert.match(report, /GPU spend today \| \$0\.12 of \$1\.00 \|/);
+  assert.match(report, /Machine at the end \| none \|/);
+  assert.match(report, /Claude's own cost \| about \$1\.23 \(claude-opus-5-5\)/);
+  assert.match(report, /1 bug, 0 page errors, 0 confusing, 0 missing, 1 that worked well/);
+  assert.match(report, /!\[The price \\\| was blank\]\(01-bug\.png\)/);
+  assert.match(report, /## Held back by the tester's own limits\n\n- Today's GPU budget is used up\./);
+  assert.match(renderReport({ date: "2026-12-02", stopped: "it reached its 60 steps" }), /> The run was cut short: it reached its 60 steps/);
+});
+
+test("each day plays a different person, none of the last few again", () => {
+  const a = pickSeed("2026-12-02");
+  assert.ok(SEEDS.includes(a));
+  assert.notEqual(pickSeed("2026-12-03"), a);
+  assert.notEqual(pickSeed("2026-12-02", [a]), a, "one played lately is passed over");
+});

@@ -182,7 +182,7 @@ const reviewer = {
     return { declined: false, model: "claude-opus-5", note: "" };
   },
 };
-const server = createServer({ envFile, scanFile, hubBase: stub.base, fetchImpl, reviewer, adult: true, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false, runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, runpodBudget: { minute: 600, hour: 5000 }, vastBase: vast.base, vastTunnelCheck: (u) => /^http:\/\/127\.0\.0\.1:\d+$/.test(u), idleWatch: false });
+const server = createServer({ intentReader: null, envFile, scanFile, hubBase: stub.base, fetchImpl, reviewer, adult: true, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false, runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, runpodBudget: { minute: 600, hour: 5000 }, vastBase: vast.base, vastTunnelCheck: (u) => /^http:\/\/127\.0\.0\.1:\d+$/.test(u), idleWatch: false });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -282,7 +282,7 @@ await step("the page opens on a single search box", async () => {
   assert.equal(await page.locator("#why").count(), 0);
   for (const gone of ["#start", "#cost", "#flow", "#runs", ".reasons", ".cost-figure", ".dev"]) assert.equal(await page.locator(gone).count(), 0, `${gone} is gone`);
   assert.equal(await page.locator(".hero-cost").count(), 0, "no cost line");
-  assert.deepEqual(await page.$$eval(".hero-links a", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.textContent, e.getAttribute("href")])), [["About the developer", "/about.html"]]);
+  assert.deepEqual(await page.$$eval(".hero-links a", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.textContent, e.getAttribute("href")])), [["How to use", "/how.html"], ["About", "/about.html"]]);
   assert.equal(await page.locator(".site-foot").isVisible(), false, "no second footer under the band");
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), true, "nothing to scroll to on a laptop screen");
   assert.equal(await page.$eval("body", (e) => getComputedStyle(e).backgroundColor), "rgb(16, 25, 31)", "dark to the bottom");
@@ -1334,6 +1334,47 @@ await step("a Vast.ai key adds its cards to the same list, each marked Vast.ai, 
   await page.click("#close-settings");
 });
 
+await step("a file attached to the search steers it, is named under the bar, and goes into the window of the model that is opened", async () => {
+  await toBrowse(page);
+  await page.setInputFiles("#trait-files", [
+    { name: "main.py", mimeType: "text/x-python", buffer: Buffer.from("def add(a, b):\n    return a - b\n") },
+    { name: "lake.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) },
+  ]);
+  assert.match(await page.locator("#trait-attached").innerText(), /code\s*main\.py[\s\S]*picture\s*lake\.jpg[\s\S]*Kept on your computer/);
+  // The picture comes off again; the code stays.
+  await page.click('#trait-attached [data-drop="1"]');
+  assert.doesNotMatch(await page.locator("#trait-attached").innerText(), /lake\.jpg/);
+  // With a file and no words, the bar asks what to do with it.
+  await page.fill("#trait", "");
+  await page.click("#trait-go");
+  assert.match(await page.locator("#notice").innerText(), /Say what you want done with the file/);
+  const asked = page.waitForRequest((r) => r.url().includes("/api/find?"));
+  await page.fill("#trait", "fix the failing test in this file");
+  await page.click("#trait-go");
+  assert.match((await asked).url(), /&with=code$/, "only the kind of file goes with the search");
+  await page.waitForFunction(() => !document.querySelector("#found-understood").hidden);
+  assert.match(await page.locator("#found-understood").innerText(), /Looking for\s*A model that reads and writes code[\s\S]*with main\.py/);
+  // Opening a chat model that is ready: the file is in its chips and the words in its box.
+  await page.click("#home-categories [data-cat=chat]");
+  await page.locator("#models .model", { hasText: "Qwen2.5-Coder-7B-Instruct-GGUF" }).first().locator(".name").click();
+  await page.waitForSelector("#chat-send");
+  await page.waitForFunction(() => document.querySelectorAll("#chat-chips .chip").length === 1);
+  assert.match(await page.locator("#chat-chips").innerText(), /main\.py/);
+  assert.equal(await page.inputValue("#chat-text"), "fix the failing test in this file");
+  // Taken off in the window, it is not put back.
+  await page.click('#chat-chips .chip-off[data-i="0"]');
+  await page.waitForFunction(() => document.querySelectorAll("#chat-chips .chip").length === 0);
+  await page.fill("#chat-text", "");
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#chat-chips .chip").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.click('#trait-attached [data-drop="0"]');
+  assert.equal(await page.locator("#trait-attached").isVisible(), false);
+  await page.fill("#trait", "");
+  await page.click("#trait-go");
+  await page.waitForFunction(() => document.querySelector("#results").hidden);
+});
+
 await step("every card says what the model makes, and a search for pictures leaves out the text models that cannot", async () => {
   await toBrowse(page);
   await page.click("#home-categories [data-cat=chat]");
@@ -1401,7 +1442,7 @@ await step("a model can be hidden from search and Browse, listed in Settings, an
 // issued directly, standing in for Google's button; the rented machine is
 // the same stand-in Ollama, which the page must now talk to itself.
 const hostedHome = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-browser-hosted-"));
-const hosted = createServer({ envFile: path.join(hostedHome, ".env"), scanFile: path.join(hostedHome, "scan.json"), voicesFile: path.join(hostedHome, "voices.json"), hubBase: stub.base, reviewer, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(hostedHome, "accounts"), accountsSecret: "browser-test-secret-0123456789", googleClientId: "", runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, runpodBudget: { minute: 600, hour: 5000 }, idleWatch: false });
+const hosted = createServer({ intentReader: null, envFile: path.join(hostedHome, ".env"), scanFile: path.join(hostedHome, "scan.json"), voicesFile: path.join(hostedHome, "voices.json"), hubBase: stub.base, reviewer, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(hostedHome, "accounts"), accountsSecret: "browser-test-secret-0123456789", googleClientId: "", runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, runpodBudget: { minute: 600, hour: 5000 }, idleWatch: false });
 await new Promise((resolve) => hosted.listen(0, "127.0.0.1", resolve));
 const hostedBase = `http://127.0.0.1:${hosted.address().port}`;
 await hosted.refresh();
