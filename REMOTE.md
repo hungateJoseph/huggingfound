@@ -279,7 +279,7 @@ The machine takes two to four minutes to start. Meanwhile:
   holds the headline in Bricolage Grotesque (the latin variable file is in
   `public/fonts`, OFL, served with a year's cache; nothing is fetched from
   Google), one sentence, the search, five example chips, and on the right
-  the demo (`#demo`, `startDemo()` in app.js): one search typed out,
+  the demo (`#demo`, `startDemo()` in public/js/search.js): one search typed out,
   three results, a download bar, a line of notes and a Claude check, on a
   13-second loop that pauses in a hidden tab; with reduced motion asked
   for it sits on its finished state. Under the band one line of category
@@ -715,7 +715,7 @@ the available context size (131072 tokens)". The window is set as large
 as the model allows, so that limit is the model's own; the 9.2 MB
 executable's strings (up to 200,000 characters, mostly hashes and
 compressed data, near a token a character) were the weight. The digest
-now keeps only the strings worth reading (`stringScore` in app.js:
+now keeps only the strings worth reading (`stringScore` in public/js/chat-files.js:
 paths, addresses, registry keys, file and API names, format strings,
 messages with words, anything about hardware, serials, licences, keys
 and identity; letter salad, symbol soup and mixed letter-digit runs

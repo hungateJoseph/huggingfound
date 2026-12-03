@@ -86,7 +86,7 @@ test("the demo page is served: three things to try, three models each, and the f
   const home = await (await get("/")).text();
   assert.match(home, /class="try-demo" href="\/demo\.html"/);
   // The demo sends people back with /?q=words, which the page runs as a search.
-  assert.match(await (await get("/app.js")).text(), /searchParams\.get\("q"\)|new URLSearchParams\(location\.search\)\.get\("q"\)/);
+  assert.match(await (await get("/js/boot.js")).text(), /searchParams\.get\("q"\)|new URLSearchParams\(location\.search\)\.get\("q"\)/);
 });
 
 test("a link to the site unfurls with a title, a description and a picture", async () => {
