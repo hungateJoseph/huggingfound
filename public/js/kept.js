@@ -240,7 +240,7 @@ function qFromSettings(settings, spec, qualities) {
     const frames = /(\d+) frames/.exec(s);
     const steps = /(\d+) steps/.exec(s);
     if (!(size && frames && steps)) return null;
-    const level = /at (low|medium|high) quality/.exec(s)?.[1];
+    const level = /at (low|medium|high|ultra) quality/.exec(s)?.[1];
     return { width: Number(size[1]), height: Number(size[2]), frames: Number(frames[1]), steps: Number(steps[1]), fps: spec.fps, cfg: spec.cfg, ...(spec.levels?.[level]?.expand ? { expand: true } : {}) };
   }
   const name = s.split(",")[0].trim();

@@ -272,7 +272,7 @@ export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull
 // LoRA of the wrong width refused plainly; 35: the face and hair kept out
 // of a named part, and the clip's own sound kept on the edited clip; 35
 // also brings llama.cpp's server, for chat models in several files).
-export const AGENT_VERSION = 35;
+export const AGENT_VERSION = 36;
 
 // A chat model in numbered parts runs only on a machine HuggingFound
 // rents: its agent fetches every part onto the disk, and llama.cpp's
@@ -516,13 +516,17 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
   // with the family's standard avoid list, which these models were tuned
   // with. High adds passes, and has the description expanded first into
   // the detailed shot these models do best with (by Claude, with a key).
-  // A model draws no better above its trained canvas, so none goes higher.
+  // A model draws no better above its trained canvas, so none goes higher,
+  // but for LTX-2, which its maker publishes as drawing up to 4K: it has a
+  // fourth level at 3840 by 2176 (the 32-pixel grain nearest 2160) for the
+  // largest cards, on a machine whose agent takes a side that long (36).
+  // That level has not yet run on real hardware.
   const levelText = LEVEL_TEXT;
   // LTX-2.5's distilled transformer runs a fixed schedule of eight passes
   // whatever is asked, so its levels differ by canvas and by the expansion.
-  const ltxText = { low: "fast draft, 768 by 512", medium: "720p", high: "720p, words expanded" };
+  const ltxText = { low: "fast draft, 768 by 512", medium: "720p", high: "720p, words expanded", ultra: "3840 by 2176, words expanded; for a 141 GB card or larger, and best kept to a few seconds" };
   const videoSpec = video ? (ltx
-    ? { fps: 24, minSeconds: 2, maxSeconds: 10, defaultSeconds: 5, frameStep: 8, frameAdd: 1, sound: true, cfg, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 8, width: 768, height: 512, text: ltxText.low }, medium: { steps: 8, width: 1280, height: 704, text: ltxText.medium }, high: { steps: 8, width: 1280, height: 704, expand: true, text: ltxText.high } } }
+    ? { fps: 24, minSeconds: 2, maxSeconds: 10, defaultSeconds: 5, frameStep: 8, frameAdd: 1, sound: true, cfg, heavy: heavyFactor(repo.gb), avoid: VIDEO_AVOID, levels: { low: { steps: 8, width: 768, height: 512, text: ltxText.low }, medium: { steps: 8, width: 1280, height: 704, text: ltxText.medium }, high: { steps: 8, width: 1280, height: 704, expand: true, text: ltxText.high }, ultra: { steps: 8, width: 3840, height: 2176, expand: true, label: "4K", minGb: 141, needsAgent: 36, text: ltxText.ultra } } }
     : minimax
     ? minimaxSpec(repo.gb, cfg)
     : lucy

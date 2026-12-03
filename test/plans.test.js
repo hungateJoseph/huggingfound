@@ -215,6 +215,9 @@ test("a diffusers family runs on a rented GPU only: the plan asks for one, then 
   assert.deepEqual([gatedOk.video.fps, gatedOk.video.minSeconds, gatedOk.video.maxSeconds, gatedOk.video.defaultSeconds, gatedOk.video.frameStep, gatedOk.video.frameAdd, gatedOk.video.sound, gatedOk.video.cfg], [24, 2, 10, 5, 8, 1, true, 3]);
   assert.deepEqual([gatedOk.video.levels.low.width, gatedOk.video.levels.low.height, gatedOk.video.levels.low.steps, gatedOk.video.levels.medium.width, gatedOk.video.levels.medium.steps, gatedOk.video.levels.high.steps, gatedOk.video.levels.high.expand], [768, 512, 8, 1280, 8, 8, true]);
   assert.match(gatedOk.video.levels.low.text, /fast draft, 768 by 512/);
+  // LTX-2 alone has a fourth level, 4K on the 32-pixel grain, for the largest cards.
+  assert.deepEqual(Object.keys(gatedOk.video.levels), ["low", "medium", "high", "ultra"]);
+  assert.deepEqual([gatedOk.video.levels.ultra.width, gatedOk.video.levels.ultra.height, gatedOk.video.levels.ultra.width % 32, gatedOk.video.levels.ultra.height % 32, gatedOk.video.levels.ultra.label, gatedOk.video.levels.ultra.minGb, gatedOk.video.levels.ultra.needsAgent, gatedOk.video.levels.ultra.expand], [3840, 2176, 0, 0, "4K", 141, 36, true]);
   assert.deepEqual([gatedOk.qualities.fast.frames, gatedOk.qualities.default.frames, gatedOk.qualities.max.frames, gatedOk.qualities.default.fps], [121, 121, 241, 24]);
   for (const q of Object.values(gatedOk.qualities)) assert.equal((q.frames - 1) % 8, 0, "a frame count the video VAE decodes");
   assert.deepEqual([framesFor(5, gatedOk.video), framesFor(2, gatedOk.video), framesFor(10, gatedOk.video)], [121, 49, 241]);
