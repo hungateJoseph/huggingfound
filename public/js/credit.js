@@ -75,7 +75,11 @@ function wireCreditAdd(root, prefix = "credit") {
       } catch (err) {
         btn.disabled = false;
         btn.textContent = `Add ${money(Number(btn.dataset.creditAdd))}`;
-        if (note) note.textContent = err.message;
+        // Said where it cannot be missed: a quiet line under the buttons reads as nothing happening.
+        if (note) {
+          note.textContent = `No payment page could be opened: ${err.message}`;
+          note.className = "notice bad";
+        }
       }
     });
   }

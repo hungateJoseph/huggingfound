@@ -500,6 +500,8 @@ before(async () => {
       if (req.headers.authorization !== "Bearer sk_test_site") return res.writeHead(401).end(JSON.stringify({ error: { message: "bad key" } }));
       if (req.method === "POST" && req.url === "/v1/checkout/sessions") {
         const form = Object.fromEntries(new URLSearchParams(body));
+        // As Stripe does since its 2026-09-30 version.
+        if ("payment_method_types[0]" in form) return res.writeHead(400).end(JSON.stringify({ error: { message: "The `payment_method_types` parameter is no longer supported when creating a Checkout Session." } }));
         const id = `cs_test_${String(stripeState.created.length + 1).padStart(12, "0")}`;
         stripeState.created.push({ id, form, idempotency: req.headers["idempotency-key"] ?? "" });
         stripeState.sessions[id] = { id, mode: "payment", payment_status: "unpaid", currency: "usd", amount_subtotal: Number(form["line_items[0][price_data][unit_amount]"]), client_reference_id: form.client_reference_id, metadata: { kind: form["metadata[kind]"], account: form["metadata[account]"] }, payment_intent: `pi_${id}` };
@@ -594,6 +596,7 @@ test("credit is bought on a page at Stripe: an allowed amount, the terms agreed 
   assert.equal(made.form["line_items[0][price_data][unit_amount]"], "1000");
   assert.equal(made.form["line_items[0][price_data][currency]"], "usd");
   assert.equal(made.form["payment_method_options[card][request_three_d_secure]"], "any");
+  assert.equal(made.form["allowed_payment_method_types[0]"], "card");
   assert.equal(made.form.customer_email, "ana@example.com");
   assert.match(made.form.client_reference_id, /^[a-f0-9]{24}$/);
   assert.equal(made.form["payment_intent_data[metadata][account]"], made.form.client_reference_id);
