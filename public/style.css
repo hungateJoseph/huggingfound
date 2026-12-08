@@ -1005,3 +1005,16 @@ button.info:hover, button.info[aria-expanded="true"] { border-color: var(--dark-
 .site-foot button.link:hover { color: var(--ink); }
 body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 #modal-sub #say-link { white-space: nowrap; }
+
+/* Credit: paying the site for a rented GPU. */
+.credit-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; background: var(--surface); }
+.credit-card .rent-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-weight: 600; }
+.credit-balance { font-size: 20px; font-variant-numeric: tabular-nums; color: var(--ok); }
+.credit-balance.empty { color: var(--warn); }
+.credit-add .actions { margin: 10px 0 6px; }
+.credit-add .check { display: flex; align-items: baseline; gap: 6px; max-width: 100%; font-size: 13px; color: var(--muted); }
+.credit-line { margin: 6px 0; }
+.credit-line button { margin-left: 6px; }
+.credit-ask { margin: 10px 0; }
+.credit-ask.short { background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; }
+.credit-ask p { margin: 0 0 6px; }

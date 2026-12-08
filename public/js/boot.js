@@ -97,4 +97,6 @@ load().then(() => {
     history.replaceState(null, "", location.pathname);
     $("#trait-form").requestSubmit();
   }
+  // Back from paying for credit at Stripe.
+  return creditReturn();
 }).catch((err) => notice(`HuggingFound could not start: ${err.message}`, "bad"));

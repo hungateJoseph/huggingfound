@@ -46,6 +46,24 @@ services:
       - key: GOOGLE_CLIENT_ID
         sync: false
 
+      # Renting on credit: visitors pay the site and it rents the GPU from
+      # its own RunPod or Vast.ai account (DEPLOY.md, phase 7). A key for
+      # either turns it on for that provider; paying in needs both Stripe
+      # values. All blank means everyone brings a key of their own, as before.
+      - key: HF_CREDIT_RUNPOD_KEY # an API key of the site's own RunPod account
+        sync: false
+      - key: HF_CREDIT_VAST_KEY # an API key of the site's own Vast.ai account
+        sync: false
+      - key: STRIPE_SECRET_KEY # sk_live_..., or a restricted key that can write Checkout Sessions
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET # whsec_..., from the webhook endpoint's page in Stripe
+        sync: false
+      - key: HF_CREDIT_CONTACT # the address people write to for refunds and frozen accounts
+        sync: false
+      # HF_CREDIT_FEE (0.1 is 10% on the provider's price) and
+      # HF_CREDIT_MAX_BURN (dollars an hour all credit machines may cost,
+      # 60) have defaults; add them here only to change them.
+
       # --- Generated once by Render, then kept stable ----------------------
       # SESSION_SECRET signs the sign-in cookie; changing it signs everyone
       # out. ACCOUNTS_SECRET encrypts the keys in the account files; changing

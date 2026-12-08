@@ -44,6 +44,15 @@
       <tr><td>The rented machine's id and settings</td><td>To show its cost, stop it when idle and start it again</td><td>Encrypted at rest</td></tr>
     </table>
     <p>Nothing else is kept. There is no record of which models you opened, downloaded or talked to. Deleting your account (Settings, "Delete my account") deletes the keys, the rented machine and every model on it.</p>
+
+    <h2>If you pay here for a GPU</h2>
+    <p>Instead of a RunPod or Vast.ai key of your own, a signed-in person can buy credit and have the site rent the machine from its own account (<a href="/credit.html">the terms</a>). Then:</p>
+    <ul>
+      <li><b>The card goes to Stripe, not here.</b> You pay on a page Stripe runs. Stripe is given your email address, so the receipt reaches you, and your account's id. This site is told that a payment went through, for how much, and Stripe's ids for it; it never sees the card.</li>
+      <li><b>A record of the money is kept.</b> Each payment, refund and stretch of machine time is a line of amounts, times and payment ids under your account's id, with no name or email address in it. Unlike the rest of the account, this record stays after the account is deleted, because accounts of money have to be kept. If an account is deleted while renting with credit was paused on it, or while it owed money, a fingerprint of its email address (made with a secret, and not readable back into the address) is kept as well, so that a new account with the same address does not start clean.</li>
+      <li><b>The machine is in the site's account at RunPod or Vast.ai</b>, under a name made from your account's id. The provider sees the machine and its traffic as it would yours, but knows nothing of who you are. Your conversations still go from your browser straight to the machine, not through this site.</li>
+      <li><b>The owner can see</b> each account's balance, its machine and what it has cost, to answer questions and to act on a disputed payment. Not what runs on the machine.</li>
+    </ul>
     <p>A <b>guest</b> who enters a key without signing in gets the same kind of record with no name attached, kept for 12 hours after their last use. When that time is up the machine is stopped and the record is deleted. "Forget my keys now" does it sooner.</p>
 
     <h2>What the site's owner can see</h2>

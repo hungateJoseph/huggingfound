@@ -156,6 +156,10 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       writeJson(userFile(id), next);
       return publicUser(next);
     },
+    // The account an email address belongs to, or null.
+    findId(email) {
+      return index()[String(email ?? "").trim().toLowerCase()] ?? null;
+    },
     get(id) {
       if (!validId(id)) return null;
       const user = readJson(userFile(id), null);
@@ -204,7 +208,11 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       if (!user) return false;
       const into = this.settings(userId);
       const merged = { ...into };
-      for (const [k, v] of Object.entries(from)) if (!(k in merged)) merged[k] = v;
+      // An account with a machine keeps it whole: nothing of the guest's
+      // machine is mixed into its record (a provider or an id from one
+      // machine beside the rest of another's points at nothing).
+      const machine = /^RUNPOD_(POD_|AGENT_TOKEN$|WATCH|LAST_|START_ASKED$|HOLD_UNTIL$|SPENT$)/;
+      for (const [k, v] of Object.entries(from)) if (!(k in merged) && !(into.RUNPOD_POD_ID && machine.test(k))) merged[k] = v;
       writeJson(userFile(userId), { ...user, settings: encrypt(merged) });
       this.remove(guestId);
       return true;

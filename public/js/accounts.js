@@ -217,7 +217,7 @@ for (const id of ["#signin", "#signup"]) {
   });
 }
 $("#delete-account").addEventListener("click", async () => {
-  if (!confirm(state.user?.guest ? "Forget your keys now? The rented GPU and every model on it are deleted too." : "Delete your account? The keys, the rented GPU and every model on it are deleted; nothing else was kept.")) return;
+  if (!confirm(state.user?.guest ? "Forget your keys now? The rented GPU and every model on it are deleted too." : `Delete your account? The keys, the rented GPU and every model on it are deleted; nothing else was kept.${state.credit?.eligible && creditBalance() > 0 ? `\n\nYou have ${money(creditBalance())} of credit. It is not refunded by deleting the account: ask for a refund first${state.credit.contact ? ` (${state.credit.contact})` : ""}.` : ""}`)) return;
   try {
     await api.post("/api/account/delete", {});
   } catch (err) {

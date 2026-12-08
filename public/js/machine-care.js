@@ -133,6 +133,8 @@ function stopWhy(r) {
   if (why.startsWith("cap:")) return `It stopped itself at the ${money(Number(why.slice(4)))} spend cap for the day. `;
   if (why.startsWith("away:")) return `It was stopped when nobody answered the still-there check${why.slice(5) ? ` after ${why.slice(5)} minutes` : ""}. `;
   if (why === "done") return "It stopped when the download finished, as asked. ";
+  if (why === "funds") return "It was stopped when your credit ran out. ";
+  if (why === "frozen") return "It was stopped because renting with credit is paused on this account. ";
   return "";
 }
 
@@ -153,6 +155,14 @@ async function loadSpend(panel) {
   const days = bill.days.slice(0, 7);
   const others = bill.pods.filter((p) => !p.ours && p.total > 0);
   const othersSum = others.reduce((a, p) => a + p.total, 0);
+  // On credit the bill is the account's own with the site, already to the minute.
+  if (bill.managed) {
+    box.innerHTML = days.length ? `<details class="spend"><summary>Paid from your credit for machines: ${money(bill.total.total)} in the last ${days.length} day${days.length === 1 ? "" : "s"}, ${money(bill.today.total)} today</summary>
+    <ul class="spend-days">${days.map((d) => line(d.day, d)).join("")}</ul>
+    <p class="muted small">GPU is the hourly rate while a machine runs; disks are charged all the time, stopped or running. Days are UTC. Payments are listed under HuggingFound credit, above.</p>
+  </details>` : "";
+    return;
+  }
   box.innerHTML = `<details class="spend"><summary>RunPod's bill for this account: ${money(bill.total.total)} in the last ${days.length || 7} day${days.length === 1 ? "" : "s"}, ${money(bill.today.total)} today</summary>
     <ul class="spend-days">${days.map((d) => line(d.day, d)).join("")}</ul>
     <p class="muted small">${others.length ? `${money(othersSum)} of it went to ${others.length} machine${others.length === 1 ? "" : "s"} other than this one (replaced, or from earlier sessions). ` : ""}GPU is the hourly rate while a machine runs, from its creation, image pull included; disks are charged every day, stopped or running. RunPod's figures run about an hour behind; the site's own count for today is ${money(bill.metered)}.</p>
@@ -280,7 +290,7 @@ function renderRentBar(r) {
     const perDay = others.reduce((a, o) => a + (o.diskPerDay || 0), 0);
     const running = others.filter((o) => o.running);
     bar.hidden = false;
-    bar.innerHTML = `<div class="wrap"><span>No GPU rented, but ${others.length} other HuggingFound machine${others.length === 1 ? "" : "s"} ${others.length === 1 ? "sits" : "sit"} on your RunPod account${running.length ? `, ${running.length} running at ${money(running.reduce((a, o) => a + (o.costPerHour || 0), 0))} an hour` : ""}, costing about ${money(perDay)} a day for ${others.length === 1 ? "its disk" : "their disks"}.</span><span class="buttons"><button id="bar-others">See and delete them</button></span></div>`;
+    bar.innerHTML = `<div class="wrap"><span>No GPU rented, but ${others.length} other HuggingFound machine${others.length === 1 ? "" : "s"} ${others.length === 1 ? "sits" : "sit"} ${others.some((o) => o.managed) ? "on your credit" : "on your RunPod account"}${running.length ? `, ${running.length} running at ${money(running.reduce((a, o) => a + (o.costPerHour || 0), 0))} an hour` : ""}, costing about ${money(perDay)} a day for ${others.length === 1 ? "its disk" : "their disks"}.</span><span class="buttons"><button id="bar-others">See and delete them</button></span></div>`;
     bar.querySelector("#bar-others").addEventListener("click", () => {
       $("#settings").hidden = false;
       $("#sec-rent").open = true;
@@ -296,8 +306,11 @@ function renderRentBar(r) {
   const held = (r.chatModels ?? 0) + (r.imageModels ?? 0);
   const busy = r.downloading ? `<span class="pill live">${r.downloading} downloading</span>` : "";
   const disk = !running && r.diskPerDay ? `, disk ${money(r.diskPerDay)} a day` : "";
+  // On credit: what is left, said in the bar once it is getting short.
+  const lasts = r.managed && running ? creditLasts(r.costPerHour) : "";
+  const credit = r.managed ? (creditBalance() <= 0 ? ", out of credit" : `, ${money(creditBalance())} credit left${lasts && creditBalance() / (r.costPerHour || 1) < 2 ? ` (${lasts})` : ""}`) : "";
   const extra = others.length ? `<button class="ghost others-note" id="bar-others" title="Machines from before that this site no longer manages, each billing for its disk">${others.length} other machine${others.length === 1 ? "" : "s"} on the account</button>` : "";
-  bar.innerHTML = `<div class="wrap"><span>Rented GPU: ${esc(r.gpu || "")}${r.gb ? ` ${r.gb} GB` : ""}${r.cloud === "COMMUNITY" ? " (Community Cloud)" : r.provider === "vast" ? " (Vast.ai)" : ""}, ${esc(word)}${cost}${time}${disk}.${extra}</span><span class="buttons"><button class="ghost" id="bar-models">${held ? `${held} model${held === 1 ? "" : "s"} on it` : "Models on it"}${busy ? ` ${busy}` : ""}</button>${running ? `<button id="bar-stop">Stop</button>` : `<button id="bar-start">Start</button>`}<button class="ghost" id="bar-delete" title="Delete the machine, its disk and its models; nothing is charged after">Delete</button><button class="ghost" id="bar-settings">Manage</button></span></div>`;
+  bar.innerHTML = `<div class="wrap"><span>Rented GPU: ${esc(r.gpu || "")}${r.gb ? ` ${r.gb} GB` : ""}${r.cloud === "COMMUNITY" ? " (Community Cloud)" : r.provider === "vast" ? " (Vast.ai)" : ""}, ${esc(word)}${cost}${time}${disk}${credit}.${extra}</span><span class="buttons"><button class="ghost" id="bar-models">${held ? `${held} model${held === 1 ? "" : "s"} on it` : "Models on it"}${busy ? ` ${busy}` : ""}</button>${running ? `<button id="bar-stop">Stop</button>` : `<button id="bar-start">Start</button>`}<button class="ghost" id="bar-delete" title="Delete the machine, its disk and its models; nothing is charged after">Delete</button><button class="ghost" id="bar-settings">Manage</button></span></div>`;
   bar.querySelector("#bar-models").addEventListener("click", openGpuModels);
   bar.querySelector("#bar-stop")?.addEventListener("click", () => rentAction("stop", "Stop the rented GPU? The hourly charge ends; its disk and models stay, and Start brings it back."));
   bar.querySelector("#bar-start")?.addEventListener("click", () => rentAction("start", null));

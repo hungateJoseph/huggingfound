@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HuggingFound credit terms</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .prose { max-width: 720px; margin: 32px auto 64px; font-size: 16px; line-height: 1.55; }
+    .prose h1 { margin-bottom: 6px; }
+    .prose h2 { margin-top: 28px; font-size: 20px; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="icon.svg" alt="" width="28" height="28"><span>HuggingFound</span></a>
+      <div class="top-right"></div>
+    </div>
+  </header>
+  <main class="wrap prose">
+    <h1>Credit for renting a GPU</h1>
+    <p class="muted">On huggingfound.com you can pay the site and have it rent a GPU for you, with no RunPod or Vast.ai account of your own. This page says what you are buying, what it costs, when a machine is stopped or deleted, and how to get money back.</p>
+
+    <h2>What credit is</h2>
+    <ul>
+      <li>Credit is a prepaid balance in US dollars, held against your HuggingFound account. It pays for GPUs rented through this site and for nothing else. It is not money on deposit: it earns nothing, cannot be sent to another account, and cannot be taken out as cash except by the refund described below.</li>
+      <li>You pay on a page run by Stripe. The site never sees your card number; it is told by Stripe that a payment went through, and for how much. A payment page stays open for about half an hour.</li>
+      <li>Renting with credit needs an account signed in with Google. You must be old enough to enter a contract where you live, and the card must be yours to use.</li>
+    </ul>
+
+    <h2>What a machine costs</h2>
+    <ul>
+      <li>The price shown for each size is the price of the company the machine is rented from (RunPod or Vast.ai) plus HuggingFound's fee, shown in Settings beside your credit. The price you see when you rent is the price you pay; the fee is already in it.</li>
+      <li>Credit is used by the minute while a machine runs, from the moment it is created, the time it spends starting included.</li>
+      <li>A machine's disk costs a little all the time, <b>also while the machine is stopped</b>, until the machine is deleted. The rent panel shows the amount a day.</li>
+      <li>The site counts the time itself, and later checks its count against the provider's own bill. If they differ, the difference is taken from or added to your credit and listed as its own line. A large difference is looked at by a person before anything is changed.</li>
+      <li>Prices and stock are the providers' and change by the minute. A machine may be unavailable, slow to start, or taken away by the provider; time a provider billed for is charged even when the machine was of little use. Ask, and an unusable machine's time will be looked at and credited back where that is fair.</li>
+    </ul>
+
+    <h2>When a machine stops, and when it is deleted</h2>
+    <ul>
+      <li>A machine stops by itself after sitting idle, at your daily cap, and when the page's still-there check goes unanswered, as set in Settings.</li>
+      <li>You are told when about ten minutes of credit are left, if notifications are on. <b>When credit runs out the machine is stopped at once.</b> Work in progress on it is interrupted; models on its disk stay.</li>
+      <li>A stopped machine's disk goes on costing. With no credit left it is kept until the unpaid disk has cost $2 or three days have passed, whichever comes first, and then <b>the machine and everything on it are deleted</b>. Add credit before then to keep it. A small amount owed is taken from the next credit you add.</li>
+      <li>Deleting a machine yourself ends every charge for it.</li>
+    </ul>
+
+    <h2>Limits</h2>
+    <ul>
+      <li>A new account can add small amounts, hold a limited balance, and rent the less expensive machines with a moderate disk. The limits rise once an account has paid for a while without trouble. The current limits are shown beside your credit in Settings.</li>
+      <li>One machine at a time for each account.</li>
+      <li>The site may pause new rentals for everyone for a time, when its own account with a provider is at its limit.</li>
+    </ul>
+
+    <h2>Refunds</h2>
+    <ul>
+      <li>Credit you have not used is refunded to the card that paid for it, on request, within 60 days of the payment. Write to the address shown beside your credit in Settings, from the email address of your account.</li>
+      <li>Credit that has been used for machine time is not refunded, except where a fault of this site caused the charge.</li>
+      <li>Deleting your account deletes your rented machine. It does not refund credit by itself: ask for a refund first. An account deleted while it owes money, or while renting with credit is paused on it, cannot rent with credit again under the same address until that is cleared up.</li>
+    </ul>
+
+    <h2>Disputes and misuse</h2>
+    <ul>
+      <li>If a payment is disputed with the card's bank, or the bank reports it as fraud, renting with credit is paused on the account, its machine is stopped, and the disputed amount is taken off the balance until the matter is settled. If something is wrong with a charge, write first: it is quicker for everyone.</li>
+      <li>Machines rented here may not be used for anything unlawful, to attack or probe other systems, to mine cryptocurrency, or in any way the provider's own terms forbid (<a href="https://www.runpod.io/legal/terms-of-service" target="_blank" rel="noopener">RunPod</a>, <a href="https://vast.ai/terms" target="_blank" rel="noopener">Vast.ai</a>). An account used that way is closed and its machine deleted.</li>
+    </ul>
+
+    <h2>What is kept</h2>
+    <p>The site keeps a line for every payment, refund and stretch of machine time: amounts, times and Stripe's payment ids, under your account's id. That record is kept after the account is deleted, as accounts of money have to be. It holds no name, no email address and no card details. More in <a href="/privacy.html">Privacy</a>.</p>
+
+    <h2>Your own key instead</h2>
+    <p>You can always rent with a RunPod or Vast.ai key of your own, saved in Settings: then they bill you directly, there is no fee, and none of this page applies.</p>
+  </main>
+  <footer class="site-foot">
+    <a class="muted small" href="/">HuggingFound</a>
+    <a class="muted small" href="/about.html">About</a>
+    <a class="muted small" href="/how.html">How to use</a>
+    <a class="muted small" href="/privacy.html">Privacy</a>
+  </footer>
+</body>
+</html>

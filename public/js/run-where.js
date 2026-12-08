@@ -49,9 +49,13 @@ function rentAskHtml(choice, plan) {
   }
   if (state.hosted && !state.user) {
     const hours = state.auth?.guestHours ?? 12;
+    // The site rents on credit: signing in and paying here is the short way; a key of one's own still works.
+    const pay = state.credit?.enabled && state.auth?.google;
     return `<div class="rent-ask">
-      <p><b>Renting a GPU takes a RunPod or Vast.ai API key.</b> ${esc(size)} RunPod and Vast.ai rent GPUs by the hour; with your key this site starts a machine for you, runs the model on it and stops it when you are done. You can enter a key as a guest: it and the machine are kept for ${hours} hours after your last use, then the machine is stopped and the key forgotten.${state.auth?.google ? " Sign in with Google to keep them for good." : ""}</p>
-      <div class="actions"><button class="primary" id="ask-yes">Enter a key as a guest</button>${state.auth?.google ? `<button class="ghost" id="ask-signin">Sign in with Google</button>` : ""}<button class="ghost" id="ask-no">I have no key yet</button>${back}</div>
+      ${pay ? `<p><b>Rent a GPU for this, and pay here.</b> ${esc(size)} Sign in with Google, add credit with a card (from ${money(10)}), and this site rents the machine for you, runs the model on it and stops it when you are done. No RunPod or Vast.ai account is needed; prices are theirs with a ${state.credit.feePercent}% fee.</p>
+      <div class="actions"><button class="primary" id="ask-signin">Sign in to pay here</button><button class="ghost" id="ask-yes">Use a key of my own</button>${back}</div>
+      <p class="muted small">With a RunPod or Vast.ai key of your own there is no fee and they bill you: as a guest, it and the machine are kept for ${hours} hours after your last use, then the machine is stopped and the key forgotten.</p>` : `<p><b>Renting a GPU takes a RunPod or Vast.ai API key.</b> ${esc(size)} RunPod and Vast.ai rent GPUs by the hour; with your key this site starts a machine for you, runs the model on it and stops it when you are done. You can enter a key as a guest: it and the machine are kept for ${hours} hours after your last use, then the machine is stopped and the key forgotten.${state.auth?.google ? " Sign in with Google to keep them for good." : ""}</p>
+      <div class="actions"><button class="primary" id="ask-yes">Enter a key as a guest</button>${state.auth?.google ? `<button class="ghost" id="ask-signin">Sign in with Google</button>` : ""}<button class="ghost" id="ask-no">I have no key yet</button>${back}</div>`}
       <div id="ask-yes-box" hidden>
         <label class="field"><span>RunPod API key</span><input type="password" id="ask-key" autocomplete="off" placeholder="rpa_..."><small class="muted">Sent only to RunPod.</small></label>
         <label class="field"><span>Vast.ai API key</span><input type="password" id="ask-vast-key" autocomplete="off" placeholder="Vast.ai key"><small class="muted">Sent only to Vast.ai. One key is enough; with both, every free card from both is listed.</small></label>
@@ -82,11 +86,16 @@ function rentAskHtml(choice, plan) {
     // ones meaningfully faster than the pick, with what a clip costs there.
     const faster = pick ? fasterRows(pick, free) : [];
     const fasterHtml = faster.length ? `<p class="muted small rent-faster"><b>Faster cards.</b> ${faster.map((f) => `${esc(f.gpu.name)} (${f.count > 1 ? `${f.count} × ${f.gb / f.count} GB` : `${f.gb} GB`}${f.provider === "vast" ? ", Vast.ai" : ""}) makes clips about ${f.times} times faster for ${money(f.pricePerHour)} an hour${f.costRatio <= 1.05 ? ", about the same per clip" : f.costRatio < 1.3 ? ", a little more per clip" : `, about ${f.costRatio} times the cost per clip`}`).join("; ")}. Pick that size above if time matters more than price.</p>` : "";
+    // On credit: what there is, and the way to add some when it is short of an hour of the card.
+    const viaCredit = Boolean(pick?.managed) || (!pick && anyCredit());
+    const short = viaCredit && pick ? creditBalance() < Math.max(state.credit?.minStart ?? 1, pick.pricePerHour) : viaCredit && creditBalance() <= 0;
+    const creditHtml = viaCredit ? `<div class="credit-ask ${short ? "short" : ""}"><p class="small">${short ? `<b>Your credit is ${money(Math.max(0, creditBalance()))}.</b> Renting takes at least an hour of the card paid for${pick ? ` (${money(Math.max(state.credit?.minStart ?? 1, pick.pricePerHour))})` : ""}; ${money(10)} is ${pick ? creditHoursText(10, pick.pricePerHour) : "a good start"}.` : `You have ${money(creditBalance())} of credit${pick && creditLasts(pick.pricePerHour) ? `, ${creditLasts(pick.pricePerHour)} of this card` : ""}.`}</p>${short ? creditAddHtml("ask-credit") : ""}</div>` : "";
     return `<div class="rent-ask rent-offer">
-      <p><b>Rent a GPU for this.</b> ${esc(size)} ${placesText().replace(" and ", " or ")} bills your account by the hour while it runs; it stops itself after sitting idle, and the bar at the top can stop or delete it any time.</p>
+      <p><b>Rent a GPU for this.</b> ${esc(size)} ${viaCredit ? `It is paid from your HuggingFound credit by the minute while it runs, at ${placesText().replace(" and ", " or ")}'s price with a ${state.credit?.feePercent ?? 10}% fee` : `${placesText().replace(" and ", " or ")} bills your account by the hour while it runs`}; it stops itself after sitting idle, and the bar at the top can stop or delete it any time.</p>
       ${outHtml}
       ${sizes}
       ${fasterHtml}
+      ${creditHtml}
       <div class="actions"><button class="primary" id="ask-rent" ${pick ? "" : "disabled"}>${pick ? `Rent it, ${money(pick.pricePerHour)} an hour` : "Rent it"}</button><button class="ghost" id="ask-sizes">Disk size and other settings</button>${back}</div>
       <p class="muted small" id="ask-rent-note"></p>
     </div>`;
@@ -113,6 +122,7 @@ function wireRentAsk(body, model, choice) {
     loadRentOptions({ fresh: true, quiet: true });
   });
   body.querySelector("#ask-signin")?.addEventListener("click", openSignIn);
+  wireCreditAdd(body, "ask-credit");
   body.querySelector("#ask-start")?.addEventListener("click", () => rentAction("start", null));
   body.querySelector("#ask-replace")?.addEventListener("click", () => {
     state.rentFrom = model.id;

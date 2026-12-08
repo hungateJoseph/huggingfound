@@ -140,6 +140,8 @@ not survive a restart.
 - Have the machine download chat models straight from Hugging Face, chat
   with them in the model window, hand an answer to Claude or another model
   to improve, download the conversation, and remove models from the machine.
+- With renting on credit switched on (phase 7): buy credit on a Stripe page
+  and rent with no RunPod or Vast.ai account, the site renting from its own.
 - Save an Anthropic key so Claude's checks and revisions need no retyping.
   A visitor who is not signed in can still type a key into "Check an answer".
 
@@ -172,6 +174,80 @@ chat models work and image models stay on people's own computers; the
 switch happens by itself once the package is public (each rental checks
 whether the image can be pulled). `HUGGINGFOUND_GPU_IMAGE` in the
 environment points rentals at another build.
+
+## Phase 7: Renting on credit (you)
+
+Lets a signed-in visitor pay the site and rent a GPU with no RunPod or
+Vast.ai account. The site rents from its own account at each and takes
+the cost, plus a fee, from credit the visitor bought through Stripe.
+REMOTE.md ("Renting on credit") says how it works and what guards it. It
+is off until the variables below are set, and everything else works
+without it.
+
+**Before any real money.** Have RunPod's and Vast.ai's permission to rent
+on behalf of your users in writing. In the code the site's key is never
+put in a rented machine's environment, but RunPod also places a key of
+its own in every pod (`RUNPOD_API_KEY`); find out from RunPod what that
+key can do on an account, because visitors run code of their choosing on
+these machines. Until that is known, keep the float small.
+
+1. **A RunPod account for the site alone**, not your own: every pod on it
+   is treated as the site's. Add credit (the float); turn on auto-pay or
+   watch it. Make an API key with read and write access and set it as
+   `HF_CREDIT_RUNPOD_KEY`. Do the same at Vast.ai for `HF_CREDIT_VAST_KEY`
+   if you want it; either alone is enough.
+2. **Stripe.** In the Dashboard, under Developers:
+   - API keys: copy the secret key into `STRIPE_SECRET_KEY`. A restricted
+     key is better: write access to Checkout Sessions, nothing else.
+   - Webhooks: add an endpoint at
+     `https://huggingfound.com/api/stripe/webhook` for these events:
+     `checkout.session.completed`,
+     `checkout.session.async_payment_succeeded`, `charge.refunded`,
+     `charge.dispute.created`, `charge.dispute.closed`,
+     `radar.early_fraud_warning.created`. Copy its signing secret into
+     `STRIPE_WEBHOOK_SECRET`.
+   - Do it in test mode first (`sk_test_...`): pay with card
+     `4242 4242 4242 4242`, see the credit arrive, rent, and let it run
+     out. Then swap in the live key and the live endpoint's secret.
+3. `HF_CREDIT_CONTACT`: the address people write to for a refund. It is
+   shown beside their credit and in the message on a frozen account.
+4. Read `public/credit.html` (the terms a visitor agrees to before paying)
+   and change what does not suit you; have someone qualified look at it
+   and at whether you owe sales tax on credit where you sell.
+
+Defaults you can change: `HF_CREDIT_FEE` (0.1: 10% on the provider's
+price; Stripe takes about 2.9% and 30 cents of each payment, so on a $10
+payment roughly 6 of the 10 points go to Stripe) and `HF_CREDIT_MAX_BURN`
+(60: dollars an hour all machines on credit may cost together; RunPod
+itself caps a new account at 80 until you ask for more). The limits on
+new and trusted accounts are `POLICY` in `src/managed.js`.
+
+Looking after it:
+
+- `GET /api/credit/admin`, signed in as an address in `ADMIN_EMAILS`,
+  lists every account with credit, every machine, the site's balance at
+  each provider, machines on the provider account that are on no record
+  ("strays": the site deletes one itself the second hour it sees it),
+  and bills held for review. The service's log says when the float is
+  low, when an account is frozen, when a machine nobody held was deleted,
+  and when a bill is too far from the meter to settle unseen.
+- A bill held for review (`review` on a machine in that list) waits for
+  you: `POST /api/credit/admin` with `{ "action": "settle", "machine":
+  "runpod:<id>", "apply": true }` charges or gives back the difference as
+  the provider billed it; `"apply": false` lets the meter's count stand.
+- Refunds: make them in Stripe's Dashboard against the payment. The
+  webhook takes the amount off the person's credit by itself. Refund no
+  more than their unused balance.
+- A dispute freezes the account and stops its machine. After it closes,
+  `POST /api/credit/admin` with `{ "email": ..., "action": "unfreeze",
+  "note": ... }` lets them rent again; `"adjust"` with `usd` and a note
+  adds or takes credit by hand. Someone who deleted their account while
+  frozen or in debt is listed under `barred`; the same `unfreeze` with
+  their address clears it.
+- The ledger is `/var/data/credit/` on the disk: one file per account,
+  kept when the account is deleted. It is the only record of who is owed
+  what, so it is worth a copy now and then (Render snapshots the disk
+  daily).
 
 ## The Claude check on the site
 

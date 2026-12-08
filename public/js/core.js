@@ -96,19 +96,24 @@ async function load() {
   state.idleSet = Boolean(s.idleSet);
   state.maxSpend = s.maxSpend ?? 50;
   state.presenceMinutes = s.presenceMinutes ?? 30;
-  if (state.runpodKey !== s.runpodKey || state.vastKey !== (s.vastKey || "")) state.others = null;
-  state.runpodKey = s.runpodKey;
-  state.vastKey = s.vastKey || "";
+  // Renting on credit (credit.js): a provider the site rents from for this
+  // person counts as one a key is saved for, everywhere the page asks
+  // whether renting there is possible; `state.keys` holds the keys really saved.
+  state.credit = s.credit ?? null;
+  const rentAt = (own, provider) => own || (onCredit(provider) ? "credit" : "");
+  if (state.runpodKey !== rentAt(s.runpodKey, "runpod") || state.vastKey !== rentAt(s.vastKey, "vast")) state.others = null;
+  state.runpodKey = rentAt(s.runpodKey, "runpod");
+  state.vastKey = rentAt(s.vastKey, "vast");
+  renderCredit();
   state.civitaiToken = s.civitaiToken || "";
   $("#civitai-status").textContent = s.civitaiToken ? `A key is saved (${s.civitaiToken}).` : "No key saved; LoRAs come from Hugging Face only.";
-  $("#vast-status").textContent = s.vastKey ? `A key is saved (${s.vastKey}).` : s.rental?.rented && s.rental.provider === "vast" ? "No key saved, but a Vast.ai machine is still rented: enter the key of the account that rented it to stop or delete it." : "No key saved; only RunPod is used.";
+  $("#vast-status").textContent = s.vastKey ? `A key is saved (${s.vastKey}).` : s.rental?.rented && s.rental.provider === "vast" ? "No key saved, but a Vast.ai machine is still rented: enter the key of the account that rented it to stop or delete it." : onCredit("vast") ? "No key saved: Vast.ai machines are rented with your credit." : "No key saved; only RunPod is used.";
   state.registryAuth = s.registryAuth || "";
   if (state.others == null) loadOthersState();
   state.stopOnQuit = s.stopOnQuit;
-  $("#runpod-status").textContent = s.runpodKey ? `A key is saved (${s.runpodKey}).` : s.rental?.rented ? "No key saved, but a machine is still rented: enter the key of the account that rented it to stop or delete it." : state.hosted ? "No key saved; renting is off." : "No key saved; renting is off. The chat server above can still be set by hand.";
-  state.runpodKey = s.runpodKey || "";
+  $("#runpod-status").textContent = s.runpodKey ? `A key is saved (${s.runpodKey}).` : s.rental?.rented ? "No key saved, but a machine is still rented: enter the key of the account that rented it to stop or delete it." : onCredit("runpod") ? "No key saved: RunPod machines are rented with your credit." : state.hosted ? "No key saved; renting is off." : "No key saved; renting is off. The chat server above can still be set by hand.";
   renderRental();
-  if ((s.runpodKey || s.vastKey) && !state.rentOptions) loadRentOptions();
+  if ((state.runpodKey || state.vastKey) && !state.rentOptions) loadRentOptions();
   renderRunners();
   if (s.scan?.at) {
     const saved = await api.get("/api/models");

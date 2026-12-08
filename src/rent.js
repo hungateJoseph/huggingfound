@@ -159,10 +159,17 @@ export function agentFetch(fetchImpl) {
   };
 }
 
-export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE, proxyUrl = (id) => `https://${id}-${OLLAMA_PORT}.proxy.runpod.net`, agentUrl = (id) => `https://${id}-${AGENT_PORT}.proxy.runpod.net`, image = GPU_IMAGE, registry = GPU_REGISTRY_AUTH, imageCheck = (img) => imagePullable(img, fetchImpl), statusTtl = 4000, now = Date.now, budget = BUDGET, onTiers = null, onWatch = null, vastBase = VAST_BASE, vastDirect = (ip, port) => `http://${ip}:${port}`, tunnelCheck = (u) => /^https:\/\/[\w-]+\.trycloudflare\.com$/.test(u) }) {
+export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE, proxyUrl = (id) => `https://${id}-${OLLAMA_PORT}.proxy.runpod.net`, agentUrl = (id) => `https://${id}-${AGENT_PORT}.proxy.runpod.net`, image = GPU_IMAGE, registry = GPU_REGISTRY_AUTH, imageCheck = (img) => imagePullable(img, fetchImpl), statusTtl = 4000, now = Date.now, budget = BUDGET, onTiers = null, onWatch = null, vastBase = VAST_BASE, vastDirect = (ip, port) => `http://${ip}:${port}`, tunnelCheck = (u) => /^https:\/\/[\w-]+\.trycloudflare\.com$/.test(u), managed = null }) {
   let options = { at: 0, key: "", tiers: null };
   let last = null;
   let lastAt = 0;
+  // The credit meter's own stops and deletions (managed.js) go ahead of
+  // the budget of calls shared on the site's account: above zero while one runs.
+  let urgent = 0;
+  // The provider's own price an hour for the machine last looked at.
+  let lastBase = { id: "", cost: null };
+  // One rent at a time: two at once would make two machines and keep track of one.
+  let renting = false;
   let inFlight = null;
   let throttledUntil = 0;
   let throttledKey = "";
@@ -184,9 +191,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     return { day: day || "", usd: Number(usd) || 0, id: id || "", seconds: Number(seconds) || 0 };
   }
   const today = () => new Date(now()).toISOString().slice(0, 10);
-  function meterAdd(pod, uptime) {
+  function meterAdd(pod, uptime, price = pod.cost) {
     if (meter.day !== today()) meter = { day: today(), usd: 0, id: "", seconds: 0 };
-    const cost = typeof pod.cost === "number" ? pod.cost : 0;
+    const cost = typeof price === "number" ? price : 0;
     // The running time counts from the last start; a restart begins at zero.
     const delta = meter.id === pod.id && uptime >= meter.seconds ? uptime - meter.seconds : uptime;
     meter.id = pod.id;
@@ -266,18 +273,38 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   let balanceCache = { at: 0, key: "", value: null };
   const BALANCE_TTL = 5 * 60e3;
 
-  const key = () => env().RUNPOD_API_KEY || "";
-  const vastKey = () => env().VAST_API_KEY || "";
+  // A person's own keys, and the site's: on the hosted site a signed-in
+  // person without a key of their own rents on credit, from the site's
+  // account (`managed`, managed.js). A machine stays with the account that
+  // rented it, whatever keys are saved or removed afterwards.
+  const ownKey = () => env().RUNPOD_API_KEY || "";
+  const ownVastKey = () => env().VAST_API_KEY || "";
+  const managedPod = () => env().RUNPOD_POD_MANAGED === "1";
+  // (`key` is the site's key, for a machine already rented with it;
+  // `offers` says whether this account may rent a new one on credit.)
+  const runpodManaged = () => (podId() && !onVast() ? managedPod() && Boolean(managed?.key("runpod")) : !ownKey() && Boolean(managed?.offers("runpod")));
+  const vastManaged = () => (podId() && onVast() ? managedPod() && Boolean(managed?.key("vast")) : !ownVastKey() && Boolean(managed?.offers("vast")));
+  const key = () => (runpodManaged() ? managed.key("runpod") : ownKey());
+  const vastKey = () => (vastManaged() ? managed.key("vast") : ownVastKey());
+  // What a person pays for something the provider prices: the same on their
+  // own key, with the site's fee on credit.
+  const shown = (usd, on = managedPod()) => (on && usd != null ? managed.price(usd) : usd);
+  // The name a machine is made under, which is how the account's own are
+  // told apart: everyone's on a person's own account, one account's on the site's.
+  const podName = (on) => (on ? managed.name : "huggingfound");
+  const vastLabel = (on) => (on ? managed.name : VAST_LABEL);
   // Both keys, for what is kept per key (the offer, the other machines).
   const keys = () => `${key()}|${vastKey()}`;
   const podId = () => env().RUNPOD_POD_ID || "";
   // Where the machine in force is rented: RunPod, or Vast.ai.
   const onVast = () => env().RUNPOD_POD_PROVIDER === "vast";
   // The registry login for this rental: the one chosen in Settings, or the app-wide one.
-  const registryAuth = () => env().RUNPOD_REGISTRY_AUTH || registry || "";
+  const registryAuth = () => (runpodManaged() ? registry || "" : env().RUNPOD_REGISTRY_AUTH || registry || "");
   // The machine's price an hour, saved when it was rented, for the defaults
   // that depend on it.
   const pricePerHour = () => Number(env().RUNPOD_POD_COST) || last?.costPerHour || 0;
+  // What the provider itself charges for it, which on credit is less than the person pays.
+  const basePrice = () => (lastBase.id === podId() && lastBase.cost != null ? lastBase.cost : Number(env().RUNPOD_POD_BASE) || 0);
   // Minutes without a chat or download before the machine is stopped; 0
   // never stops it. Unset, half an hour on a cheap machine and ten minutes
   // on one costing PRICEY dollars an hour or more, where half an hour
@@ -311,7 +338,44 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     return list.filter((at) => at > t - 60e3).length < budget.minute && list.length < budget.hour;
   }
   const vastSpent = [];
-  const vast = createVast({ key: vastKey, fetchImpl, base: vastBase, now, withinBudget: () => withinBudget(vastSpent), spend: () => vastSpent.push(now()) });
+  // On the site's account the budget is one for everybody (managed.js).
+  const vastApi = createVast({ key: vastKey, fetchImpl, base: vastBase, now, withinBudget: () => (vastManaged() ? urgent > 0 || managed.withinBudget("vast") : withinBudget(vastSpent)), spend: () => (vastManaged() ? managed.spendCall("vast") : vastSpent.push(now())) });
+  // Vast.ai holds each key to a pace per kind of call, so on the site's
+  // account one listing of its machines, kept a few seconds, answers for
+  // every person's machine. A machine missing from the listing is asked
+  // for by itself before it is taken as gone: a listing made a moment
+  // before the machine was would otherwise lose a running one.
+  const vast = {
+    ...vastApi,
+    async instance(id) {
+      if (!vastManaged()) return vastApi.instance(id);
+      const list = await managed.shared("vast:pods", 5000, () => vastApi.list()).catch(() => null);
+      return list?.find((i) => String(i?.id) === String(id)) ?? vastApi.instance(id);
+    },
+    async list() {
+      return vastManaged() ? managed.shared("vast:pods", 5000, () => vastApi.list()) : vastApi.list();
+    },
+    async create(...args) {
+      const id = await vastApi.create(...args);
+      if (vastManaged()) managed.drop("vast:pods");
+      return id;
+    },
+    async setState(...args) {
+      const out = await vastApi.setState(...args);
+      managed?.drop("vast:pods");
+      return out;
+    },
+    async reboot(...args) {
+      const out = await vastApi.reboot(...args);
+      managed?.drop("vast:pods");
+      return out;
+    },
+    async destroy(...args) {
+      const out = await vastApi.destroy(...args);
+      managed?.drop("vast:pods");
+      return out;
+    },
+  };
 
   async function request(method, path, body) {
     if (!key()) {
@@ -319,9 +383,13 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       throw new RentError("Add a RunPod API key in Settings to rent a GPU.", 400);
     }
     // A back-off belongs to the key that was throttled; a fresh key starts clean.
+    const site = runpodManaged();
+    const pressing = site && urgent > 0;
+    if (site && !pressing && now() < managed.throttledUntil("runpod")) throw new RentError(`RunPod has stopped answering HuggingFound for now; it accepts requests again in ${waitText(managed.throttledUntil("runpod") - now())}.`, 429);
     if (throttledKey === key() && now() < throttledUntil) throw new RentError(`RunPod has stopped answering this account for now; it accepts requests again in ${waitText(throttledUntil - now())}. The daily allowance is shared by every key on the account.`, 429);
-    if (!withinBudget()) throw new RentError("HuggingFound has asked RunPod enough for the moment; it asks again in a minute.", 429);
-    spent.push(now());
+    if (!(site ? pressing || managed.withinBudget("runpod") : withinBudget())) throw new RentError("HuggingFound has asked RunPod enough for the moment; it asks again in a minute.", 429);
+    if (site) managed.spendCall("runpod");
+    else spent.push(now());
     let res;
     try {
       res = await fetchImpl(`${base}${path}`, {
@@ -333,6 +401,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     } catch (err) {
       throw new RentError(`RunPod did not answer (${err.name === "TimeoutError" ? "timed out" : err.message}).`, 502);
     }
+    // The site's account learns its quota from RunPod's own answer.
+    if (site) managed.learnQuota("runpod", res.headers.get("ratelimit-policy"));
     if (res.status === 204) return null;
     const text = await res.text();
     let data = null;
@@ -340,6 +410,10 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       data = text ? JSON.parse(text) : null;
     } catch {
       data = null;
+    }
+    if ((res.status === 401 || res.status === 403) && site) {
+      console.error(`RunPod refused the site's own key (HTTP ${res.status}) on ${method} ${path}: renting on credit is down until it is fixed.`);
+      throw new RentError("RunPod is refusing HuggingFound's own account right now. This is on the site's side; nothing was charged.", 502);
     }
     if (res.status === 401 || res.status === 403) throw new RentError("RunPod refused the API key. Check it in Settings; it needs permission to manage pods.", 401);
     if (res.status === 404) throw new RentError("RunPod has no such machine any more.", 404);
@@ -352,8 +426,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       const waitMs = Math.min((retryAfter || reset) * 1000 || BACKOFF_MS, 86400e3);
       throttledUntil = now() + waitMs;
       throttledKey = key();
+      if (site) managed.throttle("runpod", throttledUntil);
       console.error(`RunPod rate limited ${method} ${path}: retry-after=${res.headers.get("retry-after") ?? "-"} ratelimit=${res.headers.get("ratelimit") ?? res.headers.get("x-ratelimit-remaining") ?? "-"} policy=${res.headers.get("ratelimit-policy") ?? "-"}`);
-      throw new RentError(`RunPod has stopped answering this account for now; it accepts requests again in ${waitText(waitMs)}. The daily allowance is shared by every key on the account.`, 429);
+      throw new RentError(site ? `RunPod has stopped answering HuggingFound for now; it accepts requests again in ${waitText(waitMs)}.` : `RunPod has stopped answering this account for now; it accepts requests again in ${waitText(waitMs)}. The daily allowance is shared by every key on the account.`, 429);
     }
     if (!res.ok) throw new RentError(`RunPod answered HTTP ${res.status}${describe(data) ? `: ${describe(data)}` : ""}.`, 502);
     return data;
@@ -365,8 +440,10 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // CUDA floor: a card free on its own may have no host with two free, and
   // the machine image needs CUDA 12.4, so the catalogue is asked exactly
   // what renting will ask, once per card count.
-  async function catalog(count, cloud = "SECURE") {
-    return request("GET", `/catalog/gpus?include=AVAILABILITY&product=POD&cloud=${cloud}&count=${count}&minCudaVersion=${MIN_CUDA}`);
+  async function catalog(count, cloud = "SECURE", fresh = false) {
+    const ask = () => request("GET", `/catalog/gpus?include=AVAILABILITY&product=POD&cloud=${cloud}&count=${count}&minCudaVersion=${MIN_CUDA}`);
+    // On the site's account the catalogue is asked once for everybody, a minute at a time.
+    return runpodManaged() ? managed.shared(`runpod:catalog:${count}:${cloud}`, 60e3, ask, { fresh }) : ask();
   }
   // RunPod's Community Cloud, asked as well when the person has said so:
   // hosts run by third parties, cheaper and often in stock when the Secure
@@ -438,11 +515,13 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // Vast.ai's offers for each card count, asked once per count like
   // RunPod's catalogue; an error is kept with them rather than thrown, so
   // RunPod's sizes still show when Vast.ai does not answer.
-  async function vastOffers() {
+  // Vast.ai's offers, asked once for everybody on the site's account.
+  const vastSearch = (q, fresh = false) => (vastManaged() ? managed.shared(`vast:offers:${q.count}:${q.minGb}:${q.diskGb ?? 50}`, 60e3, () => vast.offers(q), { fresh }) : vast.offers(q));
+  async function vastOffers(fresh = false) {
     const out = { lists: {}, error: "" };
     if (!vastKey()) return out;
     try {
-      for (const count of [...new Set(TIERS.map((t) => t.count ?? 1))]) out.lists[count] = await vast.offers({ count, minGb: Math.min(...TIERS.filter((t) => (t.count ?? 1) === count).map((t) => t.min)), minCuda: Number(MIN_CUDA) });
+      for (const count of [...new Set(TIERS.map((t) => t.count ?? 1))]) out.lists[count] = await vastSearch({ count, minGb: Math.min(...TIERS.filter((t) => (t.count ?? 1) === count).map((t) => t.min)), minCuda: Number(MIN_CUDA) }, fresh);
     } catch (err) {
       out.error = err.message;
     }
@@ -460,6 +539,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   function vastFor(tier, found) {
     const count = tier.count ?? 1;
     const seen = new Set();
+    const site = vastManaged();
     const cards = (found.lists[count] ?? [])
       .filter((o) => o.memoryMb / 1000 >= tier.min && o.memoryMb / 1000 <= tier.max && gpuSupported({ id: o.name, name: o.name }) && !(BLACKWELL.test(o.name) && (o.cuda ?? 0) < Number(MIN_CUDA_BLACKWELL)))
       .sort((a, b) => a.pricePerHour - b.pricePerHour)
@@ -470,8 +550,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         return true;
       })
       .slice(0, 6)
-      .map((o) => ({ id: o.offerId, name: o.name, memory: cardGb(o.memoryMb), availability: "HIGH", pricePerHour: Math.round(o.pricePerHour * 1000) / 1000, cloud: "VAST", dataCenters: [], location: o.location, reliability: o.reliability, storagePerGbMonth: o.storagePerGbMonth, downloadPerTb: o.downloadPerTb, speed: gpuSpeed(o.name) }));
-    return { gpu: cards[0] ?? null, pricePerHour: cards[0]?.pricePerHour ?? null, available: cards.length > 0, cards, ...(found.error ? { error: found.error } : {}) };
+      .map((o) => ({ id: o.offerId, name: o.name, memory: cardGb(o.memoryMb), availability: "HIGH", pricePerHour: Math.round(shown(o.pricePerHour, site) * 1000) / 1000, basePricePerHour: o.pricePerHour, cloud: "VAST", dataCenters: [], location: o.location, reliability: o.reliability, storagePerGbMonth: shown(o.storagePerGbMonth, site), baseStoragePerGbMonth: o.storagePerGbMonth, downloadPerTb: shown(o.downloadPerTb, site), speed: gpuSpeed(o.name) }));
+    return { gpu: cards[0] ?? null, pricePerHour: cards[0]?.pricePerHour ?? null, available: cards.length > 0, cards, ...(site ? { managed: true } : {}), ...(found.error ? { error: found.error } : {}) };
   }
 
   async function tiers({ fresh = false } = {}) {
@@ -481,8 +561,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     if (key()) {
       try {
         for (const count of [...new Set(TIERS.map((t) => t.count ?? 1))]) {
-          lists[count] = (await catalog(count))?.gpus ?? [];
-          if (community()) communityLists[count] = (await catalog(count, "COMMUNITY"))?.gpus ?? [];
+          lists[count] = (await catalog(count, "SECURE", fresh))?.gpus ?? [];
+          if (community()) communityLists[count] = (await catalog(count, "COMMUNITY", fresh))?.gpus ?? [];
         }
       } catch (err) {
         // Throttled: yesterday's prices beat no prices.
@@ -490,7 +570,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         throw err;
       }
     }
-    const found = await vastOffers();
+    const found = await vastOffers(fresh);
+    const site = runpodManaged();
     const out = TIERS.map((tier) => {
       const count = tier.count ?? 1;
       // The cards of this size in one cloud, those free first, cheapest first.
@@ -500,7 +581,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         // A host holds at most so many of a card; a size asking for more than that is not on offer.
         const inTier = gpus.filter((g) => g.memory >= tier.min && g.memory <= tier.max && typeof g.price?.[key] === "number" && !(Number(g.maxCount?.[key]) >= 1 && g.maxCount[key] < count));
         // `speed`: how fast the card is next to an L40S, for the page to say when a bigger one is worth it.
-        const card = (g) => ({ id: g.id, name: g.name || g.id, memory: g.memory, availability: g.availability ?? "UNKNOWN", pricePerHour: g.price[key] * count, cloud, dataCenters: cloud === "SECURE" ? dataCentersOf(g) : [], speed: gpuSpeed(`${g.name || ""} ${g.id || ""}`) });
+        const card = (g) => ({ id: g.id, name: g.name || g.id, memory: g.memory, availability: g.availability ?? "UNKNOWN", pricePerHour: shown(g.price[key] * count, site), basePricePerHour: g.price[key] * count, cloud, dataCenters: cloud === "SECURE" ? dataCentersOf(g) : [], speed: gpuSpeed(`${g.name || ""} ${g.id || ""}`) });
         const byPrice = (a, b) => a.price[key] - b.price[key];
         return { free: inTier.filter((g) => g.availability && g.availability !== "NONE").sort(byPrice).map(card), all: inTier.sort(byPrice).map(card) };
       };
@@ -520,6 +601,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         pricePerHour: pick ? pick.pricePerHour : null,
         available: Boolean(free.length),
         cards: free,
+        // Rented on credit, from the site's account: the price has the site's fee in it.
+        ...(site ? { managed: true } : {}),
         // The same size at Vast.ai, when a Vast.ai key is saved.
         ...(vastKey() ? { vast: vastFor(tier, found) } : {}),
       };
@@ -535,14 +618,17 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   }
 
   function summarize(pod, ready, imagesReady = false, counts = {}) {
-    const cost = typeof pod.cost === "number" ? pod.cost : null;
+    // What the provider charges, and what the person pays: the same on their own key.
+    const base = typeof pod.cost === "number" ? pod.cost : null;
+    const cost = shown(base);
+    lastBase = { id: pod.id, cost: base };
     const uptime = pod.runtime?.uptime ?? (pod.status === "RUNNING" && pod.startedAt ? Math.max(0, (now() - new Date(pod.startedAt).getTime()) / 1000) : 0);
     // The pod's own gpu.memory is the machine's system RAM, not the card's;
     // the card's memory was saved from the catalogue when it was rented.
     const gb = Number(env().RUNPOD_POD_GB) || null;
     const diskGb = pod.mounts?.persistent?.size ?? (Number(env().RUNPOD_POD_DISK_GB) || null);
     const running = pod.status === "RUNNING";
-    if (running) meterAdd(pod, uptime);
+    if (running) meterAdd(pod, uptime, cost);
     return {
       rented: true,
       id: pod.id,
@@ -555,7 +641,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       // What the disk costs a day in the machine's present state: RunPod
       // charges twice as much for it while the machine is stopped; a Vast.ai
       // host charges its own price, the same either way.
-      diskPerDay: diskGb ? (onVast() ? vastDiskPerDay(diskGb) : diskPerDay(diskGb, running)) : null,
+      diskPerDay: diskGb ? shown(onVast() ? vastDiskPerDay(diskGb) : diskPerDay(diskGb, running)) : null,
       costPerHour: cost,
       uptimeSeconds: Math.round(uptime),
       spent: cost != null ? Math.round(cost * (uptime / 3600) * 100) / 100 : null,
@@ -586,6 +672,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       dataCenter: pod.dataCenterId ?? null,
       cloud: env().RUNPOD_POD_CLOUD || "SECURE",
       provider: onVast() ? "vast" : "runpod",
+      // Rented on credit from the site's account, or with the person's own key.
+      managed: managedPod(),
       // A stopped Vast.ai machine started again waits for its host's card to be free.
       waitingForGpu: Boolean(pod.waitingForGpu),
       // A machine rented by a watch is held running for the person to come back to.
@@ -628,7 +716,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   const vastDiskPerDay = (gb) => Math.round(((Number(gb) || 0) * (Number(env().RUNPOD_POD_DISK_RATE) || 0)) / 30 * 10000) / 10000;
 
   function forget(id) {
-    const updates = { RUNPOD_POD_ID: "", RUNPOD_POD_GB: "", RUNPOD_POD_DISK_GB: "", RUNPOD_POD_AGENT: "", RUNPOD_POD_COST: "", RUNPOD_POD_CLOUD: "", RUNPOD_HOLD_UNTIL: "", RUNPOD_AGENT_TOKEN: "", RUNPOD_POD_PROVIDER: "", RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_DISK_RATE: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_START_ASKED: "" };
+    // A machine rented on credit is metered to this moment, and no further.
+    if (id && managedPod()) managed?.closed(onVast() ? "vast" : "runpod", id);
+    const updates = { RUNPOD_POD_MANAGED: "", RUNPOD_POD_BASE: "", RUNPOD_POD_ID: "", RUNPOD_POD_GB: "", RUNPOD_POD_DISK_GB: "", RUNPOD_POD_AGENT: "", RUNPOD_POD_COST: "", RUNPOD_POD_CLOUD: "", RUNPOD_HOLD_UNTIL: "", RUNPOD_AGENT_TOKEN: "", RUNPOD_POD_PROVIDER: "", RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_DISK_RATE: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_START_ASKED: "" };
     if (id && agentFor(id)) agentTokens.delete(agentFor(id));
     if (id && urlFor(id) && env().OLLAMA_SERVER === urlFor(id)) {
       updates.OLLAMA_SERVER = "";
@@ -718,18 +808,18 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // removed, or by a guest whose time ran out), each still charging for its
   // disk while it sits stopped.
   let othersCache = { at: 0, key: "", list: null };
-  function describeOther(p) {
+  function describeOther(p, site = false) {
     const running = ["RUNNING", "STARTING", "PROVISIONING"].includes(p.status);
     const gb = p.mounts?.persistent?.size ?? 0;
-    return { id: p.id, status: p.status ?? "UNKNOWN", gpu: p.gpu?.id ?? "", gpuCount: p.gpu?.count ?? 1, diskGb: gb, costPerHour: typeof p.cost === "number" ? p.cost : null, running, diskPerDay: diskPerDay(gb, running), createdAt: p.createdAt ?? null };
+    return { id: p.id, status: p.status ?? "UNKNOWN", gpu: p.gpu?.id ?? "", gpuCount: p.gpu?.count ?? 1, diskGb: gb, costPerHour: typeof p.cost === "number" ? shown(p.cost, site) : null, running, diskPerDay: shown(diskPerDay(gb, running), site), createdAt: p.createdAt ?? null, ...(site ? { managed: true } : {}) };
   }
   // A Vast.ai machine of HuggingFound's, by its label; its id carries the
   // provider ("vast:123") so it is deleted at the right place.
-  function describeVastOther(inst) {
+  function describeVastOther(inst, site = false) {
     const pod = instanceToPod(inst);
     const running = ["RUNNING", "STARTING", "PROVISIONING"].includes(pod.status);
     const gb = pod.mounts.persistent.size ?? 0;
-    return { id: `vast:${pod.id}`, provider: "vast", status: pod.status, gpu: pod.gpu.id, gpuCount: pod.gpu.count, diskGb: gb, costPerHour: pod.cost, running, diskPerDay: Math.round((gb * (pod.storagePerGbMonth ?? 0)) / 30 * 10000) / 10000, createdAt: pod.createdAt };
+    return { id: `vast:${pod.id}`, provider: "vast", status: pod.status, gpu: pod.gpu.id, gpuCount: pod.gpu.count, diskGb: gb, costPerHour: shown(pod.cost, site), running, diskPerDay: shown(Math.round((gb * (pod.storagePerGbMonth ?? 0)) / 30 * 10000) / 10000, site), createdAt: pod.createdAt, ...(site ? { managed: true } : {}) };
   }
   async function others({ fresh = false } = {}) {
     if (!key() && !vastKey()) return [];
@@ -737,19 +827,23 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     const list = [];
     if (key()) {
       let data;
+      const site = runpodManaged();
       try {
-        data = await request("GET", "/pods?limit=200");
+        // The site's account holds everyone's machines: its list is asked
+        // once for all, and only this account's own are picked from it.
+        data = await (site ? managed.shared("runpod:pods", 20e3, () => request("GET", "/pods?limit=1000"), { fresh }) : request("GET", "/pods?limit=200"));
       } catch (err) {
         if (err.status === 429 && othersCache.list && othersCache.key === keys()) return othersCache.list;
         throw err;
       }
       const pods = Array.isArray(data) ? data : data?.pods ?? [];
-      list.push(...pods.filter((p) => p?.name === "huggingfound" && !(p.id === podId() && !onVast()) && p.status !== "TERMINATED").map(describeOther));
+      list.push(...pods.filter((p) => p?.name === podName(site) && !(p.id === podId() && !onVast()) && p.status !== "TERMINATED").map((p) => describeOther(p, site)));
     }
     if (vastKey()) {
       try {
         const insts = await vast.list();
-        list.push(...insts.filter((i) => i?.label === VAST_LABEL && !(String(i.id) === podId() && onVast())).map(describeVastOther));
+        const siteVast = vastManaged();
+        list.push(...insts.filter((i) => i?.label === vastLabel(siteVast) && !(String(i.id) === podId() && onVast())).map((i) => describeVastOther(i, siteVast)));
       } catch (err) {
         // Vast.ai not answering hides its machines for now, not RunPod's.
         if (!key()) throw err;
@@ -762,6 +856,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // week: GPU time apart from disks, so it is plain where the money went.
   let spendCache = { at: 0, key: "", data: null };
   async function spend() {
+    // On credit the bill is the account's own ledger: RunPod's is the whole site's.
+    if (runpodManaged()) return managed.spend({ metered: spentToday() });
     if (!key()) return { days: [], pods: [], total: { total: 0, gpu: 0, disk: 0 }, today: { total: 0, gpu: 0, disk: 0 }, metered: spentToday() };
     if (spendCache.data && spendCache.key === key() && now() - spendCache.at < SPEND_TTL) return spendCache.data;
     let data;
@@ -806,7 +902,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   const self = {
     configured: () => Boolean(key() || vastKey()),
     // Which places to rent from have a key saved.
-    providers: () => ({ runpod: Boolean(key()), vast: Boolean(vastKey()) }),
+    providers: () => ({ runpod: Boolean(key()), vast: Boolean(vastKey()), ...(managed ? { managed: { runpod: runpodManaged(), vast: vastManaged() } } : {}) }),
     watching: () => watchInfo(),
     // Rent this size as soon as one is free, at no more than this price an
     // hour, for so many hours; once rented, the machine is held running for
@@ -909,7 +1005,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     },
     // The registry logins saved in the RunPod account, by name, for Settings to offer.
     async registries() {
-      if (!key()) return [];
+      // The site's account's logins are not a person's to pick from.
+      if (!key() || runpodManaged()) return [];
       const data = await request("GET", "/registries");
       return (data?.registries ?? []).map((r) => ({ id: String(r.id), name: String(r.name ?? r.id) }));
     },
@@ -942,6 +1039,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     // null when RunPod does not say (a key without the billing scope, a
     // postpaid account's is not a balance, an outage).
     async balance({ fresh = false } = {}) {
+      // On credit, what counts is the person's credit with the site.
+      if (runpodManaged() || (vastManaged() && !ownKey())) return managed.funds();
       if (!key()) return null;
       if (!fresh && balanceCache.key === key() && now() - balanceCache.at < BALANCE_TTL) return balanceCache.value;
       let value = null;
@@ -963,7 +1062,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       }
       // Several parts of a page ask at once; one answer serves them all,
       // and a fresh one is not fetched again within a few seconds.
-      if (last && last.id === id && now() - lastAt < statusTtl && (last.ready || !wantProbe)) return last;
+      // On the site's account, with many machines, a little longer: they share one allowance.
+      const ttl = managedPod() ? Math.max(statusTtl, managed?.statusTtl(onVast() ? "vast" : "runpod") ?? 0) : statusTtl;
+      if (last && last.id === id && now() - lastAt < ttl && (last.ready || !wantProbe)) return last;
       if (inFlight) return inFlight;
       inFlight = fetchStatus(id, wantProbe).finally(() => (inFlight = null));
       return inFlight;
@@ -1052,7 +1153,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     // The listing assumes a 50 GB disk; a host is asked for room for the
     // disk wanted, since Vast.ai gives a host's free disk at most and says
     // nothing when that is less than was asked for.
-    const roomy = async () => vastFor(tier, { lists: { [count]: await vast.offers({ count, minGb: tier.min, diskGb: Math.max(disk, 50), minCuda: Number(MIN_CUDA) }) }, error: "" });
+    const site = vastManaged();
+    const roomy = async () => vastFor(tier, { lists: { [count]: await vastSearch({ count, minGb: tier.min, diskGb: Math.max(disk, 50), minCuda: Number(MIN_CUDA) }, true) }, error: "" });
     let offer = disk > 50 ? await roomy().catch((err) => ({ available: false, error: err.message })) : (await tiers()).find((t) => t.gb === tier.gb)?.vast;
     if (offer?.error && !offer.available) throw new RentError(offer.error, 502);
     if (!offer?.available) throw new RentError(`Vast.ai has no ${tierLabel(tier)} free right now${disk > 50 ? ` on a host with room for a ${disk} GB disk` : ""}. Try another size, RunPod, a smaller disk, or a little later.`, 503);
@@ -1068,8 +1170,10 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       pick = (offer?.cards ?? []).find((c) => !tried.includes(c.id) && (maxPricePerHour == null || c.pricePerHour <= maxPricePerHour)) ?? null;
       if (!pick) break;
       tried.push(pick.id);
+      // On credit: the account may rent this card, and has an hour of it.
+      if (site) await managed.guard({ provider: "vast", basePricePerHour: pick.basePricePerHour ?? pick.pricePerHour, diskGb: disk });
       try {
-        id = await vast.create(pick.id, { image: chosen, env: podEnv, diskGb: disk, ports: [OLLAMA_PORT, AGENT_PORT] });
+        id = await vast.create(pick.id, { image: chosen, env: podEnv, diskGb: disk, ports: [OLLAMA_PORT, AGENT_PORT], label: vastLabel(site) });
         // The disk it was given: less than asked for, and the model would not
         // fit; that machine goes at once (nothing is on it yet) and the next host is tried.
         const got = Number((await vast.instance(id).catch(() => null))?.disk_space);
@@ -1089,9 +1193,12 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     if (!id) throw new RentError(`Vast.ai's ${tierLabel(tier)} offers went between listing them and renting one${lastErr ? ` (${lastErr.message})` : ""}. The sizes have been refreshed: pick again, or try in a few minutes.`, 503);
     const totalGb = (pick.memory || tier.gb / count) * count;
     lastActivity = now();
-    save({ RUNPOD_POD_ID: id, RUNPOD_POD_PROVIDER: "vast", RUNPOD_POD_CLOUD: "VAST", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: "1", RUNPOD_POD_COST: String(pick.pricePerHour), RUNPOD_POD_DISK_RATE: pick.storagePerGbMonth != null ? String(pick.storagePerGbMonth) : "", RUNPOD_AGENT_TOKEN: secret, RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+    const vastBasePrice = pick.basePricePerHour ?? pick.pricePerHour;
+    const vastDiskRate = pick.baseStoragePerGbMonth ?? pick.storagePerGbMonth;
+    save({ RUNPOD_POD_MANAGED: site ? "1" : "", RUNPOD_POD_BASE: String(vastBasePrice), RUNPOD_POD_ID: id, RUNPOD_POD_PROVIDER: "vast", RUNPOD_POD_CLOUD: "VAST", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: "1", RUNPOD_POD_COST: String(pick.pricePerHour), RUNPOD_POD_DISK_RATE: vastDiskRate != null ? String(vastDiskRate) : "", RUNPOD_AGENT_TOKEN: secret, RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
     othersCache = { at: 0, key: "", list: null };
-    last = summarize({ id, status: "PROVISIONING", cost: pick.pricePerHour, runtime: null, gpu: { id: pick.name, count }, mounts: { persistent: { size: disk } }, dataCenterId: pick.location || null }, false);
+    if (site) managed.opened({ provider: "vast", id, base: vastBasePrice, diskGb: disk, diskRate: vastDiskRate ?? 0, status: "PROVISIONING" });
+    last = summarize({ id, status: "PROVISIONING", cost: vastBasePrice, runtime: null, gpu: { id: pick.name, count }, mounts: { persistent: { size: disk } }, dataCenterId: pick.location || null }, false);
     return last;
   }
 
@@ -1099,7 +1206,16 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     // Rents a machine of the given size with Ollama on it and makes it the
     // chat server, at RunPod or at Vast.ai. The disk holds the models; it
     // must be bigger than them.
-    async rent({ gb, diskGb = 50, origins = [], provider = "runpod", maxPricePerHour = null } = {}) {
+    async rent(args = {}) {
+      if (renting) throw new RentError("A machine is being rented for this account right now. Give it a moment.", 409);
+      renting = true;
+      try {
+        return await this.rentOne(args);
+      } finally {
+        renting = false;
+      }
+    },
+    async rentOne({ gb, diskGb = 50, origins = [], provider = "runpod", maxPricePerHour = null } = {}) {
       const tier = TIERS.find((t) => t.gb === Number(gb));
       if (!tier) throw new RentError(`Pick a size: ${TIERS.map((t) => `${t.gb} GB`).join(", ")}.`);
       const disk = Math.round(Number(diskGb));
@@ -1112,6 +1228,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       // running there, from an earlier session or another key, would bill
       // alongside this one. It is stopped or deleted first, from Settings.
       const running = (await others({ fresh: true }).catch(() => [])).filter((o) => o.running);
+      if (running.length && running.some((o) => o.managed)) throw new RentError("Another machine of this account is already running on credit. One machine at a time: stop or delete it under Settings first.", 409);
       if (running.length) throw new RentError(`Another HuggingFound machine is already running on this ${running.some((o) => o.provider === "vast") ? "Vast.ai" : "RunPod"} account (${running.map((o) => `${o.gpu || "GPU"}, ${o.costPerHour != null ? `$${o.costPerHour.toFixed(2)} an hour` : "billing"}, ${o.id}`).join("; ")}). One machine at a time: stop or delete it under Settings first.`, 409);
       if (provider === "vast") return rentVast({ tier, disk, origins, maxPricePerHour });
       if (!key()) throw new RentError("Add a RunPod API key in Settings to rent a GPU there.", 400);
@@ -1121,7 +1238,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       // RunPod stops a machine the moment the balance runs out, and asks an
       // hour's credit for the card to start one: a balance short of that is
       // said now, rather than as a machine that stops while it starts.
-      const funds = await this.balance({ fresh: true }).catch(() => null);
+      // (On credit the same is asked of the person's credit, card by card, below.)
+      const site = runpodManaged();
+      const funds = site ? null : await this.balance({ fresh: true }).catch(() => null);
       const hour = Number(offer.pricePerHour) || 0;
       if (funds?.prepaid && funds.usd < Math.max(1, hour)) throw new RentError(`RunPod's balance is $${funds.usd.toFixed(2)}, short of an hour of this card${hour ? ` ($${hour.toFixed(2)})` : ""}: RunPod stops a machine when the balance runs out, and will not start one without an hour's credit for it. Add funds at RunPod, then rent again.`, 402);
       const { secret, podEnv } = machineEnv(disk, origins, offer.pricePerHour);
@@ -1152,9 +1271,11 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
           preferred = avoid.length && good.length ? good : null;
         }
         if (!preferred) tried.push(pick);
+        // On credit: the account may rent this card, and has an hour of it.
+        if (site) await managed.guard({ provider: "runpod", basePricePerHour: pick.basePricePerHour ?? pick.pricePerHour, diskGb: disk });
         try {
           pod = await request("POST", "/pods", {
-            name: "huggingfound",
+            name: podName(site),
             image: full ? chosen : OLLAMA_IMAGE,
             ...(full && auth ? { registry: auth } : {}),
             ...(preferred ? { dataCenterIds: preferred } : {}),
@@ -1181,9 +1302,14 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       if (!pod?.id) throw new RentError("RunPod did not return a machine id.", 502);
       const totalGb = (pick.memory || tier.gb / count) * count;
       lastActivity = now();
-      save({ RUNPOD_POD_ID: pod.id, RUNPOD_POD_PROVIDER: "", RUNPOD_POD_CLOUD: pick.cloud ?? "SECURE", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: full ? "1" : "", RUNPOD_POD_COST: String(pick.pricePerHour ?? offer?.pricePerHour ?? pod.cost ?? ""), RUNPOD_AGENT_TOKEN: secret, RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+      const basePrice = typeof pod.cost === "number" ? pod.cost : pick.basePricePerHour ?? pick.pricePerHour ?? 0;
+      save({ RUNPOD_POD_MANAGED: site ? "1" : "", RUNPOD_POD_BASE: String(basePrice), RUNPOD_POD_ID: pod.id, RUNPOD_POD_PROVIDER: "", RUNPOD_POD_CLOUD: pick.cloud ?? "SECURE", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: full ? "1" : "", RUNPOD_POD_COST: String(pick.pricePerHour ?? offer?.pricePerHour ?? pod.cost ?? ""), RUNPOD_AGENT_TOKEN: secret, RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
       registerToken();
       othersCache = { at: 0, key: "", list: null };
+      if (site) {
+        managed.opened({ provider: "runpod", id: pod.id, base: basePrice, diskGb: disk, status: pod.status ?? "PROVISIONING" });
+        managed.drop("runpod:pods");
+      }
       point(pod.id, totalGb);
       lastActivity = now();
       last = summarize(pod, false);
@@ -1221,12 +1347,16 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       }
       unpoint(id);
       saveMeter();
+      // What was known of it a moment ago is no longer so.
+      last = null;
       return this.status({ probe: false });
     },
 
     async start() {
       const id = podId();
       if (!id) throw new RentError("Nothing is rented.", 404);
+      // On credit, a machine starts only with an hour of its card paid for.
+      if (managedPod()) await managed.guard({ provider: onVast() ? "vast" : "runpod", basePricePerHour: basePrice(), diskGb: Number(env().RUNPOD_POD_DISK_GB) || 0, action: "start" });
       save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
       lastActivity = now();
       try {
@@ -1252,6 +1382,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       }
       point(id, Number(env().RUNPOD_POD_GB) || 24);
       lastActivity = now();
+      // The stopped state seen a moment ago must not stand for a machine now starting.
+      last = null;
       return this.status({ probe: false });
     },
 
@@ -1261,6 +1393,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     async restart() {
       const id = podId();
       if (!id) throw new RentError("Nothing is rented.", 404);
+      // A restart can start a stopped machine: on credit it is asked as a start is.
+      if (managedPod()) await managed.guard({ provider: onVast() ? "vast" : "runpod", basePricePerHour: basePrice(), diskGb: Number(env().RUNPOD_POD_DISK_GB) || 0, action: "start" });
       save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
       lastActivity = now();
       try {
@@ -1294,6 +1428,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       if (!(disk >= 10 && disk <= 4000)) throw new RentError("The disk must be between 10 and 4000 GB.");
       if (disk <= have) throw new RentError(`The disk is ${have} GB already; RunPod grows a disk but never shrinks one.`);
       // Vast.ai sets a machine's disk once, when it is rented.
+      if (managedPod()) managed.guardDisk(disk);
       if (onVast()) throw new RentError(`A Vast.ai machine's disk cannot be grown: it stays at the ${have} GB it was rented with. Replace the machine with one that has a ${disk} GB disk (its models download again), or remove a model from it to make room.`, 409);
       let pod;
       try {
@@ -1306,6 +1441,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         throw err;
       }
       save({ RUNPOD_POD_DISK_GB: String(Number(pod?.mounts?.persistent?.size) || disk) });
+      if (managedPod()) managed.resized("runpod", id, Number(pod?.mounts?.persistent?.size) || disk);
       last = null;
       return this.status({ probe: false });
     },
@@ -1392,6 +1528,33 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       save({ RUNPOD_LAST_STOP: `idle:${minutes}` });
       await this.stop();
       return true;
+    },
+
+    // For the credit meter (managed.js): the machine rented on credit, the
+    // state it is in and what the provider charges for it; null when there
+    // is none. A running machine is looked at afresh, a stopped one now and
+    // then, as the idle watch does.
+    async meterInfo() {
+      const id = podId();
+      if (!id || !managedPod()) return null;
+      let st = last && last.id === id ? last : null;
+      const up = !st || ["RUNNING", "STARTING", "PROVISIONING", "UNKNOWN"].includes(st.status);
+      // A start asked for since it was last looked at: what was seen then does not count.
+      const startedSince = (Number(env().RUNPOD_START_ASKED) || 0) >= lastAt;
+      if (!st || startedSince || now() - lastAt > (up ? 45e3 : 15 * 60e3)) st = (await this.status({ probe: false }).catch(() => null)) ?? st;
+      if (st && !st.rented) return null;
+      if (!podId()) return null;
+      return { id, provider: onVast() ? "vast" : "runpod", status: st?.status ?? "UNKNOWN", base: basePrice(), diskGb: Number(st?.diskGb) || Number(env().RUNPOD_POD_DISK_GB) || 0, diskRate: Number(env().RUNPOD_POD_DISK_RATE) || 0 };
+    },
+
+    // Runs one of the credit meter's own actions ahead of the shared budget of calls.
+    async urgently(fn) {
+      urgent += 1;
+      try {
+        return await fn();
+      } finally {
+        urgent -= 1;
+      }
     },
 
     watch(everyMs = 60e3) {

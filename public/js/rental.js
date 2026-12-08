@@ -35,9 +35,10 @@ function placeOf(r) {
 function rentRows(options = state.rentOptions ?? []) {
   const rows = [];
   for (const t of options) {
-    if (state.runpodKey || !state.vastKey) rows.push({ ...t, provider: "runpod", key: String(t.gb) });
+    // `managed`: rented on credit from the site's account, the price with its fee in it.
+    if (state.runpodKey || !state.vastKey) rows.push({ ...t, provider: "runpod", key: String(t.gb), managed: Boolean(t.managed) });
     // With Vast.ai alone, a size it has none of still shows, sold out there.
-    if (t.vast && (t.vast.gpu || !state.runpodKey)) rows.push({ ...t, ...t.vast, provider: "vast", key: `${t.gb}:vast`, vast: null });
+    if (t.vast && (t.vast.gpu || !state.runpodKey)) rows.push({ ...t, ...t.vast, provider: "vast", key: `${t.gb}:vast`, vast: null, managed: Boolean(t.vast.managed) });
   }
   return rows;
 }
@@ -519,11 +520,12 @@ function renderRental() {
     panel.innerHTML = `<div class="rent-card">
       <div class="rent-head"><span>${esc(r.gpu || "GPU")}${r.gb ? `, ${r.gb} GB` : ""}${r.provider === "vast" ? " at Vast.ai" : r.cloud === "COMMUNITY" ? ", Community Cloud" : ""}</span><span class="pill ${cls}">${esc(word)}</span></div>
       <p class="muted small">${esc(cost)}${esc(time)}${esc(todaySpend)}${esc(stopped)}${r.error ? ` Last check failed: ${esc(r.error)}` : ""}</p>
+      ${r.managed ? `<p class="small credit-line">Paid from your HuggingFound credit: ${creditBalance() > 0 ? `${money(creditBalance())} left${running && r.costPerHour ? `, ${creditLasts(r.costPerHour)} at this price` : ""}` : creditBalance() < 0 ? `${money(-creditBalance())} is owed for its disk` : "none left"}. ${creditBalance() <= 0 ? `Add credit above to start it again; without it the machine is deleted once its disk has cost ${money(state.credit?.debtLimit ?? 2)} or after ${state.credit?.graceDays ?? 3} days.` : "It stops when the credit runs out."} <button class="ghost" id="rent-add-credit">Add credit</button></p>` : ""}
       <div data-boot-slot>${bootHtml(r)}</div>
       ${capNote}${stuck}
       ${r.waitingForGpu ? `<div class="notice warn"><span>Waiting for the GPU on this machine's host to be free again: a stopped Vast.ai machine starts only on the host that holds its disk, and someone else has its card for now. It starts by itself once the card is free${r.podNote ? ` (Vast.ai: ${esc(r.podNote)})` : ""}.</span> <button class="ghost" id="rent-replace-wait">Replace the machine</button></div>` : ""}
       <p class="muted small">${esc(idle)} ${r.images === false ? "This machine runs chat models only: the full machine image was not available when it was rented. Delete it and rent again for image models once it is." : "Chat and image models are downloaded to it and run there; speech models stay on your computer."}${esc(trouble)}</p>
-      ${(r.provider === "vast" ? state.vastKey : state.runpodKey) ? "" : `<div class="notice bad">The ${place} key is gone while this machine is rented: Stop and Delete need it. Enter the key of the account that rented it above. <button class="ghost" id="rent-key-focus">Enter the key</button> It still stops by itself after ${r.idleMinutes || 1440} minutes without use${r.maxSpend ? ` or at ${money(r.maxSpend)}` : ""}.</div>`}
+      ${r.managed || (r.provider === "vast" ? state.vastKey : state.runpodKey) ? "" : `<div class="notice bad">The ${place} key is gone while this machine is rented: Stop and Delete need it. Enter the key of the account that rented it above. <button class="ghost" id="rent-key-focus">Enter the key</button> It still stops by itself after ${r.idleMinutes || 1440} minutes without use${r.maxSpend ? ` or at ${money(r.maxSpend)}` : ""}.</div>`}
       ${older ? `<div class="notice warn">This machine runs an older HuggingFound image (version ${r.agentVersion} of ${r.agentCurrent}). What was added since${r.agentVersion < 2 ? ", folder-layout models" : ""}${r.agentVersion < 3 ? ", the FLUX, Qwen-Image and video families" : ""}${r.agentVersion < 4 ? ", add-ons" : ""}${r.agentVersion < 9 ? ", MiniMax-H3 clips with sound" : ""}${r.agentVersion < 10 ? ", MiniMax-H3 on both cards of a two-card machine instead of swapping" : ""}${r.agentVersion < 11 ? ", fixes to one shot of a clip joined with the other shots kept in this browser" : ""}${r.agentVersion < 12 ? ", LTX-2.5 clips with sound" : ""}${r.agentVersion < 16 ? ", LTX-2.5 with its parts staged through the card and its memory accounted for" : ""}${r.agentVersion < 17 ? ", LoRAs on MiniMax-H3 such as the 360 orbit" : ""}${r.agentVersion < 18 ? ", a true reading of the disk's room" : ""}${r.agentVersion < 19 ? ", the library LoRAs are set with" : ""}${r.agentVersion < 20 ? ", clips from reference pictures on MiniMax-H3" : ""}${r.agentVersion < 21 ? ", a disk grown after the rent read at its new size" : ""}${r.agentVersion < 22 ? ", the disk's use counted once" : ""}${r.agentVersion < 23 ? ", freeing a chat model held up by an earlier reply" : ""}${r.agentVersion < 30 ? ", fp8 weights kept off a model that takes turns on the card (where every clip failed)" : ""}${r.agentVersion < 31 ? ", pass skipping on MiniMax-H3 (where every clip failed with the switch on)" : ""}${r.agentVersion < 32 ? ", a picture animated on Wan 2.2's 5B model (where every clip given one failed)" : ""}${r.agentVersion < 33 ? ", Wan's text encoder off the card during the passes (where a 720p clip ran out of memory) and MiniMax-H3 LoRAs that reach the projections outside the block stack (which were refused)" : ""}${r.agentVersion < 34 ? ", clips edited: changed from an instruction on Lucy Edit Dev, repainted from a description on Wan 2.1 and Wan 2.2's 5B model, the change kept to a named part" : ""}${r.agentVersion < 35 ? ", the face and hair kept out of a named part and the clip's own sound kept on the edited clip, and chat models published in numbered parts (DeepSeek V4 Flash and the like) through llama.cpp's server" : ""}, needs a fresh machine. Chat and single-file image models still work on this one. <button class="primary" id="rent-replace-old">Replace the machine</button></div>` : ""}
       ${state.rentError ? `<div class="notice ${state.rentError.noGpu ? "warn" : "bad"}">${esc(state.rentError.message)}${state.rentError.retrying ? ` <b>Start is asked again every minute for ${Math.max(1, Math.ceil((startRetry.until - Date.now()) / 60e3))} more minutes${startRetry.tries ? ` (${startRetry.tries} so far)` : ""}; this can be left as it is.</b>` : state.rentError.noGpu && state.rentError.action === "start" ? " Start was asked again every minute for half an hour without luck." : ""}${state.rentError.noGpu ? ` <button class="primary" id="rent-replace">Replace the machine</button>${state.rentError.retrying ? `<button class="ghost" id="rent-stop-retry">Stop asking</button>` : ""}` : ""}</div>` : ""}
       <div class="actions">
@@ -552,10 +554,11 @@ function renderRental() {
       ${state.hosted ? "" : `<label class="check"><input type="checkbox" id="rent-quit" ${state.stopOnQuit ? "checked" : ""}> Stop it when HuggingFound quits</label>`}
       <div class="actions"><button class="ghost" id="rent-save-idle">Save</button></div>
     </div>
-    ${privateImageHtml(true)}`;
+    ${r.managed ? "" : privateImageHtml(true)}`;
     loadRegistries(panel);
     loadSpend(panel);
     loadOthers(panel);
+    panel.querySelector("#rent-add-credit")?.addEventListener("click", () => $("#credit-panel").scrollIntoView({ block: "start" }));
     panel.querySelector("#rent-stop")?.addEventListener("click", () => rentAction("stop", "Stop the rented GPU? The hourly charge ends; its disk and models stay, and Start brings it back."));
     panel.querySelector("#rent-replace")?.addEventListener("click", replaceMachine);
     panel.querySelector("#rent-replace-stuck")?.addEventListener("click", replaceMachine);
@@ -640,7 +643,7 @@ function renderRental() {
   const rows = rentRows();
   // A RunPod balance that is nearly spent: a machine stops the moment it runs out.
   const funds = state.rentBalance;
-  const lowFunds = funds?.prepaid && funds.usd < 5 ? `<div class="notice warn" id="rent-low-funds">RunPod's balance is ${money(funds.usd)}. RunPod stops a machine the moment the balance runs out, and will not start one without an hour's credit for the card: add funds at RunPod before renting.</div>` : "";
+  const lowFunds = funds?.managed ? (funds.usd < 1 ? `<div class="notice warn" id="rent-low-funds">Your credit is ${money(Math.max(0, funds.usd))}. Renting takes at least an hour of the card paid for: add credit above, then rent.</div>` : "") : funds?.prepaid && funds.usd < 5 ? `<div class="notice warn" id="rent-low-funds">RunPod's balance is ${money(funds.usd)}. RunPod stops a machine the moment the balance runs out, and will not start one without an hour's credit for the card: add funds at RunPod before renting.</div>` : "";
   const want = (rows.find((r) => r.key === state.rentWantKey && r.available) ?? rows.find((r) => r.gb === state.rentWant && r.available) ?? rows.find((r) => r.available))?.key;
   const vastError = state.vastKey ? state.rentOptions.find((t) => t.vast?.error)?.vast.error : "";
   const checked = state.rentCheckedAt ? new Date(state.rentCheckedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
@@ -654,12 +657,12 @@ function renderRental() {
     <label class="field">
       <span>Disk for its models, in GB</span>
       <input type="number" id="rent-disk" min="10" max="4000" step="10" value="${Number(state.rentDisk ?? 50)}">
-      <small class="muted">Models are kept on it between stops, so make it bigger than the models you will keep.${state.runpodKey ? ` At RunPod it can be grown later, when a model does not fit, never shrunk; RunPod charges ${money(DISK_STOPPED_PER_GB_MONTH / 30 * Number(state.rentDisk ?? 50))} a day for ${Number(state.rentDisk ?? 50)} GB while the machine is stopped, half that while it runs.` : ""}${state.vastKey ? " At Vast.ai the disk is fixed when the machine is rented, and each host sets its own price for it, the same running or stopped; the hourly prices shown include 50 GB of it." : ""}</small>
+      <small class="muted">Models are kept on it between stops, so make it bigger than the models you will keep.${state.runpodKey ? ` At RunPod it can be grown later, when a model does not fit, never shrunk; ${onCredit("runpod") ? "it costs" : "RunPod charges"} ${money(DISK_STOPPED_PER_GB_MONTH / 30 * Number(state.rentDisk ?? 50) * (onCredit("runpod") ? 1 + (state.credit?.feePercent ?? 0) / 100 : 1))} a day for ${Number(state.rentDisk ?? 50)} GB while the machine is stopped, half that while it runs.` : ""}${state.vastKey ? " At Vast.ai the disk is fixed when the machine is rented, and each host sets its own price for it, the same running or stopped; the hourly prices shown include 50 GB of it." : ""}</small>
     </label>
     <div class="actions"><button class="primary" id="rent-go" ${want ? "" : "disabled"}>Rent it</button></div>
     <div id="rent-others"></div>
-    ${privateImageHtml()}
-    <p class="muted small">Ollama on the machine answers at a long random address that RunPod makes for it${state.vastKey ? " (on a Vast.ai machine, a Cloudflare tunnel the machine opens itself)" : ""}; only this computer knows it, and it goes when the machine is deleted. The disk is set up once; the machine itself usually answers two to four minutes after renting${state.vastKey ? ", or ten to twenty at a Vast.ai host fetching the machine image for the first time" : ""}.</p>`;
+    ${onCredit("runpod") ? "" : privateImageHtml()}
+    <p class="muted small">${anyCredit() ? `Sizes rented with your credit show the price with HuggingFound's ${state.credit.feePercent}% fee in it. ` : ""}Ollama on the machine answers at a long random address that RunPod makes for it${state.vastKey ? " (on a Vast.ai machine, a Cloudflare tunnel the machine opens itself)" : ""}; only this computer knows it, and it goes when the machine is deleted. The disk is set up once; the machine itself usually answers two to four minutes after renting${state.vastKey ? ", or ten to twenty at a Vast.ai host fetching the machine image for the first time" : ""}.</p>`;
   loadRegistries(panel);
   panel.querySelector("#rent-refresh").addEventListener("click", (e) => {
     e.currentTarget.disabled = true;
@@ -684,7 +687,7 @@ function renderRental() {
     const gb = offer.gb;
     state.rentDisk = diskGb;
     state.rentWantKey = offer.key;
-    if (!confirm(`Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
+    if (!confirm(`Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?${offer.managed ? `\n\nPaid from your HuggingFound credit (${money(creditBalance())}${creditLasts(offer.pricePerHour) ? `, ${creditLasts(offer.pricePerHour)} of this card` : ""}); it stops when the credit runs out.` : ""}\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
     if (!(await guardOthers())) return;
     const btn = panel.querySelector("#rent-go");
     btn.disabled = true;

@@ -19,7 +19,10 @@ say to a model never passes through the site.
 HuggingFound can rent the machine at [RunPod](https://www.runpod.io), a GPU
 cloud that bills by the hour, and manage it for you: start it, point the
 chat server at it, stop it when it sits idle, and delete it when you are
-done. You pay RunPod; HuggingFound charges nothing and never sees your card.
+done. With a key of your own you pay RunPod; HuggingFound charges nothing
+and never sees your card. On huggingfound.com there is a second way, with
+no RunPod account at all: [pay the site](#renting-on-credit-no-runpod-or-vastai-account-2026-12-04)
+and it rents the machine from its own account.
 
 1. Make a RunPod account and add some credit (ten dollars goes a long way;
    see the prices below).
@@ -1087,6 +1090,96 @@ offered for replacement.
 Not yet verified on hardware: none of this has run on a rented machine.
 The image with llama-server has not been built, and DeepSeek V4 Flash
 has not been loaded or answered there. See the list below.
+
+## Renting on credit: no RunPod or Vast.ai account (2026-12-04)
+
+Until now renting meant making an account at RunPod or Vast.ai, paying
+them, making an API key and pasting it in. On huggingfound.com a signed-in
+person can now pay the site instead: credit is bought on a Stripe page,
+and the site rents the machine from one account of its own at each
+provider. A key of one's own still works as before, with no fee; a
+provider with a saved key is always rented from that key.
+
+How it is put together:
+
+- **`src/ledger.js`**: one append-only file per account
+  (`credit/<account>.jsonl` on the disk), a line per payment, refund,
+  dispute and stretch of machine time, in millionths of a dollar. The
+  balance is the sum. A line from Stripe carries a key and counts once.
+- **`src/stripe.js`**: makes a Checkout page (card only, 3-D Secure asked
+  for on every payment) and checks the signature on Stripe's webhooks. No
+  dependency.
+- **`src/managed.js`**: the rules and the meter. Who may rent on credit and
+  how much, what each machine has cost, and what happens when credit runs
+  out.
+- **`src/rent.js`** rents as before; with no key of the person's own it
+  uses the site's, names the machine `hf-<account id>` so one account's
+  machines are never listed or deleted for another, shows prices with the
+  fee in them, and asks `managed` before every rent and start.
+
+What a person pays: the provider's price plus a fee (10% unless
+`HF_CREDIT_FEE` says otherwise), by the minute on the site's own clock
+from the moment the machine exists, and for the disk all the time. Every
+hour, and once more two hours after a machine is gone, the site's count is
+set against the provider's own bill for that machine and the difference
+is charged or given back as a "trueup" line. A difference of more than $2
+and more than half the count is not settled by itself: it stays on the
+owner's page until the owner charges it as billed or lets the meter's
+count stand.
+
+What keeps the site from losing money:
+
+- Credit is for signed-in accounts with a Google-verified address, not
+  guests. A new account adds $10 or $25, up to $50 a day, holds at most
+  $75, and rents cards up to $2 an hour with disks up to 200 GB. A
+  payment page closes after about half an hour, and pages opened but not
+  yet paid count against those limits, so they hold however many pages
+  are opened. After $50
+  paid, seven days since the first payment and no dispute: $100 at a
+  time, $300 a day, $500 held, cards up to $10 an hour, disks to 1000 GB.
+- A machine starts only with an hour of its card paid for (at least $1).
+  The person is told at ten minutes of credit left. At zero the machine
+  is stopped in the same minute. Its disk is kept until it has cost $2
+  unpaid or 72 hours have passed, then the machine is deleted.
+- A disputed payment or the bank's early fraud warning freezes the
+  account and stops its machine at once; the disputed amount comes off
+  the balance, never more than the payment still held. A refund made in
+  Stripe comes off too. Only the owner lifts a freeze. An account deleted
+  while frozen or in debt leaves a mark by its address (a keyed
+  fingerprint, not the address), and a new account with that address
+  cannot rent on credit until the owner clears it.
+- A machine is never just forgotten. One on record that its account no
+  longer holds is deleted at the provider with the site's key and
+  counted until that succeeds. Once an hour the provider accounts are
+  listed for machines with a credit name that are on no record: one an
+  account still holds goes back on record, and one nobody holds is
+  deleted the second time it is seen.
+- All machines on credit together may cost the site at most $60 an hour
+  (`HF_CREDIT_MAX_BURN`; RunPod's own cap on a new account is $80), and no
+  new machine is started when the site's RunPod balance is under $10 or
+  two hours of the card asked for.
+- The site's key never reaches a browser or a rented machine's
+  environment, private-registry logins are not offered on the site's
+  account, and all accounts share one budget of API calls so one busy page
+  cannot use up RunPod's rate limit for everyone. One account gets twelve
+  starts, stops and rents a minute, and the meter's own stops and
+  deletions go ahead of the budget.
+
+The owner's view is `GET /api/credit/admin` (signed in with an address in
+`ADMIN_EMAILS`): every account with credit, every machine and what it has
+cost, the site's balance at each provider, machines on the provider
+account that no ledger owns, addresses marked at deletion, and bills held
+for review. `POST` to it with `{ email, action: "freeze" | "unfreeze" |
+"adjust", usd, note }` sets an account right by hand (`unfreeze` with an
+address also clears its mark), and `{ action: "settle", machine:
+"runpod:<id>", apply: true | false }` settles a held bill as billed or as
+metered. Setting it up is in DEPLOY.md.
+
+Tested against stand-ins for RunPod and Stripe (`test/credit.test.js`).
+Not yet run against the real thing: a real Stripe payment and webhook;
+Vast.ai's charges endpoint, which the hourly settling reads (if its shape
+is not what the code expects, nothing is settled and the meter's own
+count stands); and renting on the site's Vast.ai key at all.
 
 ## Verified on hardware, and not
 

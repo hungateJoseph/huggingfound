@@ -37,6 +37,9 @@ import { RentError, TIERS, createRental, tierFor, agentFetch } from "./rent.js";
 import { VastError } from "./vast.js";
 import { createLoraFinder } from "./loras.js";
 import { createStock } from "./stock.js";
+import { createLedger, toUsd } from "./ledger.js";
+import { createStripe } from "./stripe.js";
+import { createManaged } from "./managed.js";
 import { createPush } from "./push.js";
 import { AuthError, GUEST_HOURS, createAccounts } from "./accounts.js";
 
@@ -64,7 +67,7 @@ const ACCOUNT_KEYS = new Set(["RUNPOD_API_KEY", "VAST_API_KEY", "CIVITAI_TOKEN",
 const MODEL_ID_RE = /^[\w.-]+\/[\w.-]+$/;
 const hiddenList = (raw) => String(raw ?? "").split(",").map((x) => x.trim()).filter((x) => MODEL_ID_RE.test(x));
 
-export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60 } = {}) {
+export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
   // Calls to a rented machine's agent carry the secret it was started with.
   fetchImpl = agentFetch(fetchImpl);
   // A hosted copy does not know the visitor's computer; it describes a
@@ -98,8 +101,37 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     const title = e.kind === "rented" ? "Your GPU is rented" : e.kind === "expired" ? "No GPU came free" : "The GPU watch ended";
     push.send(settings().RUNPOD_PUSH, { title, body: e.kind === "rented" ? `${e.text}. Open HuggingFound to use it.` : `${e.text}.`, kind: e.kind }).catch(() => {});
   };
+  // Renting on credit, on the hosted site: a signed-in person pays the
+  // site through Stripe, and the site rents the machine from its own RunPod
+  // or Vast.ai account (managed.js). On with a key of the site's for either
+  // (HF_CREDIT_RUNPOD_KEY, HF_CREDIT_VAST_KEY); paying in needs Stripe's
+  // two secrets as well. Without them everyone brings a key, as before.
+  const creditKeys = { runpod: credit.runpodKey ?? process.env.HF_CREDIT_RUNPOD_KEY ?? "", vast: credit.vastKey ?? process.env.HF_CREDIT_VAST_KEY ?? "" };
+  const creditOn = Boolean(hosted && accounts && (creditKeys.runpod || creditKeys.vast));
+  const creditDir = credit.dir ?? path.join(DATA_DIR, "credit");
+  const ledger = creditOn ? createLedger({ dir: creditDir, ...(credit.now ? { now: credit.now } : {}) }) : null;
+  const stripe = createStripe({ secretKey: credit.stripeKey ?? process.env.STRIPE_SECRET_KEY ?? "", webhookSecret: credit.stripeWebhookSecret ?? process.env.STRIPE_WEBHOOK_SECRET ?? "", fetchImpl, ...(credit.stripeBase ? { base: credit.stripeBase } : {}), ...(credit.now ? { now: credit.now } : {}) });
+  const envNumber = (name) => (process.env[name] !== undefined && process.env[name] !== "" && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : undefined);
+  const creditContact = credit.contact ?? process.env.HF_CREDIT_CONTACT ?? "";
+  const managed = creditOn
+    ? createManaged({
+        ledger,
+        file: path.join(creditDir, "machines.json"),
+        keys: creditKeys,
+        policy: { ...(envNumber("HF_CREDIT_FEE") !== undefined ? { markup: envNumber("HF_CREDIT_FEE") } : {}), ...(envNumber("HF_CREDIT_MAX_BURN") !== undefined ? { maxBurn: envNumber("HF_CREDIT_MAX_BURN") } : {}), ...(credit.policy ?? {}) },
+        fetchImpl,
+        // An address as a mark that says nothing of it: for an account deleted while paused or in debt.
+        fingerprint: (email) => crypto.createHmac("sha256", secret).update(`credit-bar:${String(email).trim().toLowerCase()}`).digest("hex").slice(0, 32),
+        ...(runpodBase ? { runpodBase } : {}),
+        ...(vastBase ? { vastBase } : {}),
+        ...(credit.now ? { now: credit.now } : {}),
+        contact: creditContact,
+        // Told through the browser's push service, as a watch that rented is.
+        notify: (account, message) => push.send(accounts.settings(account).RUNPOD_PUSH, message).catch(() => {}),
+      })
+    : null;
   const rentalFor = (key, settings, save) => {
-    if (!rentals.has(key)) rentals.set(key, createRental({ env: settings, save, fetchImpl, onTiers: stock.record, onWatch: tellWatch(settings), base: runpodBase, proxyUrl: runpodProxy, agentUrl: runpodAgent, ...(vastBase ? { vastBase } : {}), ...(vastDirect ? { vastDirect } : {}), ...(vastTunnelCheck ? { tunnelCheck: vastTunnelCheck } : {}), ...(runpodImageCheck ? { imageCheck: runpodImageCheck } : {}), ...(runpodStatusTtl != null ? { statusTtl: runpodStatusTtl } : {}), ...(runpodBudget ? { budget: runpodBudget } : {}) }));
+    if (!rentals.has(key)) rentals.set(key, createRental({ env: settings, save, fetchImpl, managed: managed && ledger.validId(key) ? managed.for(key, () => accounts.get(key)) : null, onTiers: stock.record, onWatch: tellWatch(settings), base: runpodBase, proxyUrl: runpodProxy, agentUrl: runpodAgent, ...(vastBase ? { vastBase } : {}), ...(vastDirect ? { vastDirect } : {}), ...(vastTunnelCheck ? { tunnelCheck: vastTunnelCheck } : {}), ...(runpodImageCheck ? { imageCheck: runpodImageCheck } : {}), ...(runpodStatusTtl != null ? { statusTtl: runpodStatusTtl } : {}), ...(runpodBudget ? { budget: runpodBudget } : {}) }));
     return rentals.get(key);
   };
   // Marks a run so that, when it is over, the person's machine stops unless
@@ -133,6 +165,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       await rental.stop({ reason: "done" }).catch(() => {});
     });
   };
+  // An account's rental by its id alone, for the work the site does on a timer.
+  const rentalOfAccount = (id) => rentalFor(id, () => accounts.settings(id), (updates) => accounts.saveSettings(id, updates));
   const localSettings = () => readEnv(envFile);
   const localSave = (updates) => writeEnv(envFile, updates);
   const rental = hosted ? null : rentalFor("local", localSettings, localSave);
@@ -244,6 +278,21 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   // On the hosted site the server's key is the owner's: it answers only to
   // the dev code. Anyone else brings their own key with each check; it is
   // handed to Anthropic for that one call and never stored or logged here.
+  // So many of a thing for one account in a stretch of time: for what
+  // costs the site a call on its own RunPod account or a page at Stripe.
+  // Keyed by account, which nobody can make up, and never emptied wholesale.
+  const accountHits = new Map();
+  const accountBusy = (id, what, max, windowMs = 3600e3) => {
+    const t = Date.now();
+    if (accountHits.size > 5000) for (const [k, v] of accountHits) if (!v.length || t - v.at(-1) > 3600e3) accountHits.delete(k);
+    const key = `${what}:${id}`;
+    const recent = (accountHits.get(key) ?? []).filter((at) => t - at < windowMs);
+    const over = recent.length >= max;
+    if (!over) recent.push(t);
+    accountHits.set(key, recent);
+    return over;
+  };
+  const checkingOut = new Set();
   const hits = new Map();
   const tooMany = (who, what, max) => {
     const now = Date.now();
@@ -302,7 +351,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         }
         const ctx = contextFor(req);
         if (hosted && !ctx.user && (SIGNED_IN.has(url.pathname) || url.pathname.startsWith("/api/runs") || url.pathname.startsWith("/api/rent/"))) {
-          return send(res, 401, { error: "Enter a RunPod key in a model's window, or sign in, to do this on the site; or run HuggingFound on your own computer." });
+          return send(res, 401, { error: managed ? "Sign in to rent with HuggingFound credit, or enter a RunPod key in a model's window, to do this on the site; or run HuggingFound on your own computer." : "Enter a RunPod key in a model's window, or sign in, to do this on the site; or run HuggingFound on your own computer." });
         }
         // A guest's keys live on while the guest is active.
         if (ctx.user?.guest && req.method === "POST") accounts.extend(ctx.user.id);
@@ -344,6 +393,10 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   server.checkIdle = () => Promise.all([...rentals.values()].map((r) => r.checkIdle().catch(() => false)));
   // Every watch, once a minute: a size that came free is rented for its account.
   server.checkWatches = () => Promise.all([...rentals.values()].map((r) => r.checkWatch().catch(() => null)));
+  // Every machine rented on credit, once a minute: metered, and stopped
+  // when its account's credit has run out.
+  server.checkCredit = () => (managed ? managed.tickAll([...rentals.keys()], rentalOfAccount) : Promise.resolve());
+  server.credit = managed ? { managed, ledger, stripe } : null;
   // A guest whose time is up: their machine is stopped while the key still
   // works, then the keys and the machine are forgotten.
   server.sweepGuests = async () => {
@@ -360,7 +413,14 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     }
     return gone;
   };
-  if (idleWatch) setInterval(() => server.checkWatches().then(server.checkIdle).then(server.sweepGuests).catch(() => {}), 60e3).unref();
+  // One pass at a time: a slow one (a provider not answering) is not doubled by the next minute's.
+  let passing = false;
+  if (idleWatch)
+    setInterval(() => {
+      if (passing) return;
+      passing = true;
+      server.checkWatches().then(server.checkIdle).then(server.checkCredit).then(server.sweepGuests).catch(() => {}).finally(() => (passing = false));
+    }, 60e3).unref();
   return server;
 
   // One pass: the scan, then the voices for every model in it.
@@ -448,6 +508,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         siteOrigin: hosted ? siteOrigin || "" : "",
         runpodKey: saved.RUNPOD_API_KEY ? mask(saved.RUNPOD_API_KEY) : "",
         vastKey: saved.VAST_API_KEY ? mask(saved.VAST_API_KEY) : "",
+        // Renting on credit, when the site offers it: what this person has and may do.
+        credit: managed ? { ...managed.summary(ctx.user), payments: stripe.configured(), contact: creditContact } : null,
         civitaiToken: saved.CIVITAI_TOKEN ? mask(saved.CIVITAI_TOKEN) : "",
         registryAuth: saved.RUNPOD_REGISTRY_AUTH || "",
         rental: ctx.rental ? ctx.rental.cached() : hosted ? null : { rented: false },
@@ -563,7 +625,17 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     }
     // Deleting an account deletes the rented machine too, and every key.
     if (req.method === "POST" && url.pathname === "/api/account/delete") {
-      if (ctx.rental && ctx.settings().RUNPOD_POD_ID) await ctx.rental.remove().catch(() => {});
+      if (ctx.rental && ctx.settings().RUNPOD_POD_ID) {
+        // A machine rented on credit is the site's to pay for: the account
+        // stays until the machine is really gone.
+        const onCredit = ctx.settings().RUNPOD_POD_MANAGED === "1";
+        try {
+          await ctx.rental.remove();
+        } catch (err) {
+          if (onCredit) return send(res, 502, { error: `The rented machine could not be deleted just now (${err.message}), so the account is kept: try again in a minute.` });
+        }
+      }
+      if (managed && !ctx.user.guest && ledger.validId(ctx.user.id)) managed.leaving(ctx.user);
       rentals.delete(ctx.user.id);
       accounts.remove(ctx.user.id);
       res.setHeader("Set-Cookie", accounts.clearCookie());
@@ -835,7 +907,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         : buildPlan({ model, files: model.files, machine: planMachine, detected, hasToken: Boolean(own), preferredFile: pick?.file, timings: hosted ? {} : readTimings(), imageServer: hosted ? null : await remoteImageServer(), twin: await diffusersTwin(model, own) });
       // What the page needs to offer the other place: the size of GPU this
       // file wants, and whether a machine is rented already.
-      const choice = ["ollama", "sd", "diffusers"].includes(kind) ? { where: useRemote || gpuOnly ? "rented" : "local", rented: Boolean(remote), tier: gpuOnly && plan.addon ? 24 : tierFor(plan.tierGb ?? plan.file?.gb ?? guessSizeGb({ id, runnerId: kind }))?.gb ?? null, hasRunpodKey: Boolean(ctx.settings().RUNPOD_API_KEY || ctx.settings().VAST_API_KEY), ...(gpuOnly ? { gpuOnly: true } : {}) } : null;
+      const choice = ["ollama", "sd", "diffusers"].includes(kind) ? { where: useRemote || gpuOnly ? "rented" : "local", rented: Boolean(remote), tier: gpuOnly && plan.addon ? 24 : tierFor(plan.tierGb ?? plan.file?.gb ?? guessSizeGb({ id, runnerId: kind }))?.gb ?? null, hasRunpodKey: Boolean(ctx.settings().RUNPOD_API_KEY || ctx.settings().VAST_API_KEY || ctx.rental?.configured()), ...(gpuOnly ? { gpuOnly: true } : {}) } : null;
       // A step whose download is already going (started from this window
       // earlier, or from another tab) shows its progress instead of a button.
       const owner = ctx.user?.id ?? null;
@@ -929,11 +1001,108 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       }
       return send(res, 200, hosted ? { ok: true } : await storage(fetchImpl, chatServer(ctx)));
     }
+    // Stripe's word that a payment went through, was refunded or was
+    // disputed. Signed by Stripe with the shared secret, and believed only
+    // then; no cookie comes with it.
+    if (req.method === "POST" && url.pathname === "/api/stripe/webhook") {
+      if (!managed || !stripe.configured()) return send(res, 404, { error: "Not found" });
+      let event;
+      try {
+        event = stripe.verify(await rawBody(req), req.headers["stripe-signature"]);
+      } catch (err) {
+        return send(res, err.status ?? 400, { error: err.message });
+      }
+      const out = managed.onStripeEvent(event);
+      // Money taken back: the account's machine is looked at now, not in a minute.
+      if (out.check && out.account) managed.tick(out.account, rentalOfAccount(out.account)).catch(() => {});
+      return send(res, 200, { received: true });
+    }
+    // Credit: what a person has, paying more in, and the owner's view of it all.
+    if (url.pathname === "/api/credit" || url.pathname.startsWith("/api/credit/")) {
+      if (!managed) return send(res, 404, { error: "Renting with credit is not set up on this site." });
+      const action = url.pathname.slice("/api/credit".length).replace(/^\//, "");
+      const line = (e) => ({ at: e.at, kind: e.kind, usd: toUsd(e.micros), ...(e.note ? { note: e.note } : {}) });
+      try {
+        if (req.method === "GET" && action === "") {
+          const summary = managed.summary(ctx.user);
+          if (!summary.eligible) return send(res, 200, { ...summary, payments: stripe.configured(), contact: creditContact });
+          // Money in and out line by line; machine time by day.
+          const lines = ledger.history(ctx.user.id, 2000);
+          return send(res, 200, { ...summary, payments: stripe.configured(), contact: creditContact, lines: lines.filter((e) => e.kind !== "usage").slice(0, 30).map(line), days: ledger.usageByDay(ctx.user.id, 14) });
+        }
+        // A page at Stripe to pay on. The amount and the account are
+        // checked here; the card is seen only by Stripe.
+        if (req.method === "POST" && action === "checkout") {
+          if (!stripe.configured()) return send(res, 503, { error: "Payments are not set up on this site yet." });
+          const body = await json(req);
+          const cents = Math.round(Number(body.amount) * 100);
+          if (checkingOut.has(ctx.user?.id)) return send(res, 429, { error: "A payment page is being opened already." });
+          // A page for this amount still open is the one to pay on: the
+          // limits count every open page, so they hold however many are asked for.
+          const open = managed.checkTopup(ctx.user, cents);
+          if (body.agree !== true) return send(res, 400, { error: "Tick the box to agree to the credit terms first." });
+          if (open) return send(res, 200, { url: open.url });
+          if (accountBusy(ctx.user.id, "checkout", 6)) return send(res, 429, { error: "That is a lot of payment pages in an hour. Try again later." });
+          const origin = siteOrigin || `${String(req.headers["x-forwarded-proto"] ?? "http").split(",")[0]}://${req.headers.host}`;
+          // Stripe keeps a page open for a day unless told; half an hour is the least it allows.
+          const expiresAt = (credit.now ?? Date.now)() + 35 * 60e3;
+          checkingOut.add(ctx.user.id);
+          try {
+            const session = await stripe.checkout({ account: ctx.user.id, email: ctx.user.email ?? "", cents, successUrl: `${origin}/?credit=paid&session_id={CHECKOUT_SESSION_ID}`, cancelUrl: `${origin}/?credit=cancelled`, attempt: /^[\w-]{8,64}$/.test(String(body.attempt ?? "")) ? body.attempt : "", expiresAt });
+            managed.sessionOpened(ctx.user.id, { id: session.id, cents, url: session.url, expiresAt });
+            return send(res, 200, { url: session.url });
+          } finally {
+            checkingOut.delete(ctx.user.id);
+          }
+        }
+        // Back from Stripe: the session is asked of Stripe itself, and
+        // credited if it is paid and this account's. The webhook does the
+        // same; whichever comes first counts, the other finds it done.
+        if (req.method === "POST" && action === "confirm") {
+          if (!ctx.user || ctx.user.guest) return send(res, 401, { error: "Sign in first." });
+          const body = await json(req);
+          const session = await stripe.session(body.session);
+          if (session?.client_reference_id !== ctx.user.id) return send(res, 403, { error: "That payment belongs to another account." });
+          managed.creditSession(session);
+          return send(res, 200, { paid: session.payment_status === "paid", amount: Number(session.amount_subtotal ?? session.amount_total ?? 0) / 100, balance: toUsd(managed.available(ctx.user.id)) });
+        }
+        // The owner's view: what people hold, what runs, what the providers billed.
+        if (action === "admin") {
+          if (!isAdmin(ctx)) return send(res, 403, { error: "Not for this account." });
+          if (req.method === "GET") return send(res, 200, { ...(await managed.overview()), strays: await managed.strays().catch((err) => ({ error: err.message })) });
+          if (req.method === "POST") {
+            const body = await json(req);
+            // A bill held for a look: charged or given back as the provider billed it, or let stand as metered.
+            if (body.action === "settle") return send(res, 200, { ok: true, ...managed.settle(String(body.machine ?? ""), { apply: body.apply === true, by: ctx.user.email }) });
+            // An address marked when its account was deleted paused or owing.
+            const cleared = body.action === "unfreeze" && body.email ? managed.unbar(String(body.email)) : false;
+            const target = ledger.validId(body.account) ? body.account : accounts.findId?.(String(body.email ?? "")) ?? null;
+            if (!target) return cleared ? send(res, 200, { ok: true, cleared: true }) : send(res, 404, { error: "No such account." });
+            if (body.action === "freeze") managed.freeze(target, String(body.note ?? "frozen by the site").slice(0, 200));
+            else if (body.action === "unfreeze") managed.unfreeze(target, String(body.note ?? "").slice(0, 200));
+            else if (body.action === "adjust") {
+              const usd = Number(body.usd);
+              if (!Number.isFinite(usd) || usd === 0 || Math.abs(usd) > 1000) return send(res, 400, { error: "Give an amount in dollars, up to 1000 either way." });
+              if (!String(body.note ?? "").trim()) return send(res, 400, { error: "Say why, in a note." });
+              managed.adjust(target, usd, body.note, ctx.user.email);
+            } else return send(res, 400, { error: "freeze, unfreeze, adjust or settle" });
+            managed.tick(target, rentalOfAccount(target)).catch(() => {});
+            return send(res, 200, { ok: true, account: target, ...ledger.standing(target), balance: toUsd(managed.available(target)) });
+          }
+        }
+        return send(res, 404, { error: "Not found" });
+      } catch (err) {
+        return send(res, Number(err.status) || 500, { error: err.message });
+      }
+    }
     // Renting a GPU by the hour: what is on offer, what is rented, and
     // starting, stopping and deleting it.
     if (url.pathname === "/api/rent" || url.pathname.startsWith("/api/rent/")) {
       const action = url.pathname.slice("/api/rent".length).replace(/^\//, "");
       const mine = ctx.rental;
+      // On credit every stop, start and rent is a call on the site's own
+      // account, which all its people share: one account gets so many a minute.
+      if (managed && req.method === "POST" && ctx.user && !ctx.user.guest && ["", "stop", "start", "restart", "delete", "grow", "others/delete"].includes(action) && accountBusy(ctx.user.id, "rent", 12, 60e3)) return send(res, 429, { error: "That is a lot of starts and stops in a minute. Try again in a moment." });
       try {
         if (req.method === "GET" && action === "options") {
           const tiers = mine.configured() ? await mine.tiers({ fresh: url.searchParams.get("fresh") === "1" }) : TIERS.map((t) => ({ ...t, gpu: null, pricePerHour: null, available: false }));
@@ -960,7 +1129,9 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (req.method === "GET" && action === "") {
           const status = await mine.status();
           const downloading = listRuns(ctx.user?.id ?? null).filter((r) => r.status === "running").length;
-          return send(res, 200, downloading ? { ...status, downloading } : status);
+          // On credit, what is left comes with the status, so the page's count is to the minute.
+          const left = status.managed && managed ? { credit: toUsd(managed.available(ctx.user.id)) } : {};
+          return send(res, 200, { ...status, ...left, ...(downloading ? { downloading } : {}) });
         }
         if (req.method === "POST" && action === "") {
           const body = await json(req);
@@ -1041,7 +1212,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (req.method === "POST" && action === "delete") return send(res, 200, await mine.remove());
         return send(res, 404, { error: "Not found" });
       } catch (err) {
-        return send(res, err instanceof RentError || err instanceof VastError ? err.status : 500, { error: err.message, ...(err.noGpu ? { noGpu: true } : {}), ...(err.busy ? { busy: true } : {}) });
+        return send(res, err instanceof RentError || err instanceof VastError ? err.status : 500, { error: err.message, ...(err.noGpu ? { noGpu: true } : {}), ...(err.busy ? { busy: true } : {}), ...(err.credit ? { credit: err.credit } : {}) });
       }
     }
     // Whether the chat server answers, and what it holds.
@@ -1640,6 +1811,21 @@ function serveFile(res, file, root) {
 function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
+}
+
+// A request's body as it came, byte for byte: a webhook's signature is over exactly that.
+function rawBody(req, limit = 512 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) reject(new Error("Body too large"));
+      else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
 }
 
 function json(req, limit = 256 * 1024) {
