@@ -77,6 +77,8 @@ export function createStripe({ secretKey = "", webhookSecret = "", fetchImpl = f
           "payment_intent_data[description]": "HuggingFound GPU credit",
           // Cards only. Named this way since Stripe's 2026-09-30 version, which refuses the older `payment_method_types`.
           "allowed_payment_method_types[0]": "card",
+          // Link is a wallet beside the card and brings a bank account and Klarna with it: not offered.
+          "wallet_options[link][display]": "never",
           "payment_method_options[card][request_three_d_secure]": "any",
           success_url: successUrl,
           cancel_url: cancelUrl,

@@ -597,6 +597,7 @@ test("credit is bought on a page at Stripe: an allowed amount, the terms agreed 
   assert.equal(made.form["line_items[0][price_data][currency]"], "usd");
   assert.equal(made.form["payment_method_options[card][request_three_d_secure]"], "any");
   assert.equal(made.form["allowed_payment_method_types[0]"], "card");
+  assert.equal(made.form["wallet_options[link][display]"], "never");
   assert.equal(made.form.customer_email, "ana@example.com");
   assert.match(made.form.client_reference_id, /^[a-f0-9]{24}$/);
   assert.equal(made.form["payment_intent_data[metadata][account]"], made.form.client_reference_id);
