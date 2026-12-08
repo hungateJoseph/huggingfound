@@ -1018,3 +1018,15 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 .credit-ask { margin: 10px 0; }
 .credit-ask.short { background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; }
 .credit-ask p { margin: 0 0 6px; }
+/* The credit left, beside the account in the bar at the top. */
+.credit-chip { display: inline-flex; align-items: baseline; gap: 6px; font: 600 13px/1 inherit; font-family: inherit; color: var(--dark-ink); background: var(--dark-2); border: 1px solid var(--dark-line); border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.credit-chip:hover { border-color: var(--dark-ink); }
+.credit-chip-label { font: 600 10px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--dark-muted); }
+.credit-chip b { color: #6ee7a0; font-weight: 700; }
+.credit-chip.empty b { color: #f5c26b; }
+.credit-chip.paused b { color: #ff8f7a; }
+/* On a phone the bar has no room for the credit and a name both: the account shows its picture alone, and on the narrowest screens the site's mark stands without its name. */
+@media (max-width: 600px) { .credit-chip { padding: 6px 10px; } .credit-chip-label { display: none; } .top-right:has(.credit-chip:not([hidden])) { gap: 8px; } .credit-chip:not([hidden]) + .account { padding: 4px; } .credit-chip:not([hidden]) + .account > span:not(.avatar) { display: none; } }
+@media (max-width: 359px) { .top:has(.credit-chip:not([hidden])) .brand span { display: none; } }
+/* Signing in is asked for from inside other windows (a model's, Settings): it sits above them all. */
+#signin, #signup { z-index: 12; }

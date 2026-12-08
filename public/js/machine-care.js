@@ -251,6 +251,8 @@ async function replaceMachine({ diskGb: biggerDisk = null } = {}) {
 // The bar under the header: a machine is being paid for, and here is how to stop it.
 function renderRentBar(r) {
   const bar = $("#rent-bar");
+  // The credit beside the account counts down with the machine it pays for.
+  renderCreditChip();
   // A watch that rented a card, or ended, while this page was closed: told
   // once on coming back (the push notification told already, if allowed).
   if (r?.watchResult && r.watchResult.at > watchSeen() && !state.watchTold) {

@@ -85,8 +85,33 @@ function wireCreditAdd(root, prefix = "credit") {
   }
 }
 
+// The credit left, in the bar at the top beside the account, on every
+// page: for anyone who can rent with credit. It opens the credit panel in
+// Settings. While a machine runs on credit it counts down with the machine's status.
+function renderCreditChip() {
+  const chip = $("#credit-chip");
+  if (!chip) return;
+  const c = state.credit;
+  if (!c?.eligible) {
+    chip.hidden = true;
+    return;
+  }
+  const left = creditBalance();
+  const text = left < 0 ? `${money(-left)} owed` : money(left);
+  chip.hidden = false;
+  chip.className = `credit-chip${c.frozen ? " paused" : left <= 0 ? " empty" : ""}`;
+  chip.innerHTML = `<span class="credit-chip-label">Credit</span><b>${esc(text)}</b>`;
+  chip.title = c.frozen ? "Renting with credit is paused on this account" : left > 0 ? `${text} of HuggingFound credit for renting GPUs. Add more, or see where it went` : "No HuggingFound credit. Add some to rent a GPU without a RunPod account";
+  chip.setAttribute("aria-label", `HuggingFound credit: ${text}`);
+}
+$("#credit-chip")?.addEventListener("click", () => {
+  $("#settings").hidden = false;
+  $("#credit-panel")?.scrollIntoView({ block: "start" });
+});
+
 // The panel in Settings, above the keys: what there is, adding more, and where it went.
 function renderCredit() {
+  renderCreditChip();
   const box = $("#credit-panel");
   if (!box) return;
   const c = state.credit;
