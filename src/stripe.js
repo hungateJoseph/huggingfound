@@ -54,6 +54,9 @@ export function createStripe({ secretKey = "", webhookSecret = "", fetchImpl = f
     // Both secrets, or no payments: a site that could charge but not hear
     // that it had would take money and give nothing.
     configured: () => Boolean(secretKey && webhookSecret),
+    // One of Stripe's test keys: its pages take the test cards anyone can
+    // look up, and no money moves. Not a site to sell credit from.
+    sandbox: () => /^(sk|rk)_test_/.test(secretKey),
     // A payment page for so many cents of credit, for one account. `attempt`
     // makes a repeated click the same request, so one click is one page.
     // `expiresAt` (ms) closes the page: an unpaid one cannot be kept for later.

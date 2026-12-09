@@ -74,7 +74,7 @@ const RECONCILE_MS = 3600e3;
 const SETTLE_MS = 2 * 3600e3;
 const money = (usd) => `$${Number(usd).toFixed(2)}`;
 
-export function createManaged({ ledger, file, keys = {}, policy: given = {}, now = Date.now, fetchImpl = fetch, runpodBase = "https://api.runpod.io/v2", vastBase = "https://console.vast.ai/api/v0", notify = () => {}, log = (text) => console.error(text), contact = "", fingerprint = () => "" }) {
+export function createManaged({ ledger, file, keys = {}, policy: given = {}, now = Date.now, fetchImpl = fetch, runpodBase = "https://api.runpod.io/v2", vastBase = "https://console.vast.ai/api/v0", notify = () => {}, log = (text) => console.error(text), contact = "", fingerprint = () => "", accepts = () => true }) {
   const policy = { ...POLICY, ...given, budget: { runpod: { ...POLICY.budget.runpod, ...(given.budget?.runpod ?? {}) }, vast: { ...POLICY.budget.vast, ...(given.budget?.vast ?? {}) } } };
   const help = contact ? ` Write to ${contact}.` : "";
 
@@ -611,6 +611,11 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
     if (!session || session.mode !== "payment" || session.payment_status !== "paid" || session.metadata?.kind !== "credit") return null;
     const account = String(session.client_reference_id || session.metadata?.account || "");
     if (!ledger.validId(account)) return null;
+    // Paid on one of Stripe's test pages, where no money moves: credit only where the site says so (server.js).
+    if (!accepts(session, account)) {
+      log(`Stripe session ${session.id} is not a payment this site takes: not credited.`);
+      return null;
+    }
     if (String(session.currency ?? "").toLowerCase() !== "usd") {
       log(`Stripe session ${session.id} was paid in ${session.currency}, not dollars: not credited.`);
       return null;

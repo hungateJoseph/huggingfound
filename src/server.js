@@ -126,6 +126,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         ...(vastBase ? { vastBase } : {}),
         ...(credit.now ? { now: credit.now } : {}),
         contact: creditContact,
+        // With a test key only the owner's payments are credit; with a live one, none made on a test page.
+        accepts: (session, account) => (stripe.sandbox() ? isOwner(accounts.get(account)) : session.livemode !== false && !String(session.id ?? "").startsWith("cs_test_")),
         // Told through the browser's push service, as a watch that rented is.
         notify: (account, message) => push.send(accounts.settings(account).RUNPOD_PUSH, message).catch(() => {}),
       })
@@ -261,7 +263,13 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   // whose address is on the admin list and was verified by Google. A copy on
   // someone's own computer opens them only with HUGGINGFOUND_ADULT=1.
   const admins = new Set(adminEmails);
-  const isAdmin = (ctx) => Boolean(ctx.user && !ctx.user.guest && ctx.user.verified && admins.has(String(ctx.user.email ?? "").toLowerCase()));
+  const isOwner = (user) => Boolean(user && !user.guest && user.verified && admins.has(String(user.email ?? "").toLowerCase()));
+  const isAdmin = (ctx) => isOwner(ctx.user);
+  // Paying in. While the site holds one of Stripe's test keys, whose test
+  // cards anyone can look up, it is open to the owner alone, to try it out:
+  // credit rents real machines, and a test card pays nothing for them.
+  const paysIn = (ctx) => stripe.configured() && (!stripe.sandbox() || isAdmin(ctx));
+  const payments = (ctx) => ({ payments: paysIn(ctx), ...(paysIn(ctx) && stripe.sandbox() ? { sandbox: true } : {}) });
   const adultAccess = (ctx) => (hosted ? isAdmin(ctx) : adult);
   const visible = (m, ctx) => (!m.adult || adultAccess(ctx)) && (kindOf(m) !== "video" || fullAccess(ctx));
   const VISITOR_ONLY = "Video models and LoRAs open once you sign in, or enter an Anthropic API key as a guest.";
@@ -509,7 +517,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         runpodKey: saved.RUNPOD_API_KEY ? mask(saved.RUNPOD_API_KEY) : "",
         vastKey: saved.VAST_API_KEY ? mask(saved.VAST_API_KEY) : "",
         // Renting on credit, when the site offers it: what this person has and may do.
-        credit: managed ? { ...managed.summary(ctx.user), payments: stripe.configured(), contact: creditContact } : null,
+        credit: managed ? { ...managed.summary(ctx.user), ...payments(ctx), contact: creditContact } : null,
         civitaiToken: saved.CIVITAI_TOKEN ? mask(saved.CIVITAI_TOKEN) : "",
         registryAuth: saved.RUNPOD_REGISTRY_AUTH || "",
         rental: ctx.rental ? ctx.rental.cached() : hosted ? null : { rented: false },
@@ -1025,15 +1033,15 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       try {
         if (req.method === "GET" && action === "") {
           const summary = managed.summary(ctx.user);
-          if (!summary.eligible) return send(res, 200, { ...summary, payments: stripe.configured(), contact: creditContact });
+          if (!summary.eligible) return send(res, 200, { ...summary, ...payments(ctx), contact: creditContact });
           // Money in and out line by line; machine time by day.
           const lines = ledger.history(ctx.user.id, 2000);
-          return send(res, 200, { ...summary, payments: stripe.configured(), contact: creditContact, lines: lines.filter((e) => e.kind !== "usage").slice(0, 30).map(line), days: ledger.usageByDay(ctx.user.id, 14) });
+          return send(res, 200, { ...summary, ...payments(ctx), contact: creditContact, lines: lines.filter((e) => e.kind !== "usage").slice(0, 30).map(line), days: ledger.usageByDay(ctx.user.id, 14) });
         }
         // A page at Stripe to pay on. The amount and the account are
         // checked here; the card is seen only by Stripe.
         if (req.method === "POST" && action === "checkout") {
-          if (!stripe.configured()) return send(res, 503, { error: "Payments are not set up on this site yet." });
+          if (!paysIn(ctx)) return send(res, 503, { error: "Payments are not set up on this site yet." });
           const body = await json(req);
           const cents = Math.round(Number(body.amount) * 100);
           if (checkingOut.has(ctx.user?.id)) return send(res, 429, { error: "A payment page is being opened already." });

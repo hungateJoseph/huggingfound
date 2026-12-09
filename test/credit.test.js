@@ -497,14 +497,16 @@ before(async () => {
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       res.setHeader("Content-Type", "application/json");
-      if (req.headers.authorization !== "Bearer sk_test_site") return res.writeHead(401).end(JSON.stringify({ error: { message: "bad key" } }));
+      // A live key and a test key, as Stripe has: each makes its own kind of session.
+      const live = req.headers.authorization === "Bearer sk_live_site";
+      if (!live && req.headers.authorization !== "Bearer sk_test_site") return res.writeHead(401).end(JSON.stringify({ error: { message: "bad key" } }));
       if (req.method === "POST" && req.url === "/v1/checkout/sessions") {
         const form = Object.fromEntries(new URLSearchParams(body));
         // As Stripe does since its 2026-09-30 version.
         if ("payment_method_types[0]" in form) return res.writeHead(400).end(JSON.stringify({ error: { message: "The `payment_method_types` parameter is no longer supported when creating a Checkout Session." } }));
-        const id = `cs_test_${String(stripeState.created.length + 1).padStart(12, "0")}`;
+        const id = `cs_${live ? "live" : "test"}_${String(stripeState.created.length + 1).padStart(12, "0")}`;
         stripeState.created.push({ id, form, idempotency: req.headers["idempotency-key"] ?? "" });
-        stripeState.sessions[id] = { id, mode: "payment", payment_status: "unpaid", currency: "usd", amount_subtotal: Number(form["line_items[0][price_data][unit_amount]"]), client_reference_id: form.client_reference_id, metadata: { kind: form["metadata[kind]"], account: form["metadata[account]"] }, payment_intent: `pi_${id}` };
+        stripeState.sessions[id] = { id, livemode: live, mode: "payment", payment_status: "unpaid", currency: "usd", amount_subtotal: Number(form["line_items[0][price_data][unit_amount]"]), client_reference_id: form.client_reference_id, metadata: { kind: form["metadata[kind]"], account: form["metadata[account]"] }, payment_intent: `pi_${id}` };
         return res.end(JSON.stringify({ id, url: `https://checkout.stripe.test/pay/${id}` }));
       }
       const m = /^\/v1\/checkout\/sessions\/(cs_\w+)$/.exec(req.url);
@@ -520,7 +522,7 @@ before(async () => {
   ollama = await startStubOllama();
   agent = await startStubAgent();
   agent.state.token = () => Object.values(runpod.state.pods).map((p) => p.env?.HF_AGENT_TOKEN).filter(Boolean);
-  server = createServer({ envFile: path.join(home, ".env"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: hub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(home, "accounts"), accountsSecret: "test-accounts-secret-0123456789", googleClientId: CLIENT, googleJwks: `http://127.0.0.1:${jwks.address().port}/certs`, runpodBase: runpod.base, runpodProxy: () => ollama.url, runpodAgent: () => agent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, siteOrigin: "https://huggingfound.test", adminEmails: ["owner@example.com"], credit: { runpodKey: SITE_KEY, stripeKey: "sk_test_site", stripeWebhookSecret: WHSEC, stripeBase: `http://127.0.0.1:${stripeStub.address().port}`, dir: path.join(home, "credit"), contact: "help@huggingfound.test" } });
+  server = createServer({ envFile: path.join(home, ".env"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: hub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(home, "accounts"), accountsSecret: "test-accounts-secret-0123456789", googleClientId: CLIENT, googleJwks: `http://127.0.0.1:${jwks.address().port}/certs`, runpodBase: runpod.base, runpodProxy: () => ollama.url, runpodAgent: () => agent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, siteOrigin: "https://huggingfound.test", adminEmails: ["owner@example.com"], credit: { runpodKey: SITE_KEY, stripeKey: "sk_live_site", stripeWebhookSecret: WHSEC, stripeBase: `http://127.0.0.1:${stripeStub.address().port}`, dir: path.join(home, "credit"), contact: "help@huggingfound.test" } });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -590,7 +592,7 @@ test("credit is bought on a page at Stripe: an allowed amount, the terms agreed 
   const res = await post("/api/credit/checkout", { amount: 10, agree: true, attempt: "click-0001" }, ana);
   assert.equal(res.status, 200);
   const { url } = await res.json();
-  assert.match(url, /^https:\/\/checkout\.stripe\.test\/pay\/cs_test_/);
+  assert.match(url, /^https:\/\/checkout\.stripe\.test\/pay\/cs_live_/);
   const made = stripeState.created.at(-1);
   assert.equal(made.form.mode, "payment");
   assert.equal(made.form["line_items[0][price_data][unit_amount]"], "1000");
@@ -800,4 +802,57 @@ test("a site without a key of its own rents on nobody's credit", async () => {
   assert.equal((await fetch(`${at}/api/credit`)).status, 404);
   assert.equal((await fetch(`${at}/api/stripe/webhook`, { method: "POST", body: "{}" })).status, 404);
   plain.close();
+});
+
+test("with one of Stripe's test keys, whose cards anyone can look up, paying in is the owner's alone; with a live key a payment made on a test page is not credit", async () => {
+  const trial = createServer({ envFile: path.join(home, ".env3"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: hub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(home, "accounts3"), accountsSecret: "test-accounts-secret-0123456789", googleClientId: CLIENT, googleJwks: `http://127.0.0.1:${jwks.address().port}/certs`, runpodBase: runpod.base, runpodStatusTtl: 0, idleWatch: false, siteOrigin: "https://huggingfound.test", adminEmails: ["owner@example.com"], credit: { runpodKey: SITE_KEY, stripeKey: "sk_test_site", stripeWebhookSecret: WHSEC, stripeBase: `http://127.0.0.1:${stripeStub.address().port}`, dir: path.join(home, "credit3") } });
+  await new Promise((resolve) => trial.listen(0, "127.0.0.1", resolve));
+  try {
+    const at = `http://127.0.0.1:${trial.address().port}`;
+    const ask = (p, body, cookie = "") => fetch(at + p, { method: body ? "POST" : "GET", headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const enter = async (email) => cookieOf(await ask("/api/auth/google", { credential: idToken(email) }));
+    const told = (event) => {
+      const raw = JSON.stringify(event);
+      return fetch(`${at}/api/stripe/webhook`, { method: "POST", headers: { "Content-Type": "application/json", "Stripe-Signature": signWebhook(raw, WHSEC) }, body: raw });
+    };
+    const paid = (id, account) => ({ id, livemode: false, mode: "payment", payment_status: "paid", currency: "usd", amount_subtotal: 1000, client_reference_id: account, metadata: { kind: "credit", account }, payment_intent: `pi_${id}` });
+    // Anyone else: credit is here, paying for it is not, and no page is made at Stripe.
+    const hal = await enter("hal@example.com");
+    const his = (await (await ask("/api/state", null, hal)).json()).credit;
+    assert.equal(his.eligible, true);
+    assert.equal(his.payments, false);
+    assert.equal(his.sandbox, undefined);
+    const pages = stripeState.created.length;
+    assert.equal((await ask("/api/credit/checkout", { amount: 10, agree: true }, hal)).status, 503);
+    assert.equal(stripeState.created.length, pages);
+    // A page he had open from before, paid with a test card: Stripe's word comes, and it is not credit.
+    const halId = trial.accounts.findId("hal@example.com");
+    assert.equal((await told({ type: "checkout.session.completed", data: { object: paid("cs_test_before", halId) } })).status, 200);
+    stripeState.sessions.cs_test_before = paid("cs_test_before", halId);
+    await ask("/api/credit/confirm", { session: "cs_test_before" }, hal);
+    assert.equal((await (await ask("/api/credit", null, hal)).json()).balance, 0);
+    // The owner tries the whole of it, and is told it is test mode.
+    const owner = await enter("owner@example.com");
+    const theirs = (await (await ask("/api/state", null, owner)).json()).credit;
+    assert.equal(theirs.payments, true);
+    assert.equal(theirs.sandbox, true);
+    const res = await ask("/api/credit/checkout", { amount: 10, agree: true }, owner);
+    assert.equal(res.status, 200);
+    assert.match((await res.json()).url, /cs_test_/);
+    const session = stripeState.sessions[stripeState.created.at(-1).id];
+    session.payment_status = "paid";
+    assert.equal((await told({ type: "checkout.session.completed", data: { object: session } })).status, 200);
+    assert.equal((await (await ask("/api/credit", null, owner)).json()).balance, 10);
+    // The site with a live key: Stripe's word of a test payment, were it ever to come, adds nothing.
+    const ivy = await signIn("ivy@example.com");
+    const ivyId = server.accounts.findId("ivy@example.com");
+    assert.equal((await json("/api/state", ivy)).credit.sandbox, undefined);
+    assert.equal((await hook({ type: "checkout.session.completed", data: { object: paid("cs_test_stray", ivyId) } })).status, 200);
+    assert.equal((await hook({ type: "checkout.session.completed", data: { object: { ...paid("cs_live_odd", ivyId), livemode: false } } })).status, 200);
+    assert.equal((await json("/api/credit", ivy)).balance, 0);
+    assert.equal((await hook({ type: "checkout.session.completed", data: { object: { ...paid("cs_live_real", ivyId), livemode: true } } })).status, 200);
+    assert.equal((await json("/api/credit", ivy)).balance, 10);
+  } finally {
+    trial.close();
+  }
 });

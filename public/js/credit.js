@@ -50,7 +50,7 @@ function creditAddHtml(prefix = "credit") {
   return `<div class="credit-add">
     <div class="actions">${all.map((a) => `<button class="${a === all[0] ? "primary" : "ghost"}" data-credit-add="${a}" ${c.amounts.includes(a) ? "" : `disabled title="Past what this account can add today, or hold at once"`}>Add ${money(a)}</button>`).join("")}</div>
     <label class="check"><input type="checkbox" id="${prefix}-agree" ${agreed ? "checked" : ""}> <span>I agree to the <a href="/credit.html" target="_blank" rel="noopener">credit terms</a>: credit is used as a machine runs and for its disk while stopped, and is for renting GPUs here only.</span></label>
-    <p class="muted small" data-credit-note>Paid on a page at Stripe; this site never sees the card.</p>
+    <p class="muted small" data-credit-note>${c.sandbox ? "Stripe is in test mode: paying in is open to you alone, with Stripe's test cards, and no money moves." : "Paid on a page at Stripe; this site never sees the card."}</p>
   </div>`;
 }
 function wireCreditAdd(root, prefix = "credit") {

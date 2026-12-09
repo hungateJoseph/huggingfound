@@ -209,6 +209,11 @@ these machines. Until that is known, keep the float small.
    - Do it in test mode first (`sk_test_...`): pay with card
      `4242 4242 4242 4242`, see the credit arrive, rent, and let it run
      out. Then swap in the live key and the live endpoint's secret.
+     While the key is a test one, paying in is open only to an address
+     in `ADMIN_EMAILS`, signed in with Google: the test cards are
+     public, and credit rents real machines. Everyone else is told
+     payments are not switched on yet. With the live key in, a payment
+     made on a test page is not credited.
 3. `HF_CREDIT_CONTACT`: the address people write to for a refund. It is
    shown beside their credit and in the message on a frozen account.
 4. Read `public/credit.html` (the terms a visitor agrees to before paying)
