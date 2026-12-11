@@ -1,4 +1,4 @@
-// HuggingFound's page, part 8 of 21: the chat box: effort, thinking, replies and hand-offs to Claude.
+// HuggingFound's page: the chat box: effort, thinking, replies and hand-offs to Claude.
 
 // ---- effort ---------------------------------------------------------------
 // Every model can be asked to work harder or faster. For a chat model,

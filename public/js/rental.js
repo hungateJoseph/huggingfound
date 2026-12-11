@@ -1,4 +1,4 @@
-// HuggingFound's page, part 15 of 21: a GPU rented by the hour: starting it, watching for a free one, the panel.
+// HuggingFound's page: a GPU rented by the hour: starting it, watching for a free one, the panel.
 
 // ---- a GPU rented by the hour ----------------------------------------------
 

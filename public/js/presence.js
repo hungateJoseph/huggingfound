@@ -1,4 +1,4 @@
-// HuggingFound's page, part 20 of 21: the still-there check, and the poll of the rented machine.
+// HuggingFound's page: the still-there check, and the poll of the rented machine.
 
 // ---- the still-there check ---------------------------------------------------------
 // A machine costs money whether or not anyone is at the page. After some

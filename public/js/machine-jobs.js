@@ -1,4 +1,4 @@
-// HuggingFound's page, part 11 of 21: pictures and clips made on the rented machine, and what it reports back.
+// HuggingFound's page: pictures and clips made on the rented machine, and what it reports back.
 
 // Whether a download on the rented machine stops it when done: yes unless
 // unticked once, which is remembered.

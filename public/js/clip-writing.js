@@ -1,4 +1,4 @@
-// HuggingFound's page, part 17 of 21: Claude writing and revising the words for pictures, clips and scenes.
+// HuggingFound's page: Claude writing and revising the words for pictures, clips and scenes.
 
 // Text from Claude through the site, with the person's own key: the whole
 // answer, or a reason why there is none (the site refused, Claude

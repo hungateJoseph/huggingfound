@@ -1,4 +1,4 @@
-// HuggingFound's page, part 1 of 21: the page's state, its calls to the server, and the scanned and browsed lists.
+// HuggingFound's page: the page's state, its calls to the server, and the scanned and browsed lists.
 // The parts are plain scripts that share one scope; index.html loads them in
 // order, and each may use what the parts before it declare.
 

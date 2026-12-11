@@ -1,4 +1,4 @@
-// HuggingFound's page, part 21 of 21: the remaining keys in Settings, then the page starts.
+// HuggingFound's page: the remaining keys in Settings, then the page starts.
 
 async function renderImageServerStatus() {
   const el = $("#image-server-status");

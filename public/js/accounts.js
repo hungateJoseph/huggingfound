@@ -1,4 +1,4 @@
-// HuggingFound's page, part 14 of 21: accounts on the hosted site.
+// HuggingFound's page: accounts on the hosted site.
 
 // ---- accounts on the hosted site -----------------------------------------------
 // Signing in keeps the person's keys and their rented machine with an

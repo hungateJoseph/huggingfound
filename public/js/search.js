@@ -1,4 +1,4 @@
-// HuggingFound's page, part 2 of 21: the search box and what is attached to it, the results, the front page and its demo.
+// HuggingFound's page: the search box and what is attached to it, the results, the front page and its demo.
 
 // ---- files that go with a search ------------------------------------------------
 // A photo, a clip, a recording or code can be attached to the search, by

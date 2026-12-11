@@ -1,4 +1,4 @@
-// HuggingFound's page, part 12 of 21: LoRAs and fine-tunes for a video model.
+// HuggingFound's page: LoRAs and fine-tunes for a video model.
 
 // ---- LoRAs and fine-tunes for a video model -----------------------------
 // Optional, per model: LoRAs found on Hugging Face and Civitai for the

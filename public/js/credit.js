@@ -1,4 +1,4 @@
-// HuggingFound's page, part 22 of 22: credit: paying the site for a rented GPU, in place of a RunPod or Vast.ai account.
+// HuggingFound's page: credit: paying the site for a rented GPU, in place of a RunPod or Vast.ai account.
 
 // ---- renting on credit ------------------------------------------------------
 // On the hosted site a signed-in person can pay HuggingFound and have it

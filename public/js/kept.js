@@ -1,4 +1,4 @@
-// HuggingFound's page, part 16 of 21: a clip's time guessed and learned, and keeping what was made.
+// HuggingFound's page: a clip's time guessed and learned, and keeping what was made.
 
 // ---- guessing a clip's time, and learning from the clips made ------------------
 // The machine makes at most this many frames in one clip.

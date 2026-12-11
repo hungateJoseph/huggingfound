@@ -1,4 +1,4 @@
-// HuggingFound's page, part 18 of 21: what a reply keeps, stopping after a job, the spend, replacing a machine.
+// HuggingFound's page: what a reply keeps, stopping after a job, the spend, replacing a machine.
 
 function keepFromWords(s) {
   if (/\b(completely|entirely|totally|instead|different|redo|start over|from scratch|new scene|another|nothing like)\b/i.test(s)) return 35;

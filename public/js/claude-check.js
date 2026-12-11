@@ -1,4 +1,4 @@
-// HuggingFound's page, part 6 of 21: asking Claude to check an answer or a picture.
+// HuggingFound's page: asking Claude to check an answer or a picture.
 
 // ---- Claude's check ---------------------------------------------------------
 // Small open models make mistakes a stronger model catches. A click sends

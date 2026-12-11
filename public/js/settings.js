@@ -1,4 +1,4 @@
-// HuggingFound's page, part 13 of 21: hiding models, and the Settings window.
+// HuggingFound's page: hiding models, and the Settings window.
 
 // ---- hiding models ------------------------------------------------------------
 // A model that turned out no good can be hidden from search and Browse.

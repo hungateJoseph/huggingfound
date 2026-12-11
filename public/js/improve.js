@@ -1,4 +1,4 @@
-// HuggingFound's page, part 9 of 21: improving an answer or a picture, and how replies are drawn.
+// HuggingFound's page: improving an answer or a picture, and how replies are drawn.
 
 // ---- improving an output ------------------------------------------------------
 // An answer or a picture can be handed on with a request for a change: to

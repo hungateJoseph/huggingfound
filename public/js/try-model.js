@@ -1,4 +1,4 @@
-// HuggingFound's page, part 5 of 21: the try box, and the models already on this computer.
+// HuggingFound's page: the try box, and the models already on this computer.
 
 // ---- trying the model -----------------------------------------------------
 

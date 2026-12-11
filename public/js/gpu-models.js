@@ -1,4 +1,4 @@
-// HuggingFound's page, part 19 of 21: the models on the rented machine.
+// HuggingFound's page: the models on the rented machine.
 
 // ---- the models on the rented machine --------------------------------------------
 // One place, reachable from the bar on every view, that lists everything the

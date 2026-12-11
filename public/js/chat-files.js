@@ -1,4 +1,4 @@
-// HuggingFound's page, part 7 of 21: files and folders attached to a chat message.
+// HuggingFound's page: files and folders attached to a chat message.
 
 // ---- files for a chat model ------------------------------------------------
 // Code or text files go with a message, each under its name in a fenced

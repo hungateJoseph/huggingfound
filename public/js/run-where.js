@@ -1,4 +1,4 @@
-// HuggingFound's page, part 4 of 21: where a chat model runs: this computer, a chat server or a rented GPU.
+// HuggingFound's page: where a chat model runs: this computer, a chat server or a rented GPU.
 
 // ---- where a chat model runs -------------------------------------------------
 

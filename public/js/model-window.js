@@ -1,4 +1,4 @@
-// HuggingFound's page, part 3 of 21: a model's window: what the model makes, its fit and its steps.
+// HuggingFound's page: a model's window: what the model makes, its fit and its steps.
 
 // ---- what a model makes --------------------------------------------------------
 // Every card says what comes out of the model, so a search for pictures is
