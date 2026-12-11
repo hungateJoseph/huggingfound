@@ -165,7 +165,9 @@ async function finishResult(win, req, job, openedFor, say) {
   const madeBy = addon ? `${t.repo.split("/").pop()} on ${repo.split("/").pop()}` : t.file;
   // The seed the machine used, so a reply can keep to it; a machine from
   // before seeds were passed along says nothing, and that is remembered.
-  const entry = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, model: t.repo, kind, prompt: item.prompt, negative: item.negative, madeAt: Date.now(), bytes: blob.size, blob, took: job.took ?? null, settings: item.settings, madeBy, seed: job.seed ?? item.seed ?? null, seedKept: job.seed != null, q: item.q ?? null, quality: item.quality ?? null, level: item.level ?? null, expanded: item.expanded ?? null, expandedEdited: Boolean(item.expandedEdited), replyTo: item.replyTo ?? null, continues: item.continues ?? null, piece: item.piece ?? null, last: job.lastFrame ?? null, jobId: job.id ?? null, shots: item.shots?.length ? item.shots : null, shotsEdited: Boolean(item.shotsEdited), fix: item.fix ?? null, startPicture: (item.startFile || item.startInit) && typeof args?.init === "string" ? args.init : null, refs: item.refFiles?.length ?? 0, clip: item.clipFile?.name ?? item.clipName ?? null, region: item.region || null, loras: item.shotLoras ?? null };
+  // What it was made with, and the words as they went: a rating given later counts for each.
+  const made = req.made ?? madeWith(t, args);
+  const entry = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, model: t.repo, made, sent: args?.prompt ?? null, kind, prompt: item.prompt, negative: item.negative, madeAt: Date.now(), bytes: blob.size, blob, took: job.took ?? null, settings: item.settings, madeBy, seed: job.seed ?? item.seed ?? null, seedKept: job.seed != null, q: item.q ?? null, quality: item.quality ?? null, level: item.level ?? null, expanded: item.expanded ?? null, expandedEdited: Boolean(item.expandedEdited), replyTo: item.replyTo ?? null, continues: item.continues ?? null, piece: item.piece ?? null, last: job.lastFrame ?? null, jobId: job.id ?? null, shots: item.shots?.length ? item.shots : null, shotsEdited: Boolean(item.shotsEdited), fix: item.fix ?? null, startPicture: (item.startFile || item.startInit) && typeof args?.init === "string" ? args.init : null, refs: item.refFiles?.length ?? 0, clip: item.clipFile?.name ?? item.clipName ?? null, region: item.region || null, loras: item.shotLoras ?? null };
   await keepResult(entry);
   rec.shown.add(entry.id);
   // The pictures kept for a queued request are not needed once it is made.
@@ -204,6 +206,7 @@ async function finishResult(win, req, job, openedFor, say) {
   const followed = ref ? out.querySelector(`[data-entry="${CSS.escape(ref)}"]`) : null;
   if (followed) followed.after(card);
   addReply(card, entry, reply);
+  addRating(card, entry);
   renderKept(b, t.repo, rec.shown, reply);
   return entry;
 }
@@ -298,7 +301,7 @@ async function runPieces(win, item, openedFor, say) {
   job.took = null;
   const total = entries.reduce((a, e) => a + (e.q?.frames ?? 0), 0) / spec.fps;
   const joinedSettings = fix ? `${total.toFixed(1)} s ${fix.scene ? `as a scene of ${entries.length} shots` : `in ${entries.length} pieces`}, ${item.each ?? ""}`.replace(/, $/, "") : shots ? `${total.toFixed(1)} s as a scene of ${entries.length} shots, ${item.each ?? ""}`.replace(/, $/, "") : `${total.toFixed(1)} s in ${entries.length} pieces, ${item.each ?? ""}`.replace(/, $/, "");
-  await finishResult(win, { item: { ...item, settings: joinedSettings, piece: { group, joined: entries.length }, estimate: null, after: entries.at(-1).id, replyTo: fix ? item.replyTo : null, continues: null, expanded: item.expanded ?? null, shots: fix && !fix.scene ? null : item.shots, shotsEdited: fix ? true : item.shotsEdited }, args: null }, job, openedFor, say);
+  await finishResult(win, { item: { ...item, settings: joinedSettings, piece: { group, joined: entries.length }, estimate: null, after: entries.at(-1).id, replyTo: fix ? item.replyTo : null, continues: null, expanded: item.expanded ?? null, shots: fix && !fix.scene ? null : item.shots, shotsEdited: fix ? true : item.shotsEdited }, args: null, made: madeWithAll(t, entries) }, job, openedFor, say);
 }
 
 // Runs requests: one from the Generate button, several from the queue,
@@ -352,6 +355,8 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
       if (result.status === "done" && result.result && out) {
         out.innerHTML = "";
         showPicture(out, { file: result.result, prompt: item.prompt, negative: item.negative, model: t.repo, madeBy: t.file, chain: [] });
+        // Made by the app on this computer: saved in its folder, and rated like any other.
+        addRating(out.lastElementChild, { id: `local-${result.result}`, model: t.repo, kind: "image", prompt: item.prompt, madeAt: Date.now(), quality: item.quality ?? null, settings: item.settings ?? null });
       }
       return;
     }

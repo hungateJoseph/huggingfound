@@ -441,6 +441,7 @@ function wireLoras(box, t, onChange = () => {}) {
       ${civitaiNote()}`;
     out.querySelectorAll(".lora-pick").forEach((btn) => btn.addEventListener("click", () => pickFile(items.find((i) => i.id === btn.closest(".lora-hit").dataset.id), btn)));
     out.querySelectorAll(".lora-recipe").forEach((btn) => btn.addEventListener("click", () => showRecipe(items.find((i) => i.id === btn.closest(".lora-hit").dataset.id), btn)));
+    markRated(out);
   }
   function hitCard(i, note = "") {
     const have = new Set(Object.values(book().items).map((x) => x.repo));

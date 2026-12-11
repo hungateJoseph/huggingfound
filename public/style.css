@@ -722,6 +722,30 @@ body[data-hosted="1"] .site-foot .hosted-only { display: inline; }
 .clip-kind { flex-direction: column; align-items: flex-start; gap: 6px; }
 .queue li { margin: 3px 0; }
 .queue li button { font-size: 12px; padding: 1px 8px; margin-left: 6px; }
+/* A number and a note for a result, and the mark a rated model's card carries. */
+.rate-wrap { margin-top: 6px; display: grid; gap: 6px; justify-items: start; }
+.rate-wrap > button { font-size: 13px; padding: 4px 10px; }
+.rate-wrap .link, .rated-panel .link { border: 0; background: transparent; padding: 0; font: inherit; color: var(--accent-ink); cursor: pointer; text-decoration: underline; }
+.rate-said { margin: 0; }
+.rate { display: grid; gap: 8px; width: 100%; }
+.rate-numbers { display: flex; flex-wrap: wrap; gap: 4px; }
+.rate-n { min-width: 32px; height: 32px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rate-n[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); font-weight: 600; }
+.rate-note { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.rate p { margin: 0; }
+.model.rated { position: relative; }
+.model.rated > .name { padding-right: 32px; }
+.rated-mark { width: 24px; height: 24px; padding: 0; border: 1px solid var(--accent-ink); border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font: inherit; font-size: 14px; font-weight: 700; line-height: 1; cursor: pointer; }
+.model > .rated-mark { position: absolute; top: 12px; right: 12px; }
+.rated-mark[aria-expanded="true"] { background: var(--accent-ink); color: var(--surface); }
+.rated-panel { flex-basis: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 12px; cursor: default; text-align: left; }
+.rated-panel p { margin: 0; }
+.rated-item { display: grid; gap: 3px; }
+.rated-n { font-size: 18px; }
+.rated-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rated-prompt summary { cursor: pointer; color: var(--accent-ink); }
+.rated-prompt pre { margin: 6px 0; padding: 8px 10px; background: var(--bg); border-radius: 6px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+.rated-prompt .tools-row button.ghost { font-size: 13px; padding: 4px 10px; }
 .reply-wrap { margin-top: 6px; display: grid; gap: 6px; justify-items: start; }
 .reply-wrap > button { font-size: 13px; padding: 4px 10px; }
 .reply { display: grid; gap: 6px; width: 100%; }

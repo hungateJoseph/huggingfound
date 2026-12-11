@@ -2684,6 +2684,75 @@ await step("hosted: a video model's LoRAs are found on Hugging Face, added to th
   rentedAgent.state.files = rentedAgent.state.files.filter((f) => f !== WAN_HERE);
 });
 
+await step("hosted: a clip is given a number and a note, kept in the browser with its exact words, and the model and the LoRA that made it carry a mark that opens the rating", async () => {
+  const WAN = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
+  const LORA = "motionlab/Wan-TI2V-Motion-LoRA";
+  const WAN_HERE = { repo: WAN, file: "model_index.json", gb: 20.4, engine: "diffusers" };
+  rentedAgent.state.files.push(WAN_HERE);
+  await visitor.evaluate((id) => openModel(id), WAN);
+  // The clip made with the LoRA ticked, among those kept under the model.
+  const card = visitor.locator("#kept .image-card", { has: visitor.locator('video[title="a kite over a field"]') }).first();
+  await card.locator(".rate-go").click();
+  assert.equal(await card.locator(".rate-save").isDisabled(), true, "no number picked yet");
+  await card.locator('.rate-n[data-n="8"]').click();
+  const note = "the kite holds its shape; <b>the string</b> flickers";
+  await card.locator(".rate-note").fill(note);
+  const asked = [];
+  const watch = (r) => asked.push(r.url());
+  visitor.on("request", watch);
+  await card.locator(".rate-save").click();
+  assert.equal(await card.locator(".rate-said").innerText(), `You gave this 8 out of 10: ${note} Change Remove`);
+  const kept = await visitor.evaluate(() => [...ratings.values()]);
+  assert.equal(kept.length, 1);
+  assert.deepEqual([kept[0].rating, kept[0].comment, kept[0].kind, kept[0].model, kept[0].prompt], [8, note, "video", WAN, "a kite over a field"]);
+  assert.deepEqual(kept[0].loras, [{ id: LORA, file: "wan_motion_v1.safetensors", name: "Wan-TI2V-Motion-LoRA", kind: "lora", scale: 0.7 }]);
+  assert.equal(kept[0].sent, null, "the words went to the model as typed, so they are kept once");
+  await visitor.click("#close-modal");
+  // A search that brings the model up shows the mark; it opens the rating and not the model.
+  const findIt = async () => {
+    await visitor.fill("#trait", "video clips");
+    await visitor.press("#trait", "Enter");
+    await visitor.waitForSelector(`#found .model[data-id="${WAN}"] .rated-mark`);
+  };
+  await findIt();
+  const found = visitor.locator(`#found .model[data-id="${WAN}"]`);
+  assert.equal(await visitor.locator("#found .rated-mark").count(), 1, "only the model that was rated");
+  assert.equal(await found.locator(".rated-mark").getAttribute("title"), "You rated 1 result made with this");
+  await found.locator(".rated-mark").click();
+  assert.equal(await visitor.locator("#modal").isHidden(), true);
+  const panel = await found.locator(".rated-panel").innerText();
+  assert.match(panel, /You rated 1 result made with this\./);
+  assert.match(panel, /8 out of 10 for a clip made on \d+ \w+ \d{4}|8 out of 10 for a clip made on \w+ \d+, \d{4}/);
+  assert.match(panel, /Counts for Wan2\.2-TI2V-5B-Diffusers and the LoRA Wan-TI2V-Motion-LoRA at 0\.7\./);
+  assert.match(panel, /Effort: (low|medium|high|ultra) \(\d/);
+  assert.ok(panel.includes(note), "the note as it was typed, not as markup");
+  assert.equal(await found.locator(".rated-words").isVisible(), false, "the words wait folded away");
+  await found.locator(".rated-prompt summary").click();
+  assert.equal(await found.locator(".rated-words").innerText(), "a kite over a field");
+  assert.equal(await found.locator(".rated-sent").count(), 0);
+  assert.equal(await visitor.locator("#modal").isHidden(), true, "a click inside the ratings is not a click on the card");
+  // It is the browser's to keep: the site was asked for nothing, and a reload still has it.
+  assert.deepEqual(asked.filter((u) => /\/api\/(?!find|search|state|rent|runs|credit)/.test(u)), []);
+  visitor.off("request", watch);
+  await visitor.reload();
+  await visitor.waitForSelector("#trait");
+  await findIt();
+  // The LoRA carries it too, where LoRAs are listed for the model.
+  await visitor.evaluate((id) => openModel(id), WAN);
+  await visitor.click("#loras summary");
+  await visitor.click("#lora-look");
+  const hit = visitor.locator(`.lora-hit[data-id="${LORA}"]`);
+  await hit.locator(".rated-mark").click();
+  assert.match(await hit.locator(".rated-panel").innerText(), /Counts for Wan2\.2-TI2V-5B-Diffusers and the LoRA Wan-TI2V-Motion-LoRA at 0\.7\./);
+  // Removed, the marks go.
+  await hit.locator(".rated-prompt summary").click();
+  await hit.locator(".rated-remove").click();
+  assert.equal(await visitor.locator(".rated-mark").count(), 0);
+  assert.equal(await visitor.evaluate(() => ratings.size), 0);
+  await visitor.click("#close-modal");
+  rentedAgent.state.files = rentedAgent.state.files.filter((f) => f !== WAN_HERE);
+});
+
 await step("hosted: deleting the account deletes the machine and signs out", async () => {
   await visitor.keyboard.press("Escape");
   const podId = (await (await visitor.request.get(`${hostedBase}/api/rent`)).json()).id;

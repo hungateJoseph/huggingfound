@@ -71,6 +71,7 @@ async function renderKept(box, repo, shownIds = new Set(), onReply = null) {
       renderKept(box, repo, shownIds, onReply);
     });
     addReply(card, e, onReply);
+    addRating(card, e);
     return card;
   };
   for (const e of recent) el.appendChild(card(e));
