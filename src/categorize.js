@@ -21,6 +21,23 @@ const CODE_RE = /\b(code|coder|codellama|starcoder|deepseek-coder|codegemma|code
 const MATH_RE = /\b(math|mathstral|numina|deepseek-math|qwen-math|r1|reasoning|reason|think|o1)\b/i;
 const CHAT_RE = /\b(instruct|chat|assistant|it|conversational)\b/i;
 const NSFW_RE = /\b(uncensored|abliterated|heretic|nsfw|lewd|erotic|roleplay|role play|rp|hentai|pony|nudity|adult)\b/i;
+// Words that mean adult wherever they stand in a name, run into another
+// word or not ("RealVisNSFW", "pornmaster"); and words that mean it only
+// standing alone, since "Essex" and "sextant" are not about sex. A name in
+// capitals-within-words is read as its words first ("SexyToons").
+const NSFW_ANYWHERE = /nsfw|porn|hentai|uncensored|abliterated|erotic|lewd|nudity/i;
+const NSFW_ALONE = /\b(sex|sexy|sexual|nude|nudes|naked|xxx|r18|nsfl|smut|fetish|futa|futanari|ecchi|ahegao|bdsm|unclothed|undress|undressed|topless|onlyfans)\b/i;
+// Tags a maker marks an adult model with, the Hub's own first.
+const NSFW_TAGS = new Set(["not-for-all-audiences", "nsfw", "uncensored", "porn", "pornography", "hentai", "adult", "explicit", "erotic", "erotica", "nudity", "nude", "lewd", "xxx", "18+", "r18", "sex"]);
+const words = (name) => String(name).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_./]/g, " ");
+
+// Whether a repository is an adult one, by its tags or its name: asked of
+// every repository, the pieces of a model (a LoRA, a VAE) included.
+export function isAdult(model) {
+  const tags = (model.tags ?? []).map((t) => String(t).toLowerCase());
+  const name = String(model.id ?? "");
+  return tags.some((t) => NSFW_TAGS.has(t)) || NSFW_RE.test(name.toLowerCase().replace(/[-_.]/g, " ")) || NSFW_ANYWHERE.test(name) || NSFW_ALONE.test(words(name));
+}
 
 export function categorize(model) {
   const tags = new Set((model.tags ?? []).map((t) => t.toLowerCase()));
@@ -34,7 +51,7 @@ export function categorize(model) {
   // the rented GPU runs (MiniMax-H3) is the exception: it is applied there
   // to that model, so it is offered as an add-on.
   if (/text.?encoder|\bvae\b|\blora\b|mmproj|\bembeddings?\b|controlnet/i.test(model.id) && !videoLoraBase(model)) {
-    return { categories: [], runner: null, gguf, adult: false };
+    return { categories: [], runner: null, gguf, adult: isAdult(model) };
   }
 
   // A repository that bundles a text encoder GGUF next to an image model
@@ -53,7 +70,7 @@ export function categorize(model) {
     if (cats.length === 0 || CHAT_RE.test(name) || tags.has("conversational")) cats.push("chat");
   }
 
-  const adult = tags.has("not-for-all-audiences") || tags.has("nsfw") || tags.has("uncensored") || NSFW_RE.test(name);
+  const adult = isAdult(model);
   if (adult && cats.includes("images")) cats.push("nsfw-images");
   if (adult && cats.some((c) => ["chat", "coding", "math", "vision"].includes(c))) cats.push("nsfw-writing");
 

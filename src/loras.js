@@ -9,6 +9,8 @@
 // repository) is read the same way; PromptHero's model pages are copies of
 // Civitai's, named with the Civitai model's number.
 
+import { isAdult } from "./categorize.js";
+
 // A Hugging Face model and what Civitai calls the same base, for the
 // families whose LoRAs the machine can apply.
 export const CIVITAI_BASES = {
@@ -129,7 +131,7 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
       url.searchParams.set("limit", adult ? "50" : "30");
       const data = await getJson(url, "Civitai");
       for (const m of data?.items ?? []) {
-        if (m.nsfw && !adult) continue;
+        if ((m.nsfw || isAdult({ id: String(m.name ?? "") })) && !adult) continue;
         const files = civitaiFiles(m, kind);
         if (!files.length) continue;
         out.push(civitaiItem(m, kind, files));
@@ -217,6 +219,36 @@ export function createLoraFinder({ fetchImpl = fetch, hubBase = "https://hugging
         if (!res.ok) throw new Error(`Hugging Face replied HTTP ${res.status}`);
         return hubRecipe(id, await res.text(), { hubBase });
       });
+    },
+    // Whether Civitai marks a model, or the model a version of it belongs
+    // to, as adult: true, false, or null when Civitai will not say. The
+    // version is what a download address names, so it is the version that
+    // is asked about, whatever model the request says it is for.
+    async civitaiAdult({ model = null, version = null }) {
+      try {
+        return await cached(`adult|${model ?? ""}|${version ?? ""}`, async () => {
+          let id = model;
+          let marked = null;
+          let name = "";
+          if (version != null) {
+            const v = await getJson(new URL(`/api/v1/model-versions/${encodeURIComponent(version)}`, civitaiBase), "Civitai");
+            id = v?.modelId ?? id;
+            if (typeof v?.model?.nsfw === "boolean") {
+              marked = v.model.nsfw;
+              name = v.model.name ?? "";
+            }
+          }
+          if (marked === null) {
+            if (id == null) throw new Error("Civitai named no model");
+            const m = await getJson(new URL(`/api/v1/models/${encodeURIComponent(id)}`, civitaiBase), "Civitai");
+            marked = Boolean(m?.nsfw);
+            name = m?.name ?? "";
+          }
+          return marked || isAdult({ id: String(name) });
+        });
+      } catch {
+        return null;
+      }
     },
     // A Hugging Face repository's weight files, each called a LoRA or a fine-tune by its size.
     async hubFiles(repo) {

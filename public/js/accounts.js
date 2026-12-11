@@ -53,6 +53,11 @@ function renderAccountView() {
       ${user.guest ? `<div><dt>Guest</dt><dd>Keys kept ${state.auth?.guestHours ?? 12} hours after your last use.</dd></div>` : ""}
       ${user.admin ? `<div><dt>Role</dt><dd>Site owner</dd></div>` : ""}
     </dl>
+    ${user.setAside ? `<form class="edit-account" id="set-aside">
+        <p class="small">This address had an earlier account, made with a password before the address was verified with Google. The keys and the machine it had saved were set aside, and a machine it rented was stopped. If that account was yours, its password brings them back.</p>
+        <label class="field"><span>That account's password</span><input type="password" id="aside-password" autocomplete="current-password"></label>
+        <div class="actions"><button class="primary" type="submit">Bring them back</button><button type="button" id="aside-discard">Discard them</button><span class="muted small" id="aside-error"></span></div>
+      </form>` : ""}
     ${user.guest ? "" : `<details class="edit-account" id="edit-account">
       <summary>Change your name${user.password ? " or email" : ""}</summary>
       <form id="account-edit">
@@ -69,6 +74,26 @@ function renderAccountView() {
       </ul>
     </details>
     <p class="small">${state.rental?.rented ? "A GPU is rented; the bar above shows it, and Settings has its sizes and bill." : "No GPU rented."}</p>`;
+  body.querySelector("#set-aside")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = body.querySelector("#aside-error");
+    err.textContent = "";
+    try {
+      await api.post("/api/account/set-aside", { password: body.querySelector("#aside-password").value });
+    } catch (e2) {
+      err.textContent = e2.message;
+      return;
+    }
+    await load();
+    renderAccountView();
+    notice("The earlier account's keys and machine are back with your account.", "ok");
+  });
+  body.querySelector("#aside-discard")?.addEventListener("click", async () => {
+    if (!confirm("Discard what the earlier account saved? Its keys are forgotten here. A machine it rented stays, stopped, in the RunPod account it was rented with.")) return;
+    await api.post("/api/account/set-aside", { discard: true });
+    await load();
+    renderAccountView();
+  });
   body.querySelector("#account-edit")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = body.querySelector("#edit-error");
@@ -186,7 +211,7 @@ async function signInWith(path, body, errEl) {
   $("#signin").hidden = true;
   $("#signup").hidden = true;
   await load();
-  notice("Signed in. Your keys and your rented GPU are kept with your account; what you say to models is not.", "ok");
+  notice(state.user?.setAside ? "Signed in. An earlier account on this address, made with a password, had saved keys: they were set aside. Open your account to bring them back or discard them." : "Signed in. Your keys and your rented GPU are kept with your account; what you say to models is not.", "ok");
   if (state.open) openModel(state.open);
   return true;
 }

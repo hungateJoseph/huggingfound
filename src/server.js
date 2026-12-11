@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CATEGORIES } from "./categorize.js";
+import { CATEGORIES, isAdult } from "./categorize.js";
 import { mask, readEnv, writeEnv } from "./envfile.js";
 import { SPLIT_RE, chooseFile, createHub, quantTag } from "./hf.js";
 import { chatServerMachine, describeMachine, hostedMachine } from "./machine.js";
@@ -41,6 +41,7 @@ import { createLedger, toUsd } from "./ledger.js";
 import { createStripe } from "./stripe.js";
 import { createManaged } from "./managed.js";
 import { createPush } from "./push.js";
+import { createAddressReader } from "./client-address.js";
 import { AuthError, GUEST_HOURS, createAccounts } from "./accounts.js";
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
@@ -87,7 +88,29 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   if (hosted && !accountsSecret) console.error("ACCOUNTS_SECRET is not set: keys saved on this site will not survive a restart.");
   const secret = accountsSecret || (hosted ? crypto.randomBytes(32).toString("hex") : "");
   const accounts = hosted ? createAccounts({ dir: accountsDir, secret, sessionSecret: sessionSecret || secret, googleClientId, jwksUrl: googleJwks, fetchImpl }) : null;
+  // The address a request came from, read so that the visitor cannot make it up (client-address.js).
+  const addressOf = createAddressReader({ hops: Number(process.env.HF_PROXY_HOPS) || 1, extra: String(process.env.HF_PROXY_RANGES ?? "").split(",").filter(Boolean) });
+  // Wrong tries at a password are counted under several names at once: one
+  // address at one account, one account from anywhere, one address at any
+  // account. Each waits a quarter of an hour once its count is reached, so
+  // a guesser who spreads over addresses, or over accounts, is slowed all
+  // the same, and nobody is kept out by another address's guessing at
+  // other accounts.
   const loginTries = new Map();
+  const TRY_WINDOW = 15 * 60e3;
+  const triesLeft = (keys) => !keys.some(([k, max]) => {
+    const t = loginTries.get(k);
+    return t && t.n >= max && Date.now() - t.at < TRY_WINDOW;
+  });
+  const wrongTry = (keys) => {
+    const at = Date.now();
+    if (loginTries.size > 20000) for (const [k, t] of loginTries) if (at - t.at > TRY_WINDOW) loginTries.delete(k);
+    for (const [k] of keys) {
+      const t = loginTries.get(k);
+      loginTries.set(k, { n: (t && at - t.at < TRY_WINDOW ? t.n : 0) + 1, at });
+    }
+  };
+  const TOO_MANY_TRIES = "Too many wrong tries; wait a quarter of an hour.";
   // One rental per settings store: the .env file on a computer, each
   // account on the hosted site. A rental owns the chat server setting while
   // its machine exists and stops the machine when idle.
@@ -274,6 +297,57 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const visible = (m, ctx) => (!m.adult || adultAccess(ctx)) && (kindOf(m) !== "video" || fullAccess(ctx));
   const VISITOR_ONLY = "Video models and LoRAs open once you sign in, or enter an Anthropic API key as a guest.";
   const NOT_HERE = "This model is not available here.";
+  // What is searched for is a line or two, not a page: longer is not passed on to the services the site asks.
+  const MAX_QUERY = 1000;
+  // A Civitai page that is adult: marked so there, or by its name and tags.
+  const adultListing = (i) => Boolean(i?.nsfw) || isAdult({ id: String(i?.name ?? ""), tags: i?.tags });
+  // What is known of a repository, for a route handed one by name: from
+  // what was read of it before, the scan or the picks, else from the Hub.
+  // Null when the Hub has none by that name or is not answering.
+  async function repoInfo(id, ctx) {
+    const known = details.get(id) ?? (readScan(scanFile)?.models ?? []).find((m) => m.id === id) ?? PICKS.find((m) => m.id === id);
+    if (known) return known;
+    try {
+      const own = tokenFor(ctx);
+      const model = await hub().model(id, { token: own });
+      if (!model.gatedBlocked && !(own && model.gated)) details.set(id, model);
+      return model;
+    } catch {
+      return null;
+    }
+  }
+  // Whether a repository is an adult one, asked by someone adult models are shut to.
+  async function adultFor(ctx, id) {
+    if (adultAccess(ctx)) return false;
+    return isAdult({ id }) || Boolean((await repoInfo(id, ctx))?.adult);
+  }
+  // A download onto a rented machine, asked for by someone adult models
+  // are shut to: refused when it is an adult image, video or add-on model,
+  // whichever step asks and whatever name it is asked under. Chat models
+  // are left alone: what a person writes with one is plain text, which
+  // goes from their browser to the machine and never through the site.
+  // Null when the download may go ahead, else the refusal.
+  async function shutDownload(ctx, kind, args) {
+    if (adultAccess(ctx)) return null;
+    // A file that comes from Civitai is what its download address says it is.
+    const sources = kind === "pull-addon" && args.sources && typeof args.sources === "object" ? Object.values(args.sources).map(String) : [];
+    for (const link of sources) {
+      const version = /^https:\/\/civitai\.com\/api\/download\/models\/(\d+)(?:\?|$)/.exec(link)?.[1];
+      if (!version) return { status: 400, error: "That is not a Civitai download." };
+      const adult = await loraFinder.civitaiAdult({ version });
+      if (adult === null) return { status: 502, error: "Civitai did not answer, so this download could not be checked. Try again in a moment." };
+      if (adult) return { status: 403, error: NOT_HERE };
+    }
+    const repo = String(args.repo ?? "");
+    if (repo.startsWith("civitai/")) {
+      const adult = await loraFinder.civitaiAdult({ model: repo.slice(8) });
+      return adult ? { status: 403, error: NOT_HERE } : adult === null && !sources.length ? { status: 502, error: "Civitai did not answer, so this download could not be checked. Try again in a moment." } : null;
+    }
+    const model = await repoInfo(repo, ctx);
+    if (isAdult({ id: repo }) || model?.adult) return kind === "pull-chat-split" && model && kindOf(model) === "text" ? null : { status: 403, error: NOT_HERE };
+    // A repository nothing could be learned of is not sent to the machine on trust.
+    return model ? null : { status: 502, error: "Hugging Face did not say what this model is, so the download could not be checked. Try again in a moment." };
+  }
   const claudeReady = () => Boolean(reviewer || claudeKey() || process.env.ANTHROPIC_AUTH_TOKEN);
   const checker = reviewer ?? createReviewer({ apiKey: claudeKey, outputDir: OUTPUT_DIR });
   // A search is read by a small Claude model before it is run (intent.js).
@@ -320,9 +394,10 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     const b = crypto.createHash("sha256").update(devCode).digest();
     return Boolean(devCode) && crypto.timingSafeEqual(a, b);
   };
+  let wrongCodes = [];
   // Who pays for a hosted check: { apiKey } to use, or { status, error }.
   const hostedAccess = (req, ctx) => {
-    const who = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "unknown";
+    const who = addressOf(req);
     const typed = String(req.headers["x-anthropic-key"] ?? "").trim();
     const own = typed || (ctx.user ? ctx.settings().ANTHROPIC_API_KEY || "" : "");
     const code = String(req.headers["x-dev-code"] ?? "").trim();
@@ -334,8 +409,17 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       return { apiKey: own, from: typed ? "typed" : "saved" };
     }
     if (code) {
+      // Wrong codes from everywhere are counted too: the address a guess
+      // says it comes from is the guesser's to make up, so the limit by
+      // address alone stops nobody. Past it no code is looked at, right or
+      // wrong, until the hour is out.
+      wrongCodes = wrongCodes.filter((t) => Date.now() - t < 3600e3);
+      if (wrongCodes.length >= 40) return { status: 429, error: "Too many wrong codes. Try again in an hour." };
       // Only wrong codes count toward the limit, so guessing stops after a few tries.
-      if (!sameCode(code)) return tooMany(who, "code", 8) ? { status: 429, error: "Too many wrong codes from this address. Try again in an hour." } : { status: 401, error: "That dev code is not right." };
+      if (!sameCode(code)) {
+        wrongCodes.push(Date.now());
+        return tooMany(who, "code", 8) ? { status: 429, error: "Too many wrong codes from this address. Try again in an hour." } : { status: 401, error: "That dev code is not right." };
+      }
       if (!reviewer && !claudeKey()) return { status: 503, error: "The site has no Anthropic key configured for the dev code." };
       return { apiKey: "" };
     }
@@ -351,7 +435,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         // Only the page itself may call the API: the local addresses, or the
         // host the hosted site is served from.
         const origin = req.headers.origin;
-        if (origin && !origin.startsWith("http://localhost") && !origin.startsWith("http://127.0.0.1") && !(hosted && sameHost(origin, req.headers.host))) {
+        if (origin && !(hosted ? sameHost(origin, req.headers.host) : localOrigin(origin))) {
           return send(res, 403, { error: "Forbidden" });
         }
         if (hosted && NOT_HOSTED.has(url.pathname)) {
@@ -368,7 +452,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       if (url.pathname.startsWith("/output/")) return serveFile(res, path.join(OUTPUT_DIR, path.basename(url.pathname)));
       return serveFile(res, path.join(PUBLIC, url.pathname === "/" ? "index.html" : url.pathname), PUBLIC);
     } catch (err) {
-      send(res, 500, { error: err.message });
+      send(res, err instanceof BadRequest ? err.status : 500, { error: err.message });
     }
   });
 
@@ -499,7 +583,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         machine,
         hosted,
         // Who is signed in on the hosted site, and whether anyone can.
-        user: ctx.user ? { email: ctx.user.email, name: ctx.user.name, picture: ctx.user.picture, guest: ctx.user.guest, expiresAt: ctx.user.expiresAt ?? null, admin: isAdmin(ctx), password: Boolean(ctx.user.password) } : null,
+        user: ctx.user ? { email: ctx.user.email, name: ctx.user.name, picture: ctx.user.picture, guest: ctx.user.guest, expiresAt: ctx.user.expiresAt ?? null, admin: isAdmin(ctx), password: Boolean(ctx.user.password), setAside: Boolean(ctx.user.setAside) } : null,
         // Whether video models and LoRAs are on show for this visitor, and whether adult models are (the owner only).
         access: { full: fullAccess(ctx), adult: adultAccess(ctx) },
         auth: hosted ? { google: accounts.googleClientId() || "", ready: true, guestHours: GUEST_HOURS } : null,
@@ -552,6 +636,22 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       const body = await json(req);
       try {
         const profile = await accounts.verifyGoogle(body.credential);
+        // An account someone made on this address with a password, before
+        // the address was proven: what it saved is set aside (accounts.js),
+        // and a machine it rented is stopped first, since nothing here
+        // watches a machine that is set aside.
+        const earlier = accounts.unproven(profile.email);
+        if (earlier) {
+          if (accounts.settings(earlier).RUNPOD_POD_ID) {
+            let waiting = true;
+            const mine = rentalFor(earlier, () => accounts.settings(earlier), (updates) => (waiting ? accounts.saveSettings(earlier, updates) : {}));
+            let timer;
+            await Promise.race([mine.stop().catch(() => {}), new Promise((done) => (timer = setTimeout(done, 8000)))]);
+            clearTimeout(timer);
+            waiting = false;
+          }
+          rentals.delete(earlier);
+        }
         const user = accounts.findOrCreate(profile);
         // A guest who signs in keeps their keys and machine.
         if (ctx.user?.guest) {
@@ -560,7 +660,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
           rentals.delete(user.id);
         }
         res.setHeader("Set-Cookie", accounts.cookie(accounts.issue(user.id)));
-        return send(res, 200, { ok: true, user: { email: user.email, name: user.name, picture: user.picture } });
+        return send(res, 200, { ok: true, user: { email: user.email, name: user.name, picture: user.picture, setAside: user.setAside } });
       } catch (err) {
         return send(res, err instanceof AuthError ? err.status : 500, { error: err.message });
       }
@@ -589,16 +689,21 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       return send(res, 200, { ok: true, guest: user.guest, expiresAt: user.guest ? accounts.extend(user.id) : null });
     }
     // An account with an email address and a password, and signing in with one.
-    // Guesses are slowed: ten wrong tries from one address in a quarter hour and it waits.
+    // Guesses are slowed (loginTries). Making an account on an address
+    // that has one is refused, which tells that it has one: without mail
+    // to send there is no other answer, so asking it over and over, to
+    // learn who has accounts here, is what is slowed.
     if (req.method === "POST" && (url.pathname === "/api/auth/register" || url.pathname === "/api/auth/login")) {
       if (!accounts) return send(res, 503, { error: "Sign-in is not set up on this site." });
       const body = await json(req);
-      const who = String(req.socket.remoteAddress ?? "");
-      const tries = loginTries.get(who) ?? { n: 0, at: 0 };
-      if (tries.n >= 10 && Date.now() - tries.at < 15 * 60e3) return send(res, 429, { error: "Too many tries from this address; wait a quarter of an hour." });
+      const who = addressOf(req);
+      const registering = url.pathname === "/api/auth/register";
+      const account = String(body.email ?? "").trim().toLowerCase().slice(0, 200);
+      const keys = registering ? [[`taken|${who}`, 5]] : [[`at|${who}|${account}`, 10], [`account|${account}`, 30], [`from|${who}`, 60]];
+      if (!triesLeft(keys)) return send(res, 429, { error: registering ? "Too many tries; wait a quarter of an hour." : TOO_MANY_TRIES });
       try {
-        const user = url.pathname === "/api/auth/register" ? accounts.register({ email: body.email, name: body.name, password: body.password }) : accounts.login({ email: body.email, password: body.password });
-        loginTries.delete(who);
+        const user = registering ? accounts.register({ email: body.email, name: body.name, password: body.password }) : accounts.login({ email: body.email, password: body.password });
+        if (!registering) loginTries.delete(keys[0][0]);
         if (ctx.user?.guest) {
           accounts.adopt(ctx.user.id, user.id);
           rentals.delete(ctx.user.id);
@@ -607,7 +712,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         res.setHeader("Set-Cookie", accounts.cookie(accounts.issue(user.id)));
         return send(res, 200, { ok: true, user: { email: user.email, name: user.name, picture: user.picture } });
       } catch (err) {
-        if (err instanceof AuthError && err.status === 401) loginTries.set(who, { n: tries.n + 1, at: Date.now() });
+        if (err instanceof AuthError && err.status === (registering ? 409 : 401)) wrongTry(keys);
         return send(res, err instanceof AuthError ? err.status : 500, { error: err.message });
       }
     }
@@ -615,21 +720,53 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     if (req.method === "POST" && url.pathname === "/api/account/update") {
       if (!accounts || !ctx.user || ctx.user.guest) return send(res, 401, { error: "Sign in first." });
       const body = await json(req);
-      const who = String(req.socket.remoteAddress ?? "");
-      const tries = loginTries.get(who) ?? { n: 0, at: 0 };
-      if (tries.n >= 10 && Date.now() - tries.at < 15 * 60e3) return send(res, 429, { error: "Too many tries from this address; wait a quarter of an hour." });
+      if (["name", "email", "password"].some((k) => body[k] !== undefined && typeof body[k] !== "string")) return send(res, 400, { error: "A name, an email address and a password are text." });
+      // Counted by the account, which the asker cannot change.
+      const keys = [[`own|${ctx.user.id}`, 10]];
+      if (!triesLeft(keys)) return send(res, 429, { error: TOO_MANY_TRIES });
       try {
         const user = accounts.update(ctx.user.id, { name: body.name, email: body.email, password: body.password });
-        loginTries.delete(who);
+        loginTries.delete(keys[0][0]);
         return send(res, 200, { ok: true, user: { email: user.email, name: user.name, picture: user.picture } });
       } catch (err) {
-        if (err instanceof AuthError && err.status === 401) loginTries.set(who, { n: tries.n + 1, at: Date.now() });
+        if (err instanceof AuthError && err.status === 401) wrongTry(keys);
         return send(res, err instanceof AuthError ? err.status : 500, { error: err.message });
       }
     }
+    // What an earlier account on this address had saved, set aside when the
+    // address was proven with Google: brought back for that account's
+    // password, or thrown away.
+    if (req.method === "POST" && url.pathname === "/api/account/set-aside") {
+      if (!accounts || !ctx.user || ctx.user.guest) return send(res, 401, { error: "Sign in first." });
+      const body = await json(req);
+      if (body.discard === true) return send(res, 200, { ok: true, discarded: accounts.dropSetAside(ctx.user.id) });
+      if (typeof body.password !== "string") return send(res, 400, { error: "Give the earlier account's password, or discard what it saved." });
+      const keys = [[`aside|${ctx.user.id}`, 10]];
+      if (!triesLeft(keys)) return send(res, 429, { error: TOO_MANY_TRIES });
+      try {
+        accounts.restoreSetAside(ctx.user.id, body.password);
+        loginTries.delete(keys[0][0]);
+        rentals.delete(ctx.user.id);
+        return send(res, 200, { ok: true });
+      } catch (err) {
+        if (err instanceof AuthError && err.status === 401) wrongTry(keys);
+        return send(res, err instanceof AuthError ? err.status : 500, { error: err.message });
+      }
+    }
+    // Signing out ends the session here as well as in the browser: a copy of its cookie opens nothing afterwards.
     if (req.method === "POST" && url.pathname === "/api/auth/logout") {
-      if (accounts) res.setHeader("Set-Cookie", accounts.clearCookie());
+      if (accounts) {
+        accounts.endSession(accounts.tokenFromRequest(req));
+        res.setHeader("Set-Cookie", accounts.clearCookie());
+      }
       return send(res, 200, { ok: true });
+    }
+    // For the owner, after a change of host or proxy: the address this
+    // request is counted by, beside what the connection and the proxies
+    // said, to see that it is the owner's own and not a proxy's.
+    if (req.method === "GET" && url.pathname === "/api/admin/address") {
+      if (!hosted || !isAdmin(ctx)) return send(res, 404, { error: "Not found" });
+      return send(res, 200, { address: addressOf(req), connection: req.socket.remoteAddress ?? null, forwarded: String(req.headers["x-forwarded-for"] ?? "") });
     }
     // Deleting an account deletes the rented machine too, and every key.
     if (req.method === "POST" && url.pathname === "/api/account/delete") {
@@ -742,6 +879,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     // outside sources collapsed underneath.
     if (req.method === "GET" && url.pathname === "/api/find") {
       const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
       const started = Date.now();
       const index = readVoices(voicesFile);
@@ -753,7 +891,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       const attached = (url.searchParams.get("with") ?? "").split(",").map((k) => k.trim()).filter((k) => ATTACH_KINDS.includes(k)).slice(0, 8);
       let intent = null;
       if (intents?.ready()) {
-        const who = ctx.user?.id ?? (String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "unknown");
+        const who = ctx.user?.id ?? addressOf(req);
         if (!hosted || !tooMany(who, "search", searchLimit)) intent = await intents.read(q, { attachments: attached, capped: hosted });
       }
       intent = intent ?? attachmentIntent(q, attached);
@@ -767,10 +905,12 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         askSources(q, known, { civitai: true, reddit: true, github: true, hn: true, lemmy: true, youtube: true }),
       ]);
       hub = hubResult;
-      if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !i.nsfw);
+      if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !adultListing(i));
       // Models users report as refusing are left out, always.
       const hideRefusing = true;
       const ranked = rankModels(q, { hub, scanned, picks: PICKS.map((p) => ({ ...p, ...speedOf({ runnerId: p.runner, sizeGb: p.gb, fileName: p.file, machine: machineFor(p.runner, ctx) }) })).filter((p) => visible(p, ctx)), voices: index, hideRefusing, intent });
+      // The adult categories are not named to anyone they are shut to.
+      if (!adultAccess(ctx)) ranked.intents = ranked.intents.filter((c) => !c.startsWith("nsfw"));
       return send(res, 200, { q, ...ranked, models: ranked.models.slice(0, 60), understood: intent ? { about: intent.about, wants: intent.wants, by: intent.by } : null, attached, locked: ranked.kind === "video" && !fullAccess(ctx) ? VISITOR_ONLY : null, hideRefusing, hubError, gathered: Object.keys(index).length, scanned: scan.models.length, took: Date.now() - started, ...asked });
     }
     // What reading searches has cost today, for the site's owner.
@@ -780,6 +920,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     }
     if (req.method === "GET" && url.pathname === "/api/search") {
       const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
       const models = await hub().search(q);
       return send(res, 200, { q, models: models.map((m) => withSpeed(m, ctx)).map(withVoice).filter((m) => visible(m, ctx)) });
@@ -816,19 +957,21 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     // Which models people describe with these words.
     if (req.method === "GET" && url.pathname === "/api/voices/search") {
       const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       const index = readVoices(voicesFile);
       const known = [...new Set([...Object.keys(index), ...((readScan(scanFile)?.models ?? []).map((m) => m.id))])];
       // Every outside source is asked at once; one failing is reported, not fatal.
       const started = Date.now();
       const asked = await askSources(q, known, { civitai: true, reddit: true, github: true, hn: true, lemmy: true, youtube: true });
       const shown = fullAccess(ctx) && adultAccess(ctx) ? null : new Set((readScan(scanFile)?.models ?? []).filter((m) => visible(m, ctx)).map((m) => m.id));
-      if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !i.nsfw);
+      if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !adultListing(i));
       return send(res, 200, { q, hits: searchVoices(index, q).filter((h) => !shown || shown.has(h.id)).slice(0, 100), took: Date.now() - started, ...asked });
     }
     // Off-Hub voices for one model: its Civitai page and Reddit posts, cached for a week.
     if (req.method === "GET" && url.pathname === "/api/voices/web") {
       const id = url.searchParams.get("id") ?? "";
       if (!/^[\w.-]+\/[\w.-]+$/.test(id)) return send(res, 400, { error: "Bad model id" });
+      if (await adultFor(ctx, id)) return send(res, 403, { error: NOT_HERE });
       const index = readVoices(voicesFile);
       const entry = index[id] ?? { at: null, card: "", discussions: [] };
       const wantImages = url.searchParams.get("images") === "1";
@@ -847,6 +990,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       }
       out.redditConfigured = reddit().configured();
       out.youtubeConfigured = youtube().configured();
+      // What is kept is whole; what is shown leaves out Civitai's adult pages and pictures.
+      if (!adultAccess(ctx)) out = { ...out, civitai: (out.civitai ?? []).filter((i) => !adultListing(i)), civitaiPrompts: (out.civitaiPrompts ?? []).filter((i) => !i.nsfw) };
       return send(res, 200, out);
     }
     // The settings people suggest that HuggingFound has no control for, across
@@ -861,6 +1006,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     if (req.method === "GET" && url.pathname === "/api/voices") {
       const id = url.searchParams.get("id") ?? "";
       if (!/^[\w.-]+\/[\w.-]+$/.test(id)) return send(res, 400, { error: "Bad model id" });
+      if (await adultFor(ctx, id)) return send(res, 403, { error: NOT_HERE });
       const index = readVoices(voicesFile);
       if (!isFresh(index[id])) {
         index[id] = await gatherVoices(hub(), id);
@@ -946,7 +1092,9 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       if (!fullAccess(ctx)) return send(res, 403, { error: VISITOR_ONLY });
       const id = String(url.searchParams.get("id") ?? "");
       if (!/^[\w.-]+\/[\w.-]+$/.test(id)) return send(res, 400, { error: "Bad model id" });
-      return send(res, 200, await loraFinder.find(id, { adult: adultAccess(ctx) && url.searchParams.get("adult") === "1" }));
+      const found = await loraFinder.find(id, { adult: adultAccess(ctx) && url.searchParams.get("adult") === "1" });
+      // Hugging Face's list comes by name alone: an adult one is told by its name.
+      return send(res, 200, adultAccess(ctx) ? found : { ...found, items: found.items.filter((i) => !i.adult && !isAdult({ id: i.source === "civitai" ? i.name : i.id })) });
     }
     if (req.method === "GET" && url.pathname === "/api/loras/link") {
       if (!fullAccess(ctx)) return send(res, 403, { error: VISITOR_ONLY });
@@ -954,7 +1102,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       if (!/^[\w.-]+\/[\w.-]+$/.test(id)) return send(res, 400, { error: "Bad model id" });
       try {
         const item = await loraFinder.fromLink(id, String(url.searchParams.get("url") ?? "").slice(0, 500));
-        if (item?.adult && !adultAccess(ctx)) return send(res, 403, { error: NOT_HERE });
+        if (!adultAccess(ctx) && (item?.adult || isAdult({ id: String(item?.source === "civitai" ? item?.name : item?.id) }))) return send(res, 403, { error: NOT_HERE });
         return send(res, 200, { item });
       } catch (err) {
         return send(res, 400, { error: err.message, ...(err.madeFor ? { madeFor: err.madeFor } : {}) });
@@ -968,6 +1116,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       const id = String(url.searchParams.get("id") ?? "");
       if (!/^[\w.-]+\/[\w.-]+$/.test(base) || !/^[\w.-]+\/[\w.-]+$/.test(id)) return send(res, 400, { error: "Bad model id" });
       const version = /^\d+$/.test(String(url.searchParams.get("version") ?? "")) ? url.searchParams.get("version") : null;
+      // An adult LoRA's recipe is as shut as the LoRA is.
+      if (!adultAccess(ctx) && (id.startsWith("civitai/") ? (await loraFinder.civitaiAdult({ model: id.slice(8) })) !== false : await adultFor(ctx, id))) return send(res, 403, { error: NOT_HERE });
       try {
         return send(res, 200, await loraFinder.recipe(base, { id, version }, { adult: adultAccess(ctx) && url.searchParams.get("adult") === "1" }));
       } catch (err) {
@@ -978,6 +1128,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
       if (!fullAccess(ctx)) return send(res, 403, { error: VISITOR_ONLY });
       const id = String(url.searchParams.get("id") ?? "");
       if (!/^[\w.-]+\/[\w.-]+$/.test(id) || id.startsWith("civitai/")) return send(res, 400, { error: "Bad repository" });
+      if (await adultFor(ctx, id)) return send(res, 403, { error: NOT_HERE });
       try {
         return send(res, 200, { files: await loraFinder.hubFiles(id) });
       } catch (err) {
@@ -1126,6 +1277,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (req.method === "GET" && action === "others") return send(res, 200, { others: await mine.others() });
         if (req.method === "POST" && action === "others/delete") {
           const body = await json(req).catch(() => ({}));
+          // No list means every one of them; a list that is not one means nothing, and is refused.
+          if (body.ids != null && !Array.isArray(body.ids)) return send(res, 400, { error: "Bad list of machines" });
           const ids = Array.isArray(body.ids) ? body.ids.map(String) : null;
           return send(res, 200, { deleted: await mine.removeOthers(ids) });
         }
@@ -1220,7 +1373,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (req.method === "POST" && action === "delete") return send(res, 200, await mine.remove());
         return send(res, 404, { error: "Not found" });
       } catch (err) {
-        return send(res, err instanceof RentError || err instanceof VastError ? err.status : 500, { error: err.message, ...(err.noGpu ? { noGpu: true } : {}), ...(err.busy ? { busy: true } : {}), ...(err.credit ? { credit: err.credit } : {}) });
+        return send(res, err instanceof RentError || err instanceof VastError || err instanceof BadRequest ? err.status : 500, { error: err.message, ...(err.noGpu ? { noGpu: true } : {}), ...(err.busy ? { busy: true } : {}), ...(err.credit ? { credit: err.credit } : {}) });
       }
     }
     // Whether the chat server answers, and what it holds.
@@ -1271,6 +1424,9 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         if (hosted && !(where === "rented" && ((remote && body.kind === "pull-model") || (agent && agentKinds.includes(body.kind))))) return send(res, 403, { error: "On this site the only step that runs is a download onto your rented GPU. Everything else runs in HuggingFound on your own computer." });
         if (where === "rented" && agentKinds.includes(body.kind)) {
           if (!agent) return send(res, 400, { error: "No GPU is rented. Rent one in Settings, or run the model on this computer." });
+          if (!MODEL_ID_RE.test(String(args.repo ?? ""))) return send(res, 400, { error: "Bad model id" });
+          const shut = await shutDownload(ctx, String(body.kind), args);
+          if (shut) return send(res, shut.status, { error: shut.error });
           // The same step started twice is one download.
           const going = listRuns(ctx.user?.id ?? null).find((r) => r.status === "running" && r.key === stepKey(String(body.kind ?? ""), args));
           if (going) {
@@ -1757,6 +1913,18 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   }
 }
 
+// Whether a request's Origin is a page on this computer: the app's own, by
+// name or by number. The host is read whole, so an address that only
+// begins like one (localhost.example.com) is another site.
+function localOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    return /^https?:$/.test(u.protocol) && !u.username && !u.password && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 // Whether a request's Origin names the host the page was served from.
 function sameHost(origin, host) {
   try {
@@ -1809,16 +1977,31 @@ function speedOf(args) {
 
 function serveFile(res, file, root) {
   if ((root && !file.startsWith(root)) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-    res.writeHead(404).end("Not found");
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...NO_SNIFF }).end("Not found");
     return;
   }
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": file.includes(`${path.sep}fonts${path.sep}`) || file.includes(`${path.sep}demo${path.sep}`) || file.endsWith(`${path.sep}og.png`) ? "public, max-age=31536000, immutable" : "no-store" });
+  const type = TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+  res.writeHead(200, { "Content-Type": type, ...NO_SNIFF, ...(type.startsWith("text/html") ? PAGE_HEADERS : {}), "Cache-Control": file.includes(`${path.sep}fonts${path.sep}`) || file.includes(`${path.sep}demo${path.sep}`) || file.endsWith(`${path.sep}og.png`) ? "public, max-age=31536000, immutable" : "no-store" });
   fs.createReadStream(file).pipe(res);
 }
 
+// Every answer says what it is and is taken at its word; a page is shown
+// in no other site's frame, and tells other sites only where a visitor
+// came from, not the page (which can carry a payment's id).
+const NO_SNIFF = { "X-Content-Type-Options": "nosniff" };
+const PAGE_HEADERS = { "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'", "Referrer-Policy": "strict-origin-when-cross-origin" };
+
 function send(res, status, body) {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...NO_SNIFF });
   res.end(JSON.stringify(body));
+}
+
+// A request that cannot be read is the asker's mistake: answered 400 (or 413), not as a fault of the site.
+class BadRequest extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
 }
 
 // A request's body as it came, byte for byte: a webhook's signature is over exactly that.
@@ -1828,8 +2011,11 @@ function rawBody(req, limit = 512 * 1024) {
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > limit) reject(new Error("Body too large"));
-      else chunks.push(chunk);
+      if (size <= limit) return chunks.push(chunk);
+      // Past the limit nothing more is kept; far past it, the connection is cut.
+      chunks.length = 0;
+      reject(new BadRequest("Body too large", 413));
+      if (size > limit * 4) req.destroy();
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
@@ -1839,15 +2025,25 @@ function rawBody(req, limit = 512 * 1024) {
 function json(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     let data = "";
+    let size = 0;
     req.on("data", (chunk) => {
-      data += chunk;
-      if (data.length > limit) reject(new Error("Body too large"));
+      size += chunk.length;
+      if (size <= limit) return (data += chunk);
+      // Past the limit nothing more is kept, however much is sent; far past it, the connection is cut.
+      data = "";
+      reject(new BadRequest("Body too large", 413));
+      if (size > limit * 4) req.destroy();
     });
     req.on("end", () => {
+      if (size > limit) return;
       try {
-        resolve(data ? JSON.parse(data) : {});
+        // A body is an object of named things: null, a list or a bare word is none.
+        // Nothing sent may stand in for an object's own way of becoming text: read as text later, it would break the reading.
+        const body = data ? JSON.parse(data, (key, value) => (key === "toString" || key === "valueOf" ? undefined : value)) : {};
+        if (body === null || typeof body !== "object" || Array.isArray(body)) throw new Error("not an object");
+        resolve(body);
       } catch {
-        reject(new Error("Bad JSON"));
+        reject(new BadRequest("Bad JSON"));
       }
     });
     req.on("error", reject);

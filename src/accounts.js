@@ -71,8 +71,25 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
     return JSON.parse(Buffer.concat([decipher.update(buf.subarray(28)), decipher.final()]).toString("utf8"));
   }
 
+  // An account record's settings; a changed secret makes old ones unreadable, and they start over.
+  const readSettings = (user) => {
+    try {
+      return decrypt(user?.settings);
+    } catch {
+      return {};
+    }
+  };
+  // The settings that describe a rented machine: they go together or not at all.
+  const MACHINE_KEYS = /^RUNPOD_(POD_|AGENT_TOKEN$|WATCH|LAST_|START_ASKED$|HOLD_UNTIL$|SPENT$)/;
+  // What a password is weighed against when there is none to weigh it against, so the weighing takes as long.
+  const NO_SALT = "00".repeat(16);
+  const NO_HASH = "00".repeat(32);
+
   const b64url = (buf) => Buffer.from(buf).toString("base64url");
   const sign = (text) => crypto.createHmac("sha256", sessionSecret).update(text).digest("base64url");
+  // What a signed-out session is remembered by: enough to know it again, not enough to make it.
+  const fingerprint = (token) => crypto.createHash("sha256").update(String(token)).digest("hex").slice(0, 32);
+  const MAX_SIGNED_OUT = 200;
 
   return {
     googleConfigured: () => Boolean(googleClientId),
@@ -89,10 +106,21 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       let user = ids[lower] ? readJson(userFile(ids[lower]), null) : null;
       if (user) {
         if ((!user.name && name) || (!user.picture && picture) || !user.verified) {
-          user = { ...user, name: user.name ?? name, picture: user.picture ?? picture, verified: true };
-          if (!user.verified || user.passwordHash) {
-            delete user.passwordHash;
-            delete user.passwordSalt;
+          // Until now anyone could have made this account, with a password
+          // of their own: every session from before the address was proven
+          // ends here, so it is not carried into the owner's account.
+          const taken = !user.verified;
+          const earlier = user;
+          user = { ...user, name: user.name ?? name, picture: user.picture ?? picture, verified: true, ...(taken ? { sessionsFrom: now() } : {}) };
+          delete user.passwordHash;
+          delete user.passwordSalt;
+          // What that earlier account saved (keys, a machine, where to send
+          // notices) is not the owner's either, unless the owner made it:
+          // it is set aside, unread, and comes back only for the password
+          // the earlier account had (restoreSetAside). The owner starts clean.
+          if (taken) {
+            if (earlier.passwordHash && Object.keys(readSettings(earlier)).length) user.setAside = { settings: earlier.settings, passwordHash: earlier.passwordHash, passwordSalt: earlier.passwordSalt, at: now() };
+            user.settings = encrypt({});
           }
           writeJson(userFile(user.id), user);
         }
@@ -102,6 +130,38 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       writeJson(userFile(user.id), user);
       writeJson(indexFile, { ...ids, [lower]: user.id });
       return publicUser(user);
+    },
+    // The account an address has when nobody has yet proven the address is
+    // theirs: its id, or null. Signing in with Google is about to take it over.
+    unproven(email) {
+      const id = index()[String(email ?? "").trim().toLowerCase()];
+      const user = id ? readJson(userFile(id), null) : null;
+      return user && !user.verified && !user.guest ? user.id : null;
+    },
+    // What was set aside when the address was proven comes back for the
+    // earlier account's password: it fills in wherever the account has
+    // nothing of its own since, as a guest's keys do (adopt).
+    restoreSetAside(id, password) {
+      const user = validId(id) ? readJson(userFile(id), null) : null;
+      if (!user?.setAside) throw new AuthError("Nothing was set aside for this account.", 404);
+      const expected = Buffer.from(user.setAside.passwordHash, "hex");
+      const given = Buffer.from(hashPassword(typeof password === "string" ? password : "", user.setAside.passwordSalt), "hex");
+      if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) throw new AuthError("That is not the earlier account's password.", 401);
+      const from = readSettings({ settings: user.setAside.settings });
+      const into = readSettings(user);
+      const merged = { ...into };
+      for (const [k, v] of Object.entries(from)) if (!(k in merged) && !(into.RUNPOD_POD_ID && MACHINE_KEYS.test(k))) merged[k] = v;
+      const next = { ...user, settings: encrypt(merged) };
+      delete next.setAside;
+      writeJson(userFile(id), next);
+      return publicUser(next);
+    },
+    dropSetAside(id) {
+      const user = validId(id) ? readJson(userFile(id), null) : null;
+      if (!user?.setAside) return false;
+      delete user.setAside;
+      writeJson(userFile(id), user);
+      return true;
     },
     // With an email address and a password. The address is not verified, so
     // an address that already has an account is refused rather than joined.
@@ -123,11 +183,14 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       const lower = String(email ?? "").trim().toLowerCase();
       const ids = index();
       const user = ids[lower] ? readJson(userFile(ids[lower]), null) : null;
-      // One answer for a wrong address and a wrong password, so neither tells which.
-      if (!user || !user.passwordHash || typeof password !== "string") throw new AuthError(user && !user.passwordHash ? "That account signs in with Google." : "Wrong email address or password.", 401);
-      const expected = Buffer.from(user.passwordHash, "hex");
-      const given = Buffer.from(hashPassword(password, user.passwordSalt), "hex");
-      if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) throw new AuthError("Wrong email address or password.", 401);
+      // One answer, after the same work, for an address with no account, an
+      // account that signs in with Google and a wrong password: none of
+      // them tells whether the address has an account here.
+      const wrong = () => new AuthError(`Wrong email address or password.${googleClientId ? " An account made with Google signs in with the Google button." : ""}`, 401);
+      const expected = Buffer.from(user?.passwordHash ?? NO_HASH, "hex");
+      const given = Buffer.from(hashPassword(typeof password === "string" ? password : "", user?.passwordSalt ?? NO_SALT), "hex");
+      const same = expected.length === given.length && crypto.timingSafeEqual(expected, given);
+      if (!user?.passwordHash || typeof password !== "string" || !same) throw wrong();
       return publicUser(user);
     },
     // A person changes their name freely. The email address changes only on
@@ -211,8 +274,7 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       // An account with a machine keeps it whole: nothing of the guest's
       // machine is mixed into its record (a provider or an id from one
       // machine beside the rest of another's points at nothing).
-      const machine = /^RUNPOD_(POD_|AGENT_TOKEN$|WATCH|LAST_|START_ASKED$|HOLD_UNTIL$|SPENT$)/;
-      for (const [k, v] of Object.entries(from)) if (!(k in merged) && !(into.RUNPOD_POD_ID && machine.test(k))) merged[k] = v;
+      for (const [k, v] of Object.entries(from)) if (!(k in merged) && !(into.RUNPOD_POD_ID && MACHINE_KEYS.test(k))) merged[k] = v;
       writeJson(userFile(userId), { ...user, settings: encrypt(merged) });
       this.remove(guestId);
       return true;
@@ -221,13 +283,7 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
     // ---- each user's settings, encrypted at rest ----------------------------
     settings(id) {
       const user = readJson(userFile(id), null);
-      if (!user) return {};
-      try {
-        return decrypt(user.settings);
-      } catch {
-        // A changed secret makes old settings unreadable; they start over.
-        return {};
-      }
+      return user ? readSettings(user) : {};
     },
     saveSettings(id, updates) {
       const user = readJson(userFile(id), null);
@@ -255,14 +311,20 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       return `${payload}.${sign(payload)}`;
     },
     verify(token) {
+      return this.read(token)?.sub ?? null;
+    },
+    // A session token's contents, when this site signed it and it has not run out.
+    read(token) {
       const [payload, sig] = String(token ?? "").split(".");
       if (!payload || !sig) return null;
-      const expected = sign(payload);
-      if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+      // Compared as bytes: a signature in another alphabet is the wrong one, not an error.
+      const given = Buffer.from(sig);
+      const expected = Buffer.from(sign(payload));
+      if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
       try {
         const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-        if (!data.sub || !(data.exp > now())) return null;
-        return data.sub;
+        if (typeof data?.sub !== "string" || !(data.exp > now())) return null;
+        return data;
       } catch {
         return null;
       }
@@ -275,12 +337,30 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
     clearCookie() {
       return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${production ? "; Secure" : ""}`;
     },
+    tokenFromRequest(req) {
+      return String(req.headers.cookie ?? "").match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`))?.[1] ?? null;
+    },
     userFromRequest(req) {
-      const raw = String(req.headers.cookie ?? "");
-      const m = raw.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
-      if (!m) return null;
-      const id = this.verify(m[1]);
-      return id ? this.get(id) : null;
+      const token = this.tokenFromRequest(req);
+      const session = token ? this.read(token) : null;
+      if (!session) return null;
+      const record = validId(session.sub) ? readJson(userFile(session.sub), null) : null;
+      // A session older than the day its account's address was proven is not the owner's (findOrCreate).
+      if (record?.sessionsFrom && session.exp - SESSION_DAYS * 86400e3 < record.sessionsFrom) return null;
+      // Nor is one that was signed out of, whoever still holds a copy of it.
+      if (record?.signedOut?.some((s) => s.session === fingerprint(token))) return null;
+      return this.get(session.sub);
+    },
+    // Signing out ends the session here, not only in the browser that
+    // asked: the token is remembered, by a fingerprint, as one no longer to
+    // be let in, until the day it would have run out anyway.
+    endSession(token) {
+      const session = this.read(token);
+      const user = session && validId(session.sub) ? readJson(userFile(session.sub), null) : null;
+      if (!user) return false;
+      const kept = (user.signedOut ?? []).filter((s) => s.exp > now() && s.session !== fingerprint(token)).slice(-(MAX_SIGNED_OUT - 1));
+      writeJson(userFile(user.id), { ...user, signedOut: [...kept, { session: fingerprint(token), exp: session.exp }] });
+      return true;
     },
 
     // ---- Sign in with Google ------------------------------------------------
@@ -331,5 +411,5 @@ function hashPassword(password, salt) {
 
 function publicUser(user) {
   if (user.guest) return { id: user.id, guest: true, email: null, name: "Guest", picture: null, createdAt: user.createdAt, expiresAt: user.expiresAt };
-  return { id: user.id, guest: false, email: user.email, name: user.name ?? null, picture: user.picture ?? null, verified: Boolean(user.verified), password: Boolean(user.passwordHash), createdAt: user.createdAt };
+  return { id: user.id, guest: false, email: user.email, name: user.name ?? null, picture: user.picture ?? null, verified: Boolean(user.verified), password: Boolean(user.passwordHash), setAside: Boolean(user.setAside), createdAt: user.createdAt };
 }

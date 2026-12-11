@@ -1306,7 +1306,7 @@ test("Blackwell cards are offered and rented on a CUDA 12.8 host; the Community 
 
 test("a sold-out size can be rented the moment one is free: the site watches with the page closed, rents within the price, holds the machine and tells the browser", async () => {
   // The browser's push subscription is kept with the account.
-  assert.equal((await post("/api/push/subscribe", { subscription: { endpoint: "https://push.example/abc", keys: { p256dh: "pk", auth: "au" } } })).status, 200);
+  assert.equal((await post("/api/push/subscribe", { subscription: { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "pk", auth: "au" } } })).status, 200);
   assert.equal((await post("/api/push/subscribe", { subscription: { endpoint: "http://insecure.example" } })).status, 400);
   assert.match((await json("/api/push/key")).key, /\S+/);
   // Watching the 141 GB size at no more than $3 an hour; none is free.
@@ -1336,7 +1336,7 @@ test("a sold-out size can be rented the moment one is free: the site watches wit
   assert.equal(body.watchResult.kind, "rented");
   assert.match(body.watchResult.text, /H200.* \$3\.59 an hour, with a 120 GB disk; held for you for 45 minutes/);
   assert.ok(body.holdUntil > Date.now() + 40 * 60e3, "held running for the person to come back");
-  assert.equal(pushed.at(-1).subscription.endpoint, "https://push.example/abc");
+  assert.equal(pushed.at(-1).subscription.endpoint, "https://fcm.googleapis.com/fcm/send/abc");
   assert.equal(pushed.at(-1).payload.title, "Your GPU is rented");
   assert.match(pushed.at(-1).payload.body, /held for you for 45 minutes\. Open HuggingFound to use it\./);
   // With a machine rented, a watch cannot start.

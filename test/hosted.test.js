@@ -212,7 +212,8 @@ test("an account with an email address and a password: made once, signed into wi
   server.accounts.findOrCreate({ email: "g@example.com", name: "G" });
   const viaGoogle = await post("/api/auth/login", { email: "g@example.com", password: "whatever-this-is" });
   assert.equal(viaGoogle.status, 401);
-  assert.match((await viaGoogle.json()).error, /signs in with Google/);
+  // And says no more than a wrong password does: not that the address has an account.
+  assert.equal((await viaGoogle.json()).error, (await (await post("/api/auth/login", { email: "nobody-at-all@example.com", password: "whatever-this-is" })).json()).error);
   // Whoever proves the address with Google owns it: the password is dropped.
   const owner = server.accounts.findOrCreate({ email: "mia@example.com", name: "Mia Real" });
   assert.equal(owner.verified, true);

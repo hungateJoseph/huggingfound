@@ -115,6 +115,29 @@ domain.
   idle watch does not stop it mid-conversation. `public/privacy.html` says
   this to visitors; keep it true when changing the server.
 - Deleting an account from Settings deletes the rented machine and the file.
+- Signing out ends the session on the server as well as in the browser: a
+  copy of its cookie opens nothing afterwards.
+- An account can also be made with an email address and a password. The
+  address is not verified, so such an account is never an owner's and
+  cannot rent on credit. When the address is later proven with Google, the
+  password stops working, sessions from before end, and what the password
+  account had saved (keys, the machine, where to send notices) is set
+  aside: a machine it rented is stopped, and all of it comes back only for
+  that account's password, asked for in the account window.
+
+### The address a visitor is counted by
+
+Limits on guessing (passwords, the dev code, asking whether addresses have
+accounts) count by the visitor's address. Behind Render the connection
+comes from a proxy and the address is in `X-Forwarded-For`, whose left end
+the visitor can write themselves; `src/client-address.js` reads it from the
+right instead, stepping over Render's private addresses and one layer of
+Cloudflare's. After a change of host, or after turning on Cloudflare's
+proxy for the domain (which adds a layer: set `HF_PROXY_HOPS=2`), open
+`/api/admin/address` signed in as an address in `ADMIN_EMAILS`: `address`
+should be your own public address, not a proxy's. If a host's proxies are
+public and not Cloudflare's, list their ranges in `HF_PROXY_RANGES`
+(`address/bits`, comma-separated).
 
 ### Guests
 

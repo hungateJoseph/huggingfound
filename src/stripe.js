@@ -109,7 +109,9 @@ export function createStripe({ secretKey = "", webhookSecret = "", fetchImpl = f
       if (!t || !given.length) throw new StripeError("Unsigned webhook.", 400);
       if (Math.abs(now() - Number(t) * 1000) > TOLERANCE_MS) throw new StripeError("Stale webhook.", 400);
       const expected = crypto.createHmac("sha256", webhookSecret).update(`${t}.${raw}`).digest("hex");
-      const ok = given.some((sig) => sig.length === expected.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)));
+      // Compared as bytes: a signature in another alphabet is the wrong one, not an error.
+      const want = Buffer.from(expected);
+      const ok = given.some((sig) => Buffer.from(String(sig)).length === want.length && crypto.timingSafeEqual(Buffer.from(String(sig)), want));
       if (!ok) throw new StripeError("Bad webhook signature.", 400);
       try {
         return JSON.parse(raw);

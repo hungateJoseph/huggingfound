@@ -17,7 +17,9 @@ import { AGENT_VERSION } from "../../src/plans.js";
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-browser-"));
 const { createServer } = await import("../../src/server.js");
 
-const stub = await startStubHub();
+// Models a later step adds to the Hub: a download onto a rented machine is of a model the Hub knows.
+const laterModels = [];
+const stub = await startStubHub({ extraModels: laterModels });
 // Renting a GPU is played by a stand-in RunPod, and the rented machine's
 // Ollama by a stand-in that answers at the proxy address.
 const runpod = await startStubRunpod();
@@ -2438,6 +2440,7 @@ await step("hosted: the bar opens one list of everything on the machine, with Op
   // with what is on the disk so far, not as a model to open or remove yet.
   const SDXL = "stabilityai/stable-diffusion-xl-base-1.0";
   rentedAgent.state.slowMs = 150;
+  laterModels.push({ id: SDXL, pipeline_tag: "text-to-image", library_name: "diffusers", tags: ["diffusers", "text-to-image", "stable-diffusion-xl"], downloads: 900000, likes: 5000, createdAt: "2023-07-25T00:00:00.000Z" });
   rentedAgent.state.files.push({ repo: SDXL, file: "model_index.json", gb: 3.2, engine: "diffusers" });
   const coming = await (await visitor.request.post(`${hostedBase}/api/run`, { data: { kind: "pull-image-model", args: { repo: SDXL, file: "sd_xl_base_1.0.safetensors" }, where: "rented", model: SDXL } })).json();
   assert.ok(coming.id);
@@ -2693,6 +2696,29 @@ await step("hosted: deleting the account deletes the machine and signs out", asy
   assert.equal(runpod.state.pods[podId].status, "TERMINATED");
   assert.equal(await visitor.locator("#rent-bar").isVisible(), false);
   assert.equal(await visitor.locator("#open-settings").isVisible(), true, "Settings stay open to the visitor");
+});
+
+await step("hosted: keys an earlier password account saved are set aside when the address is proven with Google, and come back for that account's password", async () => {
+  const early = hosted.accounts.register({ email: "bea@example.com", password: "beas-password-1", name: "Bea" });
+  hosted.accounts.saveSettings(early.id, { ANTHROPIC_API_KEY: "sk-ant-api03-beaskey0123456789abcdefBEA" });
+  const bea = hosted.accounts.findOrCreate({ email: "bea@example.com", name: "Bea" });
+  assert.equal(bea.setAside, true);
+  await visitor.context().addCookies([{ name: "hf_session", value: hosted.accounts.issue(bea.id), url: hostedBase }]);
+  await visitor.reload();
+  await visitor.waitForSelector("#account:not([hidden])");
+  await visitor.click("#account");
+  await visitor.waitForSelector("#set-aside");
+  assert.match(await visitor.locator("#keys-fold summary").textContent(), /none yet/);
+  // A wrong password says so and brings nothing back.
+  await visitor.fill("#aside-password", "not-beas-password");
+  await visitor.click("#set-aside button[type=submit]");
+  await visitor.waitForFunction(() => /password/i.test(document.querySelector("#aside-error")?.textContent ?? ""));
+  assert.match(await visitor.locator("#keys-fold summary").textContent(), /none yet/);
+  // The right one brings the key back, and the question goes away.
+  await visitor.fill("#aside-password", "beas-password-1");
+  await visitor.click("#set-aside button[type=submit]");
+  await visitor.waitForFunction(() => !document.querySelector("#set-aside") && /1 saved/.test(document.querySelector("#keys-fold summary")?.textContent ?? ""));
+  await visitor.click("#close-account");
 });
 
 await step("no errors reached the console", () => {
