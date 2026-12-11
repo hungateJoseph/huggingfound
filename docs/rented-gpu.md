@@ -221,6 +221,15 @@ The machine takes two to four minutes to start. Meanwhile:
   2 GB, oldest out first) until removed, whatever happens to the machine or
   the window, and each finished result is also saved to the computer as it
   comes, up to a size set in the try box.
+- Under each result, **Rate it** takes a number from 1 to 10 and a note.
+  The rating is kept in the browser (its own IndexedDB database, apart
+  from the results, so removing a result or the 2 GB limit does not take
+  the rating with it) with the prompt as typed, the prompt as it went to
+  the model when that differed, the effort, and what made it: the model
+  and each LoRA, fine-tune or add-on. It counts for each of those, and
+  their cards in the search results, in Browse and in the LoRA finder
+  carry a "!" that opens the ratings. Nothing reads the prompt on the
+  way: the site is never sent it.
 - The page sends the machine's secret only as the standard Authorization
   header: a browser asks the machine first whether a header may be sent,
   and a machine on an earlier image allows that one alone. The agent now
