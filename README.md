@@ -39,11 +39,12 @@ Plain Node and plain browser JavaScript: no framework, no bundler and no build s
 ```
 
 - **The server** (`src/server.js`) is one `node:http` server. It serves the page and a JSON API, and streams the output of long steps line by line. Each concern is a module beside it: the Hub client and scan (`hf.js`), ranking (`find.js`, `quality.js`, `intent.js`), what people say (`voices.js`, `sources.js`, `summarize.js`), the step plans and the commands that carry them out (`plans.js`, `runners.js`), renting (`rent.js`, `vast.js`), accounts (`accounts.js`) and the Claude check (`review.js`).
+- **Renting on credit.** The hosted site can also rent from its own RunPod or Vast.ai account for a signed-in person who has paid in through Stripe Checkout, so they need no account or key of their own. `managed.js` keeps one person's machines apart from another's and meters them by the minute, `ledger.js` is an append-only file of every payment and charge per account, and `stripe.js` is two `fetch` calls and a signature check. It is off until the site's keys are set.
 - **Only fixed commands run.** The page names a step; it never sends a command. The server builds each command from checked model and file names ([What it installs, and how](#what-it-installs-and-how)).
 - **The page** (`public/`) is one HTML file and a set of plain scripts in `public/js/`, loaded in order and sharing one scope, split by what they are for (search, the model window, chat, pictures and clips, renting, accounts and so on).
 - **The rented machine** (`gpu/`) is a Docker image built by GitHub Actions: Ollama for chat models, stable-diffusion.cpp for single-file image models, and a Python worker on diffusers for the families that need it (FLUX, Qwen-Image, Wan and others). A small agent (`gpu/agent.js`, no dependencies) downloads models onto the machine and takes requests from the browser directly, so what a person asks a model never passes through the site.
 - **Two modes, one codebase.** On a computer the app installs and runs things. Served on the web (`HUGGINGFOUND_HOSTED=1`) it runs nothing itself: it is the catalogue, the accounts and the renting. `Dockerfile` and `render.yaml` describe the hosted copy; [DEPLOY.md](DEPLOY.md) walks through hosting it.
-- **Tests** are `node:test` suites that run against stand-ins for the Hub, RunPod, Vast.ai, Ollama and the machine's agent, so they need no network or keys, and a Playwright run that drives the real page. The unit tests run on every push.
+- **Tests** are `node:test` suites that run against stand-ins for the Hub, RunPod, Vast.ai, Ollama and the machine's agent, so they need no network or keys, and a Playwright run that drives the real page. `test/security.test.js` plays people who should not get in: other accounts' machines, keys and credit, forged sessions and payment events, malformed requests. The unit tests run on every push.
 
 ## A hosted copy
 
@@ -165,10 +166,14 @@ src/plans.js          the step plan for a model on this computer
 src/runners.js        commands, downloads, releases, live step output
 src/rent.js           renting a GPU at RunPod and looking after the machine
 src/vast.js           the same at Vast.ai
+src/managed.js        renting on credit, from the site's own account
+src/ledger.js         each account's credit, a line per payment and charge
+src/stripe.js         Stripe Checkout and its signed events
 src/stock.js          which GPU sizes have been free, and when
 src/review.js         the Claude check and the hand-offs to Claude
 src/accounts.js       accounts and the keys kept with them on the hosted site
 src/push.js           browser notifications for a GPU watch
+src/client-address.js the address a request came from, behind the host's proxies
 src/envfile.js        reads and writes the .env file
 public/               the page: index.html, style.css and the scripts in js/
 gpu/                  the rented machine: its image, agent and Python worker
