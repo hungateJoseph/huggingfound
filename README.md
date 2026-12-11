@@ -106,12 +106,17 @@ No package manager is involved. Ollama comes from its GitHub releases; on a macO
 
 `tools/tester` has Claude play a person with an errand, use the site in a real browser, and write a report of what was broken, confusing or missing, with screenshots. It may rent a small GPU, held to a dollar a day. See `tools/tester/README.md`.
 
+## The daily checks
+
+`tools/daily` looks at the live site once a day without spending anything: every page in Chrome, Firefox and Safari and on two phones (loading times, layout, tap sizes, contrast, console errors, the buttons people use), every link, the spelling and grammar of the site's words, and a light set of security probes from outside. See `tools/daily/README.md`.
+
 ## Tests
 
 ```sh
 npm test               # unit and API tests, no network
 npm install            # once, for the browser test
 npm run test:browser   # drives the page in real Chrome against a stand-in hub
+npm run test:daily     # the daily checks, against the live site (--local for a copy here)
 ```
 
 ## Everything it does
@@ -182,6 +187,7 @@ gpu/                  the rented machine: its image, agent and Python worker
 docs/                 the rented GPU in detail: renting, clips and LoRAs, chat, hardware runs
 tools/video/          the demo film, rendered frame by frame
 tools/tester/         the daily tester
+tools/daily/          the daily checks: browsers, links, words, security
 test/                 node:test suites and the Playwright browser test
 ```
 

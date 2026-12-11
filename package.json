@@ -14,10 +14,12 @@
   "scripts": {
     "start": "node bin/huggingfound.js",
     "test": "node --test test/*.test.js",
-    "test:browser": "node test/browser/scan.mjs"
+    "test:browser": "node test/browser/scan.mjs",
+    "test:daily": "node tools/daily/run.mjs"
   },
   "devDependencies": {
-    "playwright": "^1.63.0"
+    "playwright": "^1.63.0",
+    "word-list": "^4.1.0"
   },
   "repository": {
     "type": "git",

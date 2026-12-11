@@ -1,0 +1,30 @@
+# Words the site uses that the dictionary does not hold. One to a line,
+# small letters. A word the daily check does not know is either a slip
+# to fix on the site or a word to add here.
+
+# names
+claude
+ollama
+civitai
+reddit
+lemmy
+cloudflare
+kontext
+localllama
+fosai
+ffmpeg
+
+# the trade's words
+gpu
+gpus
+runtime
+traceback
+decompilation
+cryptocurrency
+auth
+env
+min
+
+# ours
+untick
+unticked
