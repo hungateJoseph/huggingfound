@@ -203,7 +203,7 @@ environment points rentals at another build.
 Lets a signed-in visitor pay the site and rent a GPU with no RunPod or
 Vast.ai account. The site rents from its own account at each and takes
 the cost, plus a fee, from credit the visitor bought through Stripe.
-REMOTE.md ("Renting on credit") says how it works and what guards it. It
+docs/renting.md ("Renting on credit") says how it works and what guards it. It
 is off until the variables below are set, and everything else works
 without it.
 

@@ -32,7 +32,7 @@ Facts worth knowing:
 
 - [Repository](https://github.com/hungateJoseph/huggingfound): The server, the page, the rented machine's agent and its container image, and the tests.
 - [README](https://github.com/hungateJoseph/huggingfound/blob/main/README.md): Every feature, how to run the app on a computer, and the layout of the code.
-- [REMOTE.md](https://github.com/hungateJoseph/huggingfound/blob/main/REMOTE.md): How the rented GPU works: the agent, the image, and what has been verified on real hardware.
+- [docs/rented-gpu.md](https://github.com/hungateJoseph/huggingfound/blob/main/docs/rented-gpu.md): How the rented GPU works: renting, the agent and the image. Beside it in docs/: renting on credit, clips and LoRAs, chat, and what has been verified on real hardware.
 - [DEPLOY.md](https://github.com/hungateJoseph/huggingfound/blob/main/DEPLOY.md): How the hosted copy is deployed on Render and what it costs.
 
 ## Run it yourself

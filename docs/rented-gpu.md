@@ -1,0 +1,431 @@
+# Running big models on a rented GPU
+
+Some models are too big for a laptop: a 70B model is a 40 GB file and wants
+a 48 GB GPU. HuggingFound can keep its window on your computer and hand the
+heavy part to another machine. With a **chat server** set in Settings, chat
+models are downloaded and run on that machine; your computer only sends and
+receives text.
+
+The server is just [Ollama](https://ollama.com) on a machine with a GPU.
+There are two ways to get one: let HuggingFound rent it for you, or set one
+up yourself and connect to it through a tunnel.
+
+## Let HuggingFound rent it
+
+This works in the app on your computer and, signed in, on huggingfound.com.
+On the site your browser talks to the rented machine directly, so what you
+say to a model never passes through the site.
+
+HuggingFound can rent the machine at [RunPod](https://www.runpod.io), a GPU
+cloud that bills by the hour, and manage it for you: start it, point the
+chat server at it, stop it when it sits idle, and delete it when you are
+done. With a key of your own you pay RunPod; HuggingFound charges nothing
+and never sees your card. On huggingfound.com there is a second way, with
+no RunPod account at all: [pay the site](renting.md#renting-on-credit-no-runpod-or-vastai-account)
+and it rents the machine from its own account.
+
+1. Make a RunPod account and add some credit (ten dollars goes a long way;
+   see the prices below).
+2. In RunPod, on the **Credentials** page (Account, Credentials, API Keys), create a key with read and
+   write access. It has to make and stop machines.
+3. In HuggingFound's **Settings**, under **Rent a GPU by the hour**, paste
+   the key and save. The sizes on offer appear with the price an hour of the
+   cheapest card that is free right now:
+
+   | Size | Model files up to about | Examples | Typical price |
+   | --- | --- | --- | --- |
+   | 24 GB | 17 GB | 30B-class models at 4-bit | $0.30 to $0.70 an hour |
+   | 48 GB | 34 GB | 70B-class models at 4-bit | $0.40 to $1.20 an hour |
+   | 80 GB | 57 GB | 100B-class models, or 70B at higher quality | $1.60 to $3 an hour |
+   | 141 GB | 100 GB | the biggest open models | $3 to $4 an hour |
+
+4. Pick a size and a disk for its models (50 GB, or what the model you came
+   from needs with room to spare), and click **Rent it**. A disk can be grown
+   later, never shrunk: a model that will not fit the machine's disk says so
+   in its window, before anything is fetched, with a button that grows the
+   disk to the size it needs; the models already on it stay. Every chat model's window also
+   offers this: two buttons at the top choose between your computer and a
+   rented GPU, and choosing the GPU without one asks whether you have a
+   RunPod key, takes it, and opens this section with the right size chosen.
+
+The machine runs HuggingFound's own image (built with `gpu/Dockerfile` in this
+repository): Ollama for chat models, stable-diffusion.cpp for single-file
+image models, and a Python worker with the diffusers library for the
+families only it loads (FLUX, Qwen-Image, Wan and other video models),
+all behind a small agent. Speech models stay on your computer.
+
+The machine takes two to four minutes to start. Meanwhile:
+
+- A bar under the header shows what is rented, the price an hour, how long
+  it has run and roughly what that has cost, with **Stop** right there.
+- Every chat model's card and window shows whether it fits the rented GPU.
+- A model's window has one step, "Download the model on the chat server".
+  The machine fetches it straight from Hugging Face at data-centre speed,
+  and loads it into the GPU so the first message is quick.
+- The chat box, the saved conversation and "Ask Claude to check this" work
+  as before.
+- Every image model gets the same two buttons. On the machine its one step
+  is "Download the model on the rented GPU"; pictures are then made there in
+  seconds, asked for by your browser directly, shown in the page and saved
+  to your computer with Download. "Improve this" can have the same model on
+  the machine paint over a picture, with Claude writing the edit if asked.
+  Gated image models and ones published as several files stay on your
+  computer.
+
+### Stopping, starting and deleting
+
+- **Stop** ends the hourly charge. The disk and the models on it stay, and
+  RunPod charges for the disk every day, twice as much while the machine is
+  stopped as while it runs ($0.20 a gigabyte a month: a 50 GB disk is about
+  33 cents a day, $10 a month, for as long as the machine exists). The
+  Settings card says the figure for your disk. **Start** brings the machine
+  back in a minute or two with the models still there; if RunPod has no
+  card of that kind free at that moment, try again later.
+- **Delete machine and models** removes everything. Nothing is charged after
+  that. It is the only way to end the disk charge.
+- The machine **stops by itself** after a while without a chat, picture or
+  download: 30 minutes on a cheap card, 10 on one costing $2 an hour or
+  more, unless you set the minutes under the rented machine in Settings; 0
+  keeps it running until you stop it. A download in progress always keeps
+  it awake. **Stop the GPU when this finishes** under a download is ticked
+  unless you untick it once (remembered in the browser); the stop comes a
+  minute after the download and stands down when another of your
+  downloads is still going, when a request is at work on the machine by
+  then, or when the page sees requests waiting in that model's queue (it
+  takes the flag back and says so in the step's log). **Stop the rented
+  GPU after this picture** in the try box ends the bill the moment the
+  work is done rather than after an idle wait.
+- The page asks **whether you are still there** after 30 minutes without a
+  click or key while the machine runs, downloads included, and stops it
+  when nobody answers. The minutes are in Settings. That stop is refused
+  by the site (409, `busy`) while the machine is at work on a request,
+  asked from this window or any other: a working machine is never stopped
+  by the check; the page stands down and asks again later. The idle stop
+  defaults to 30 minutes whatever the card costs, and skips a busy
+  machine as before.
+- A stopped machine whose host has **no free card** ("No free GPU on this
+  machine's host"): the page asks Start again every minute for half an
+  hour by itself, says so in the bar with the count, and offers Stop
+  asking and Replace the machine meanwhile.
+- A **spend cap** stops the machine once the day's machines have cost the
+  amount you set ($50 unless changed), counted across stops, starts and
+  replaced machines from midnight UTC.
+- **One machine at a time.** Renting is refused while another HuggingFound
+  machine is running on the account, and stopped ones left from before are
+  offered for deletion first, since each bills for its disk. The bar says
+  when such machines exist even with nothing rented.
+- **What a picture or clip costs** is said before you pay: each preset in
+  the try box shows its time and machine cost at the rented card's price,
+  from a guess at first and from the measured time after the first one;
+  the rent confirm says the same for the model you opened, with the cost of
+  loading a big model the first time.
+- The Settings card shows **RunPod's bill for the account** for the last
+  week, GPU time apart from disks and by machine, and lists any **other
+  HuggingFound machines** on the account that this app no longer manages
+  (from an earlier session, or under a key since removed), with what their
+  disks cost a day and one button to delete them all.
+- **Quitting HuggingFound stops it** too (Ctrl+C in the terminal, or
+  closing the terminal). Untick "Stop it when HuggingFound quits" to keep
+  it running without the app, and remember it is billing.
+- If HuggingFound is not running, the machine still watches itself: it
+  stops after the same idle time without word from the app, and after a
+  day at most. Check the bar when you come back, or the pods page at
+  runpod.io.
+- **Replacing a machine costs the downloads again.** A fresh machine pulls
+  the machine image (about 9 GB) and fetches its models again, all on the
+  hourly rate; a 200 GB video model is a quarter of an hour or more on a
+  $10 an hour machine before the first clip. Prefer Stop and Start, which
+  keep the disk, and replace only when Start cannot find a card on the
+  machine's host.
+
+### What to know
+
+- Ollama on the machine answers at a long random address RunPod makes for
+  it (the machine's id and the port, on RunPod's proxy). Only this
+  computer knows it, it is never shown on the hosted site, and it goes
+  when the machine is deleted. Anyone who learned it could use the GPU, so
+  keep the settings file to yourself.
+- Gated models, and ones that need a file downloaded by hand, cannot be
+  fetched by the machine through HuggingFound; their window says so.
+- Fit and speed go by the card's memory; speed is a rough guess for a
+  modern NVIDIA card.
+- RunPod's stock is asked per card count and with the machine image's CUDA
+  floor, so a pair of cards is offered only when some host has two free,
+  not merely when the card exists. The sizes are kept for fifteen minutes;
+  Refresh prices asks again. Stock still moves between the listing and the
+  request: a card RunPod has just run out of is passed over for the next
+  free card of the size, up to three, and when all are gone the sizes are
+  refreshed and the card says so.
+- Big files are fetched in pieces over several connections at once (byte
+  ranges from the Hub's content network, eight 32 MB pieces in flight), the
+  way the hf_transfer tool does; one connection rarely fills a data-centre
+  link. A server that does not serve ranges gets one stream as before.
+- The machine weighs a download against its disk before fetching, file by
+  file as it goes, and stops with a plain message when the disk is full
+  rather than dying partway; a folder that stopped partway is not taken for
+  a whole model, and running the step again fetches only what is missing.
+- A machine that stops under a download (its idle timer, the daily cap, a
+  Stop, or RunPod itself) ends the step within seconds with the reason, not
+  after minutes of waiting on a dead link. The files it fetched stay on its
+  disk; running the step again starts the machine and goes on from them, and
+  half-written parts from the cut-off are swept when the machine comes up.
+  A download in progress keeps the idle timer from stopping the machine.
+- A machine at work is never stopped: not by the idle timer, the spend
+  cap or the still-there check. The site asks the machine whether it is
+  busy (a picture or clip the browser asked it for directly, a download)
+  before any stop of its own, the page tells the site the machine is in use
+  every so often while a clip is made and holds the still-there check until
+  it is done, and the cap stops the machine as soon as the work ends. A
+  machine that stops under a clip anyway (a Stop from another tab, RunPod
+  itself) is reported within seconds, with the reason, not waited on.
+- "Suggest a better description" under the prompt (with an Anthropic key)
+  has Claude read what was typed, and the starting picture when there is
+  one, and write the description these models follow: literal and
+  concrete, the motion spelt out, the camera stated, anything unwanted
+  moved to the avoid list since the models cannot read "no" or "do not".
+  It shows the suggestion, the avoid list and why, with Use it or Keep
+  mine; nothing is sent until the button is clicked. At High the expansion
+  shows the same way before anything is sent, editable, with Send this or
+  Send my words as typed; what is in the box goes to the model as it
+  stands, read by nobody again, and the caption says when it was edited.
+- Starting from a picture (a picked one, or the last frame of a clip being
+  continued), the words defer to it. The expansion and the next shot are
+  written with the picture in front of Claude and a brief that says the
+  person, clothes, place and light are decided by it and must be kept, not
+  re-described; and the avoid list gets "a different person, changed face,
+  changed hair, changed clothes, changed background, studio backdrop". Before
+  this, an expansion written blind invented a setting, and the model
+  followed the words over the picture: a different woman in a studio for a
+  360 turn. A full turn still asks the model to re-imagine the face when it
+  comes back; shorter turns and Medium or High hold identity better.
+- A clip is asked for by length in seconds and a quality (low, medium,
+  high); the page says what the model will make (the nearest frame count
+  its video VAE decodes) and guesses the time and cost. The levels differ
+  in kind: Low is a draft on a small canvas with 20 passes; Medium is the
+  model's full trained canvas, 30 passes and the family's standard avoid
+  list (used when nothing is typed to avoid); High is 50 passes and the
+  words expanded first by Claude, with a key, into the detailed shot
+  description these models follow best (shown in the log and the caption).
+  A picture's Max preset expands the words the same way. Replies are never
+  expanded: they revise the words that were asked. The guess is
+  adjusted from the clips made here: each one's time is measured against
+  the guess made for it, and the next guess leans on that.
+- Several requests can be queued; the queue runs itself, each request
+  starting as soon as the machine is free of the one under way, with no
+  click, so a list left under a model keeps the rented GPU working. A
+  request added while one runs waits and goes next. "Hold the queue"
+  collects requests to start by hand with Start all. Those that start
+  together are handed to the machine all at once, so it goes on with them
+  even if the page is left, and the machine can be told to stop when the
+  last is made (the stop waits for whatever is still queued). Everything made is kept in this browser under its model (up to
+  2 GB, oldest out first) until removed, whatever happens to the machine or
+  the window, and each finished result is also saved to the computer as it
+  comes, up to a size set in the try box.
+- The page sends the machine's secret only as the standard Authorization
+  header: a browser asks the machine first whether a header may be sent,
+  and a machine on an earlier image allows that one alone. The agent now
+  allows whatever headers a page asks about, so a page newer than the image
+  is never refused at that step; the secret check decides. The site's own
+  calls carry a second header too, for a proxy that drops the first.
+- A step that downloads many files shows "File N of M" in front of the
+  percentage, with the bar running over the whole set.
+- Each rented machine's agent is started with a secret of its own
+  (HF_AGENT_TOKEN, made at rent and kept with the rental as
+  RUNPOD_AGENT_TOKEN), and answers no request without it: not the page's,
+  not the site's, not anyone's who has learned the machine's proxy address.
+  The page gets it with the rental status, the site adds it to every call
+  it makes to that address. Ollama on the machine's other port is still
+  open to anyone with the address; it holds no results, but it can be used.
+- The queue and the log live under the model, not in the window: leaving
+  the model and coming back shows the queue as it was and the log as it
+  stands, with the lines still coming, and a result made meanwhile lands in
+  the window that is open then. A page reloaded while jobs ran finds them
+  on the machine and follows them again.
+- A clip longer than the model makes in one shot (on a model that starts
+  from a picture) is made as equal pieces of at most that length, each
+  from the last frame of the one before (the worker returns the last frame
+  as a picture, GET /jobs/:id/last), kept and shown as they come, then
+  joined on the machine (POST /jobs/join, ffmpeg concat, stream copy with
+  an encode as fallback) into one clip kept as "N s in K pieces". The
+  form offers the two apart: Short clip (one shot, the model's own range)
+  and Long clip (from one second past that up to six shots' worth, a
+  minute at most), each with its own length box range and remembered
+  length, and the estimate line says how it will be made. With an
+  Anthropic key there is a third, Scene: Claude lays the words out as
+  shots (review mode "scene": the length asked and the model's one-shot
+  range go to it; it answers "Shot N (T s): ..." lines, cut at rest, each
+  repeating who and where). On a two-card machine (the 282 GB size) the
+  worker puts a modular pipeline's text encoder on the second card and
+  the transformer and decoders whole on the first (`on_two_cards`, mode
+  "two-cards"), so MiniMax-H3 runs every pass at full speed instead of
+  taking turns from the machine's memory; the pipeline is made to report
+  the first card as its device, and hooks on the encoder move its inputs
+  over and a top-level call's answers back. Image version 10. A scene goes by way of "Preview Claude's
+  scene setup", which stands in for Generate and Add to queue: the shots
+  show as editable rows (length and words, add and remove), then
+  "Generate this scene", "Add to queue" or "Discard". The preview works
+  while the machine is busy with something else (the next request can be
+  prepared, picture and all, and read over meanwhile); then only the queue
+  is offered, and the scene runs next by itself. What is in the rows goes
+  to the model shot by shot, unreviewed, each shot from the last frame of
+  the one before, then joined as "T s as a scene of N shots". No Shot
+  lines: the preview says so, shows what Claude wrote instead, and the
+  words can go as a plain long clip of equal pieces. The lines are read
+  however they are dressed (bold, bullets, "seconds", a running-time
+  range) and a closing "Note:" line is shown as Claude's note. With a
+  starting photo in front of it Claude may write no shots; the page then
+  asks once more with the photo described rather than shown
+  (`pictureUnseen`), and says so above the rows and in the log. Scene
+  only shows with an Anthropic key saved or entered. A machine from before joining
+  leaves the pieces one by one.
+- Placement: twice in a day a two-card and a one-card H200 pod in EUR-IS-4
+  sat listed as running with no container for ten minutes and more (the
+  proxy answering 404 on both ports), while a pod in US-NC-1 came up in
+  under four. The status now remembers such a data centre for a day
+  (`RUNPOD_SLOW_DCS`, "EUR-IS-4@<ms>,…", written when a pod has been
+  RUNNING without a runtime for ten minutes), the summary carries
+  `slowDataCenters`, the bar's warning names the data centre and says the
+  next rent is placed away from it, and `rent()` passes `dataCenterIds`
+  (the data centres the catalogue lists the card in stock, less the slow
+  ones; `GET /catalog/gpus?include=AVAILABILITY` gives `dataCenters` per
+  card, kept on each tier's cards) when there is something to avoid; a
+  stock refusal with a preference list is retried without one. Stub:
+  `state.dataCenters[gpuId]`, default US-KS-2 and EUR-IS-4 for every card;
+  `state.refusePlacement` refuses a create that names data centres; a pod
+  lands in the first preferred data centre.
+- Image 22: the agent's `usedGb()` walked the models folder and the
+  add-ons folder and then their parent as well, so 142 GB read as 284,
+  the disk as full, and each grow was followed by a demand for ten more.
+  The walk now takes each folder once (a root inside another is dropped);
+  the site sets aside a used figure larger than the disk itself (server
+  `plausibleUsed`, plan `counted`) and goes by the models' sizes instead,
+  which ends the loop for a machine on image 21 as soon as the site
+  deploys, though that machine's own per-file check still refuses until
+  it is replaced.
+- Diagnostics (image 21). The machine keeps a journal on its disk beside
+  the models (`journal.log`, 4 MB, oldest out): agent start with version,
+  disk and idle settings; worker start and stop (with its last lines);
+  every load (what, with which LoRAs, for which workflow; the mode and
+  note it ended in); every job done (size, frames, seconds) or failed
+  (what, the error, the worker's traceback); downloads. The worker's
+  stderr tail is 200 KB in memory. The worker answers a failure with
+  `trace` (the traceback, 6 KB) and `phase`; the agent keeps the last 20
+  failures (`failures`, with kind/what/error/trace/phase/jobId). `GET
+  /diagnostics` gives it all: version, uptime, env (HF_DISK_GB, the disk
+  hint, idle, allocator), the Python check (now with versions of torch,
+  diffusers, transformers, peft, av, accelerate, bitsandbytes,
+  safetensors, CUDA, bf16, every card), the disk reading, models and
+  add-ons on it, what is loaded (mode, note), the worker's state and tail,
+  the image server's state, the last jobs and downloads, the failures and
+  the journal's tail; `GET /journal?lines=N` the raw journal. The page: a
+  failed request is followed in the log by "The machine's account: …
+  (while …)" and the last 14 traceback lines, read from the report; the
+  GPU panel has "Machine report" (a readable text of all of the above
+  plus failures remembered in this browser from earlier machines,
+  `machineFailures` in localStorage) with a Copy button, meant to be
+  pasted when asking for help. The memory note on load names each
+  component's precision and device.
+
+## Set one up yourself
+
+Any provider that gives you a Linux machine with an NVIDIA GPU and SSH
+access works too. The rest of this page connects one of those safely.
+
+### 1. Rent a machine
+
+RunPod, Lambda, Vast.ai and others bill by the hour while the machine is on.
+Pick the GPU by the size of the model file, which HuggingFound shows on every
+card:
+
+| GPU memory | Model files up to about | Examples |
+| --- | --- | --- |
+| 24 GB | 20 GB | 30B-class models at 4-bit |
+| 48 GB | 40 GB | 70B-class models at 4-bit |
+| 80 GB | 70 GB | 100B-class models, or 70B at higher quality |
+
+Give it a disk larger than the models you plan to keep, since they are stored
+there. On providers with a separate persistent volume, point Ollama at it so
+the models survive a restart, for example `export OLLAMA_MODELS=/workspace/ollama`
+before starting Ollama.
+
+### 2. Install Ollama on it
+
+Connect with the SSH command the provider shows, then:
+
+```sh
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+That installs Ollama and starts it, listening only on the machine itself
+(`127.0.0.1:11434`). Leave it that way. If the provider's image has no service
+manager, start it by hand with `ollama serve &`.
+
+### 3. Open a tunnel from your computer
+
+Ollama has no password, so it should never be opened to the internet. An SSH
+tunnel carries it to your computer privately. In a terminal on your computer:
+
+```sh
+ssh -N -L 11435:127.0.0.1:11434 user@your-server-address
+```
+
+Use the user, address and any `-p PORT` or `-i KEY` the provider gave you for
+SSH. The command prints nothing and stays running; that is the tunnel. Port
+11435 is used on your side so an Ollama on your own computer can keep 11434.
+
+### 4. Point HuggingFound at it
+
+In **Settings**, under **Chat server**:
+
+- Address: `http://127.0.0.1:11435`
+- GPU memory on that server: the number from step 1, for example `48`
+
+Save. The line underneath says "Connected to Ollama" with its version when the
+tunnel is up.
+
+From then on:
+
+- Every chat, coding, math and vision model shows whether it fits the
+  server's GPU, and its speed there, instead of on your computer.
+- A model's window has one step, "Download the model on the chat server". The
+  server fetches it straight from Hugging Face.
+- The chat box, the saved conversation and "Ask Claude to check this" work as
+  before.
+- "Scan this computer" lists what the server holds, marked "on the chat
+  server", with Remove to free its disk.
+
+Image and speech models are not affected; they still run on your computer, or
+on the image server if you set one.
+
+### 5. When you are done
+
+- Close the tunnel with Ctrl+C. HuggingFound will say the server is not
+  answering until you open it again.
+- **Stop the machine at the provider** to stop the hourly charge. Most keep
+  charging a little for the disk while it is stopped; delete the machine to
+  stop that too, and the models go with it.
+- "Use this computer" in Settings switches chat models back to your own
+  machine. Nothing on the server is touched.
+
+### A private network instead of a tunnel
+
+If the server and your computer are on the same private network, such as
+Tailscale, start Ollama with `OLLAMA_HOST=0.0.0.0` on the server and use its
+private address in Settings, for example `http://100.101.102.103:11434`. Only
+do this on a network you control; anyone who can reach that port can use the
+GPU and delete the models.
+
+### Limits
+
+- Gated models and models that need a file downloaded by hand cannot be
+  fetched by the server through HuggingFound; their window says so.
+- Ollama does not report its hardware, so fit and speed go by the GPU memory
+  you entered. Speed is a rough guess for a modern NVIDIA card.
+
+## More
+
+- [Renting](renting.md): the providers, renting on credit, and what a visitor to the hosted site can do.
+- [Clips and LoRAs](video.md): how video models are run, sped up and steered.
+- [Chat on the rented machine](chat.md): long replies, split models and the proxy in between.
+- [The page and accounts](page.md): the front page, a model's window, and who sees adult models.
+- [What has run on hardware](hardware-runs.md): what was tried on a real machine, and what has not been yet.
