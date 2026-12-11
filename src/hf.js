@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { wantedKind } from "./quality.js";
 import { categorize, describe } from "./categorize.js";
 
@@ -378,4 +379,18 @@ export function repoFiles(files) {
 export function quantTag(fileName) {
   const m = /[-.]((?:I?Q\d[_A-Z0-9]*)|F16|BF16|f16|bf16)\.gguf$/i.exec(String(fileName).replace(SPLIT_RE, ".gguf"));
   return m ? m[1] : null;
+}
+
+// A repository's name on the Hub: owner/name.
+export const MODEL_ID_RE = /^[\w.-]+\/[\w.-]+$/;
+
+// The scan as last written to disk, or only when it was made and how much is in it.
+export function readScan(file, { meta = false } = {}) {
+  if (!fs.existsSync(file)) return null;
+  try {
+    const scan = JSON.parse(fs.readFileSync(file, "utf8"));
+    return meta ? { at: scan.at, count: scan.models.length, newCount: scan.models.filter((m) => m.isNew).length } : scan;
+  } catch {
+    return null;
+  }
 }

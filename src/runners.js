@@ -1358,3 +1358,9 @@ function walk(dir) {
   }
   return out;
 }
+
+// The runner report for a computer that has nothing installed: what the
+// hosted site shows, since it cannot see the visitor's machine.
+export function noRunners() {
+  return { brew: false, winget: false, ffmpeg: false, ollama: { installed: false, running: false, models: [] }, whisper: { installed: false }, sd: { installed: false, server: false, loaded: null }, models: [] };
+}

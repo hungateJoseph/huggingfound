@@ -133,3 +133,9 @@ export function fasterCards(picked, offers) {
   }
   return out.sort((a, b) => b.times - a.times).slice(0, 3);
 }
+
+// A card's speed: the sentence, and the one word shown in its place.
+export function speedOf(args) {
+  const e = estimate(args);
+  return { speed: e.text, speedWord: e.word ?? "" };
+}
