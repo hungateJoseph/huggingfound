@@ -108,7 +108,8 @@ for (const small of document.querySelectorAll("#settings .key .field small")) {
 }
 $("#open-settings").addEventListener("click", () => {
   $("#settings").hidden = false;
-  if (!state.hosted) renderStorage($("#local-body").hidden ? ["settings"] : ["local", "settings"]).catch(() => ($("#storage-total").textContent = "Could not read the models folder."));
+  // Not before the page knows where it is: the hosted site keeps no models folder.
+  if (state.hosted === false) renderStorage($("#local-body").hidden ? ["settings"] : ["local", "settings"]).catch(() => ($("#storage-total").textContent = "Could not read the models folder."));
 });
 $("#close-settings").addEventListener("click", () => ($("#settings").hidden = true));
 $("#close-modal").addEventListener("click", () => {
