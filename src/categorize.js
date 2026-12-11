@@ -87,6 +87,10 @@ function runnerFor(model, cats, gguf) {
     const parts = /flux|klein|qwen|wan|hunyuan|z-image|lumina|chroma|kolors|pixart|sana|cogview|hidream|stable-diffusion-3|sd3|lora|openvino|onnx|tensorrt|coreml/i.test(model.id) || rawTags.some((t) => /^(flux|flux2|klein|qwen-image|wan|hunyuan|sd3|stable-diffusion-3)$/.test(t));
     const sdPipeline = rawTags.includes("stable-diffusion-xl") || rawTags.includes("stable-diffusion") || rawTags.some((t) => /^diffusers:stablediffusion(xl)?(img2img|inpaint)?pipeline$/.test(t));
     const single = !parts && (family || sdPipeline || model.library_name === "diffusion-single-file" || rawTags.includes("diffusion-single-file"));
+    // The first releases ("stable-diffusion-v-1-4-original") hold .ckpt
+    // files alone, which nothing here loads; the same models' later
+    // repositories carry safetensors and run.
+    if (single && /-original$/i.test(model.id) && !rawTags.some((t) => /^(safetensors|gguf|diffusers)$/.test(t))) return { id: "sd", name: "stable-diffusion.cpp", easy: false };
     if (single) return { id: "sd", name: "stable-diffusion.cpp", easy: true };
     // Everything else in the image category (FLUX, Qwen-Image, Wan and
     // the video families, any diffusers folder of an unknown family) is
@@ -116,7 +120,7 @@ export function describe(model, categories) {
   if (categories.includes("vision")) parts.push("can look at images");
   if (categories.includes("images")) {
     const video = /video/.test(model.pipeline_tag ?? "") || (model.tags ?? []).some((t) => /video/.test(String(t)));
-    parts.push(video ? `generates video clips from ${(model.tags ?? []).some((t) => /image-to-video/.test(String(t))) || /image-to-video/.test(model.pipeline_tag ?? "") ? "text or a picture" : "text"}${(model.tags ?? []).some((t) => /audio|ltx-2|minimax-h3/i.test(String(t))) || /ltx-2|minimax-h3/i.test(model.id) ? ", with sound" : ""}` : "generates images from text");
+    parts.push(video ? `generates video clips from ${(model.tags ?? []).some((t) => /image-to-video/.test(String(t))) || /image-to-video/.test(model.pipeline_tag ?? "") ? "text or a picture" : "text"}${(model.tags ?? []).some((t) => /audio|ltx-2|minimax-h3/i.test(String(t))) || /ltx-2|minimax-h3/i.test(model.id) ? ", with sound" : ""}` : /^(image-to-image|image-editing|inpainting)$/.test(model.pipeline_tag ?? "") ? "changes a picture you give it" : "generates images from text");
   }
   if (categories.includes("speech")) parts.push("transcribes speech");
   if (categories.length === 1 && categories[0] === "chat") parts.push("general chat and writing");

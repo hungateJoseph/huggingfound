@@ -18,7 +18,7 @@ function makesOf(m) {
   else if (cats.includes("vision") || pipeline === "image-text-to-text") kind = "vision";
   else if (runner === "ollama" || pipeline === "text-generation" || cats.some((c) => ["chat", "coding", "math", "nsfw-writing"].includes(c))) kind = "text";
   else kind = "other";
-  const text = { addon: "Add-on for image models", video: "Makes video", images: "Makes images", speech: "Transcribes speech", audio: "Makes sound", vision: "Text, understands images", text: "Text only, no pictures", other: pipeline ? pipeline.replace(/-/g, " ") : "Other" }[kind];
+  const text = { addon: "Add-on for image models", video: "Makes video", images: /^(image-to-image|image-editing|inpainting)$/.test(pipeline) ? "Changes pictures" : "Makes images", speech: "Transcribes speech", audio: "Makes sound", vision: "Text, understands images", text: "Text only, no pictures", other: pipeline ? pipeline.replace(/-/g, " ") : "Other" }[kind];
   return { kind, text, fits: (want) => (want === "images" ? kind === "images" : want === "video" ? kind === "video" : true) };
 }
 

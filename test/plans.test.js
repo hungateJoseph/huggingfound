@@ -107,6 +107,28 @@ test("a repository without a loadable file says so", () => {
   const plan = buildPlan({ model, files: model.files, machine, detected: nothing(), hasToken: false });
   assert.equal(plan.runnable, false);
   assert.match(plan.reason, /no single checkpoint/);
+  assert.match(plan.reason, /"Easy to set up" tab \(Browse all models/, "the list it points to is named where the page has it");
+});
+
+test("one of the first releases, kept as .ckpt files alone, is not offered as easy and says why it cannot run", () => {
+  const model = summarize({ id: "CompVis/stable-diffusion-v-1-3-original", pipeline_tag: "text-to-image", tags: ["stable-diffusion", "text-to-image"] });
+  assert.deepEqual([model.runner.id, model.runner.easy], ["sd", false]);
+  assert.ok(!model.categories.includes("easy"));
+  const plan = buildPlan({ model, files: [{ name: "sd-v1-3.ckpt", gb: 4 }, { name: "sd-v1-3-full-ema.ckpt", gb: 7.2 }], machine, detected: nothing(), hasToken: false });
+  assert.equal(plan.runnable, false);
+  assert.match(plan.reason, /only as \.ckpt files/);
+  // The same family's later repository, with safetensors, still is.
+  assert.equal(summarize({ id: "stable-diffusion-v1-5/stable-diffusion-v1-5", pipeline_tag: "text-to-image", library_name: "diffusers", tags: ["diffusers", "safetensors", "stable-diffusion"] }).runner.easy, true);
+});
+
+test("an image model on the rented GPU takes a picture to change: a model made for editing needs one, any other may be given one", () => {
+  const gpu = { url: "http://agent", running: true, rented: true, files: ["Qwen/Qwen-Image-Edit/model_index.json"], folders: {}, addons: [] };
+  const files = [{ name: "model_index.json", gb: 0 }, { name: "transformer/diffusion_pytorch_model.safetensors", gb: 20 }, { name: "vae/diffusion_pytorch_model.safetensors", gb: 0.3 }, { name: "text_encoder/model.safetensors", gb: 8 }];
+  const editor = summarize({ id: "Qwen/Qwen-Image-Edit", pipeline_tag: "image-to-image", library_name: "diffusers", tags: ["diffusers", "safetensors", "image-to-image"] });
+  assert.equal(editor.summary, "changes a picture you give it");
+  const plan = buildPlan({ model: editor, files, machine, detected: { ...nothing(), gpu }, hasToken: false });
+  assert.equal(plan.runnable, true);
+  assert.equal(plan.tryWith.picture, "required");
 });
 
 test("a diffusers family runs on a rented GPU only: the plan asks for one, then is one folder download with presets", () => {
@@ -126,7 +148,7 @@ test("a diffusers family runs on a rented GPU only: the plan asks for one, then 
   assert.deepEqual(plan.steps[0].args.files, ["model_index.json", "transformer/config.json", "transformer/diffusion_pytorch_model.fp16.safetensors", "text_encoder/model.safetensors", "vae/diffusion_pytorch_model.safetensors"], "the index, configs and one copy of each weight: the half-precision variant over the full one, safetensors over .bin, no single-file duplicate, no demo pictures");
   assert.equal(plan.file.files.find((f) => /fp16/.test(f.from)).to, "transformer/diffusion_pytorch_model.safetensors", "a variant is saved under the plain name");
   assert.match(plan.steps[0].title, /5 files on the rented GPU \(19\.3 GB\)/);
-  assert.deepEqual(plan.tryWith, { kind: "image", repo: "someone/Open-Flux", file: "model_index.json", agent: "http://agent", engine: "diffusers" });
+  assert.deepEqual(plan.tryWith, { kind: "image", repo: "someone/Open-Flux", file: "model_index.json", agent: "http://agent", engine: "diffusers", picture: "optional" });
   assert.deepEqual([plan.qualities.default.steps, plan.qualities.default.width, plan.qualities.default.cfg], [28, 1024, 3.5], "FLUX presets");
   assert.equal(plan.qualities.max.expand, true, "a picture's Max preset has the words expanded first");
   assert.equal(plan.qualities.default.expand, undefined);

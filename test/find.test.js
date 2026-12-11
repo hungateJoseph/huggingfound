@@ -15,6 +15,18 @@ test("query words drop filler and intents come from the wording", () => {
   assert.equal(intentCategories("something else").size, 0);
 });
 
+test("the small words of a request told as a story are not searched for", () => {
+  assert.deepEqual(queryWords("my holiday photo came out too dark, brighten it without washing out the sky"), ["holiday", "photo", "dark", "brighten", "washing", "sky"]);
+});
+
+test("a search that is a model's name, typed as its maker writes it, puts the models called that first", () => {
+  const sdxl = { id: "stabilityai/stable-diffusion-xl-base-1.0", name: "stable-diffusion-xl-base-1.0", pipeline: "text-to-image", categories: ["easy", "images"], runner: { id: "sd", easy: true }, likes: 9000, downloads: 5e6, summary: { long: ["Users: The standard for images"] } };
+  const kontext = { id: "black-forest-labs/FLUX.1-Kontext-dev", name: "FLUX.1-Kontext-dev", pipeline: "image-to-image", categories: ["images"], runner: { id: "diffusers", easy: false, gpu: true }, likes: 900, downloads: 2e5, summary: null };
+  const found = rankModels("FLUX.1-Kontext", { hub: [sdxl, kontext], scanned: [] });
+  assert.equal(found.models[0].id, kontext.id);
+  assert.ok(found.models[0].why.includes("called that"));
+});
+
 test("what people say and the category outrank a bare name, and Python-only models sink", () => {
   const { models } = rankModels("good for roleplay and story writing", { hub: [python], scanned: [chat, coder, python, image] });
   assert.equal(models[0].id, chat.id, "the model whose users praise roleplay comes first");

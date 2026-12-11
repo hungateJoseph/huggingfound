@@ -73,6 +73,10 @@ function shape(raw, by) {
   };
 }
 
+// Words that ask for a picture to be changed, and words that name a picture.
+const CHANGES = /\b(edit|edits|editing|editor|brighten|brighter|lighten|darken|retouch|retouching|enhance|enhancing|upscale|upscaling|upscaler|restore|restoring|restoration|colou?ri[sz]e|colou?ri[sz]ation|relight|relighting|inpaint|inpainting|outpaint|outpainting|sharpen|denoise|deblur|unblur|remove|erase|recolou?r|touch up|clean up|img2img|image-to-image)\b/i;
+const PICTURE = /\b(photo|photos|photograph|photographs|picture|pictures|image|images|pic|pics|selfie|selfies|portrait|portraits|snapshot|snapshots|img2img|image-to-image)\b/i;
+
 // What the files alone say, for when no model reads the request: a picture
 // attached to a search means a model that works on a picture, and so on.
 // The words can still say otherwise ("describe", "animate").
@@ -87,6 +91,10 @@ export function attachmentIntent(q, attachments = []) {
   if (has("video")) return shape({ wants: "edit-video", pipelines: ["video-to-video"], terms: [], about: "A model that changes a video you give it" }, "files");
   if (has("audio")) return shape({ wants: "speech-to-text", pipelines: ["automatic-speech-recognition"], terms: [], about: "A model that writes down what is said in a recording" }, "files");
   if (has("code")) return shape({ wants: "code", pipelines: ["text-generation"], terms: ["coder"], about: "A model that reads and writes code" }, "files");
+  // No file, and the words still ask for a picture to be changed ("photo
+  // editing", "brighten my photos", a model named Qwen-Image-Edit): the
+  // same reading, from the words.
+  if (!has("video") && CHANGES.test(text) && PICTURE.test(text)) return shape({ wants: "edit-image", pipelines: ["image-to-image"], terms: [], about: "A model that changes a picture you give it" }, "words");
   return null;
 }
 

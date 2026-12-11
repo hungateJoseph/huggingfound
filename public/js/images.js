@@ -20,6 +20,26 @@ function shortDuration(seconds) {
   return `${(seconds / 60).toFixed(seconds < 600 ? 1 : 0).replace(/\.0$/, "")} min`;
 }
 
+// A person's own picture fitted to a model's canvas: its long side brought
+// to the canvas's, its shape kept to the nearest 64 pixels a side (the
+// grain every family here draws on), as a PNG.
+async function fitPicture(file, side) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(`${file.name} could not be read as a picture; a JPEG, PNG or WebP works`);
+  }
+  const scale = side / Math.max(bitmap.width, bitmap.height);
+  const snap = (n) => Math.max(256, Math.round((n * scale) / 64) * 64);
+  const c = document.createElement("canvas");
+  c.width = snap(bitmap.width);
+  c.height = snap(bitmap.height);
+  c.getContext("2d").drawImage(bitmap, 0, 0, c.width, c.height);
+  bitmap.close?.();
+  return { data: c.toDataURL("image/png"), width: c.width, height: c.height };
+}
+
 function renderImage(box, t) {
   const plan = state.plan;
   let saved = "default";
@@ -122,6 +142,8 @@ function renderImage(box, t) {
     ${addonHtml}
     ${settingsHtml}
     ${video && t.startPicture ? `<label class="field"><span>Starting picture${t.startPicture === "required" ? "" : " (optional)"}</span><input type="file" id="video-start" accept="image/*"><small class="muted">The clip begins from it.</small></label>` : ""}
+    ${!video && !addon && t.agent && t.picture ? `<label class="field"><span>Picture to change${t.picture === "required" ? "" : " (optional)"}</span><input type="file" id="video-start" accept="image/*"><small class="muted">${t.picture === "required" ? "A photo or picture of yours. This model changes it as your words say (brighten it, remove the sign, make it a watercolour) and keeps the rest." : "A photo or picture of yours, to paint over as your words describe. Without one, the picture is drawn from the words alone."}</small></label>
+    ${t.picture === "optional" ? `<label class="field" id="picture-change-field" hidden><span>How much to change <output id="picture-change-out">0.50</output></span><input type="range" id="picture-change" min="0.1" max="0.95" step="0.05" value="0.5"><small class="muted">Low keeps your picture almost as it is; high repaints it freely, keeping only its layout. Describe the whole picture as it should look, not only the change.</small></label>` : ""}` : ""}
     ${video && t.clip ? `<label class="field"><span>${t.clip === "instruction" ? "The clip to change" : "Starting clip (optional)"}</span><input type="file" id="video-clip" accept="video/mp4,video/webm,video/quicktime,video/*"><small class="muted" id="video-clip-help">${clipHelp(t)}</small></label>
     ${t.clip === "strength" ? `<label class="field" id="video-change-field" hidden><span>How much to change <output id="video-change-out">0.70</output></span><input type="range" id="video-change" min="0.1" max="0.95" step="0.05" value="0.7"><small class="muted">Low keeps the clip almost as it is; high repaints it freely, keeping only its motion and framing.</small></label>` : ""}
     <label class="field" id="video-region-field" hidden><span>Only change (optional)</span><input type="text" id="video-region" maxlength="120" placeholder="for example: the watch on his wrist"><small class="muted">Name the part of the clip to change and the rest is kept exactly. A small vision model on the machine finds the part in every frame, so it follows it as it moves, and keeps the person's face and hair out of it unless you name them; with a LoRA ticked, its effect lands there alone. ${t.clip === "strength" ? "With a part named, describe what that part should become." : "Say in the description what the part should become."}</small></label>
@@ -129,7 +151,7 @@ function renderImage(box, t) {
     ${video && t.references === true ? `<label class="field"><span>Reference pictures (optional, up to 9)</span><input type="file" id="video-refs" accept="image/*" multiple><small class="muted">Photos of the people and things to show. Used instead of the starting picture.</small></label>` : video && t.references === false ? `<p class="muted small ref-note"><span>Optional: clips from several photos at once need ${t.referenceGb ? `${t.referenceGb.toFixed(0)} GB` : "an extra part"} more on the machine${t.referenceGrowTo ? `, more than its disk has free` : ""}.</span> ${t.referenceGrowTo ? (state.rental?.provider === "vast" ? `<button class="ghost" id="replace-for-refs">Replace the machine with a ${t.referenceGrowTo} GB disk</button>` : `<button class="ghost" id="grow-for-refs">Grow the disk to ${t.referenceGrowTo} GB</button>`) : `<button class="ghost" id="get-refs">Add it</button>`}</p>` : ""}
     ${video && t.lastPicture ? `<label class="field"><span>Last picture</span><select id="video-last"><option value="same" ${t.lastPicture === "same" ? "selected" : ""}>the same picture: the clip ends where it began</option><option value="none" ${t.lastPicture === "none" ? "selected" : ""}>none: the clip ends where the model takes it</option><option value="file">another picture</option></select><input type="file" id="video-last-file" accept="image/*" hidden><small class="muted">${t.lastPicture === "same" ? "This LoRA was trained to come back to its starting frame, a full orbit; keep the same picture unless you want it to end elsewhere." : "The model can be given a frame to end on."}</small></label>` : ""}
     <div class="prompt-input">
-      <textarea id="image-prompt" rows="2" placeholder="${t.clip === "instruction" ? "Say what to change in the clip, for example: change the print on the shirt to read 2020" : video ? "Describe a short clip, for example: waves rolling onto a beach at dusk, slow camera pan" : "Describe a picture, for example: a lighthouse at dusk, oil painting"}"></textarea>
+      <textarea id="image-prompt" rows="2" placeholder="${t.clip === "instruction" ? "Say what to change in the clip, for example: change the print on the shirt to read 2020" : video ? "Describe a short clip, for example: waves rolling onto a beach at dusk, slow camera pan" : t.picture === "required" ? "Say what to change in your picture, for example: brighten it without washing out the sky" : "Describe a picture, for example: a lighthouse at dusk, oil painting"}"></textarea>
       <span class="go-buttons"><button class="primary" id="image-go">${video ? "Generate a clip" : "Generate"}</button>${t.agent ? `<button class="ghost" id="queue-add" title="Starts as soon as the machine is free of the request under way, then the next after it; each is kept here and saved as it finishes">Add to queue</button>` : ""}${canScene ? `<button class="primary" id="scene-preview" hidden title="Claude lays the scene out as shots and shows them here, to read and change; nothing goes to the machine until you say so. This works while the machine is busy with something else">Preview Claude's scene setup</button>` : ""}</span>
     </div>
     ${t.agent && claudeAvailable() ? `<p class="tools-row suggest-row"><button class="ghost" id="suggest-go" title="Claude reads what you typed, and the starting picture if there is one, and writes the description these models follow best; with a LoRA ticked, in the shape its creator prompts for it, with the strength and settings they call for; you choose whether to use it">${esc(suggestLabel(t))}</button></p>
@@ -159,6 +181,9 @@ function renderImage(box, t) {
     notice("The image model was unloaded from memory.", "ok");
   });
   box.querySelector("#addon-scale")?.addEventListener("input", (e) => (box.querySelector("#addon-scale-out").value = e.target.value));
+  // How much of a person's own picture to change is asked once one is picked.
+  box.querySelector("#picture-change")?.addEventListener("input", (e) => (box.querySelector("#picture-change-out").value = Number(e.target.value).toFixed(2)));
+  if (box.querySelector("#picture-change-field")) box.querySelector("#video-start")?.addEventListener("change", (e) => (box.querySelector("#picture-change-field").hidden = !e.target.files.length));
   box.querySelector("#video-last")?.addEventListener("change", (e) => {
     const file = box.querySelector("#video-last-file");
     if (file) file.hidden = e.target.value !== "file";
@@ -550,7 +575,7 @@ function renderImage(box, t) {
   const makeItem = (prompt) => {
     const c = chosen();
     const typed = $("#image-negative").value.trim();
-    return { prompt, negative: typed || (spec?.avoid && c.level && c.level !== "low" ? spec.avoid : ""), quality: c.quality ?? null, level: c.level ?? null, q: c.q, expand: Boolean(c.q?.expand), settings: c.text, pieces: c.pieces ?? 1, each: c.eachText ?? c.text, seed: randomSeed(), estimate: c.estimate ? { base: c.estimate.base, seconds: c.estimate.seconds } : null, follow: c.follow ?? null, startFile: box.querySelector("#video-start")?.files[0] ?? null, refFiles: [...(box.querySelector("#video-refs")?.files ?? [])].slice(0, t.clip ? 3 : 9), clipFile: box.querySelector("#video-clip")?.files[0] ?? null, clipSeconds: Number(box.dataset.clipSeconds) || 0, change: Number(box.querySelector("#video-change")?.value) || 0.7, region: (box.querySelector("#video-region")?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, ...(c.kind === "scene" ? { scene: true, sceneSeconds: c.asked, shots: null } : {}) };
+    return { prompt, negative: typed || (spec?.avoid && c.level && c.level !== "low" ? spec.avoid : ""), quality: c.quality ?? null, level: c.level ?? null, q: c.q, expand: Boolean(c.q?.expand), settings: c.text, pieces: c.pieces ?? 1, each: c.eachText ?? c.text, seed: randomSeed(), estimate: c.estimate ? { base: c.estimate.base, seconds: c.estimate.seconds } : null, follow: c.follow ?? null, startFile: box.querySelector("#video-start")?.files[0] ?? null, refFiles: [...(box.querySelector("#video-refs")?.files ?? [])].slice(0, t.clip ? 3 : 9), clipFile: box.querySelector("#video-clip")?.files[0] ?? null, clipSeconds: Number(box.dataset.clipSeconds) || 0, change: Number(box.querySelector("#video-change")?.value) || 0.7, pictureChange: Number(box.querySelector("#picture-change")?.value) || 0.5, region: (box.querySelector("#video-region")?.value ?? "").replace(/\s+/g, " ").trim().slice(0, 120), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, ...(c.kind === "scene" ? { scene: true, sceneSeconds: c.asked, shots: null } : {}) };
   };
   // A clip to edit: its length read here, within what the page sends and
   // the model takes; the length field then follows it.
@@ -1390,7 +1415,7 @@ function renderImage(box, t) {
     }
     for (const note of item.notes ?? []) say(note);
     item.notes = [];
-    if (item.expand && !item.replyTo && !item.expanded && claudeAvailable() && !(item.clipFile && t.clip === "instruction")) {
+    if (item.expand && !item.replyTo && !item.expanded && claudeAvailable() && !(item.clipFile && t.clip === "instruction") && !(item.startFile && t.picture === "required")) {
       say("Claude is expanding the description");
       const expanded = await expandWords(item.prompt, video, t.repo, item.negative, await startingPictureFor(item, t.repo), clipSeconds(item.q), video ? await loraContext(t) : null);
       if (expanded.text) {
@@ -1428,6 +1453,19 @@ function renderImage(box, t) {
         extra.init = await readAsDataUrl(item.startFile);
         extra.strength = 0.9;
       }
+    }
+    // A picture of the person's own to change, on an image model: fitted
+    // to the canvas of the quality chosen, in its own shape. A model made
+    // for editing takes the words as an instruction and keeps the rest;
+    // any other paints over the picture, as far as was asked.
+    if (!video && !addon && t.picture && !item.paintOver) {
+      if (item.startFile) {
+        const fitted = await fitPicture(item.startFile, item.q?.width ?? item.q?.size ?? 1024);
+        extra.init = fitted.data;
+        extra.strength = item.pictureChange ?? 0.5;
+        extra.quality = { ...item.q, width: fitted.width, height: fitted.height };
+        say(`${t.picture === "required" ? "Changing" : "Painting over"} ${item.startFile.name}, at ${fitted.width} by ${fitted.height}${t.picture === "required" ? ", as the words say" : `: about ${Math.round((1 - extra.strength) * 100)}% of it kept`}.`);
+      } else if (t.picture === "required") throw new Error("this model changes a picture you give it: pick the picture to change first");
     }
     // Reference pictures: the people and things the clip is to show, for
     // a model with a reference workflow; the clip comes from them and the

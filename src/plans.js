@@ -9,15 +9,25 @@ import { videoLoraBase } from "./categorize.js";
 // needs, with the ones already done marked so the page can skip them.
 // Each step names a kind from runners.js; the page never sends commands.
 
+// Where the models that set up in one step are listed, said the way the
+// page shows it: a tab of Browse, which the link under every page opens.
+const EASY = 'the "Easy to set up" tab (Browse all models, at the foot of the page)';
+// A model on the rented GPU can be handed a picture to change. One made
+// for that (Qwen-Image-Edit, FLUX Kontext) draws nothing without it; any
+// other paints over it, to a strength.
+const pictureFor = (model) => (/(^|[^a-z])(edit|kontext)([^a-z]|$)/i.test(model.name ?? "") ? "required" : "optional");
+
 export function buildPlan({ model, files, machine, detected, hasToken, preferredFile, timings = {}, imageServer = null, twin = null }) {
   const runner = model.runner;
   if (!runner) return { runnable: false, reason: "This kind of model has no local runner in HuggingFound yet.", steps: [] };
   if (isAddon(model.name) && (runner.id === "sd" || runner.id === "diffusers")) return addonPlan({ model, files, detected });
   if (runner.id === "diffusers") return diffusersPlan({ model, files, machine, detected, hasToken, twin });
-  if (!runner.easy) {
+  // (An image model of the Stable Diffusion family marked not easy is one of
+  // the first releases, kept as .ckpt files: said below, where no file is found.)
+  if (!runner.easy && runner.id !== "sd") {
     return {
       runnable: false,
-      reason: `${model.name} is published for ${runner.name}, which needs a Python setup. HuggingFound runs models that come as single files for Ollama, whisper.cpp or stable-diffusion.cpp. Look for a version of this model tagged GGUF, or pick one from the Easy to set up list.`,
+      reason: `${model.name} is published for ${runner.name}, which needs a Python setup. HuggingFound runs models that come as single files for Ollama, whisper.cpp or stable-diffusion.cpp. Look for a version of this model tagged GGUF, or pick one from ${EASY}.`,
       steps: [],
       link: `https://huggingface.co/models?search=${encodeURIComponent(model.name.replace(/-GGUF/i, ""))}%20gguf`,
     };
@@ -27,15 +37,20 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
     return {
       runnable: false,
       addon: true,
-      reason: `${model.name} is an add-on, not a model: a piece that changes how a base model such as Stable Diffusion 1.5 or SDXL draws (a LoRA, an adapter, a VAE). It makes nothing by itself, and HuggingFound does not apply add-ons yet. Pick a full model from the Easy to set up list, or one that says Makes images.`,
+      reason: `${model.name} is an add-on, not a model: a piece that changes how a base model such as Stable Diffusion 1.5 or SDXL draws (a LoRA, an adapter, a VAE). It makes nothing by itself, and HuggingFound does not apply add-ons yet. Pick a full model from ${EASY}, or one that says Makes images.`,
       steps: [],
       link: model.url,
     };
   }
   if (!file) {
+    // An early release kept as .ckpt files alone: an older format that can
+    // carry code, which nothing here loads.
+    const oldFormat = runner.id === "sd" && files.some((f) => /\.ckpt$/i.test(f.name)) && !files.some((f) => /\.(safetensors|gguf)$/i.test(f.name));
     return {
       runnable: false,
-      reason: `${model.name} has no single checkpoint file to download; it is stored in the folder layout Python libraries use. Look for a GGUF or single-file version, or pick one from the Easy to set up list.`,
+      reason: oldFormat
+        ? `${model.name} is published only as .ckpt files, an older format that HuggingFound does not load. The same model's later repositories carry it as safetensors: look for one, or pick a model from ${EASY}.`
+        : `${model.name} has no single checkpoint file to download; it is stored in the folder layout Python libraries use. Look for a GGUF or single-file version, or pick one from ${EASY}.`,
       steps: [],
       link: `https://huggingface.co/models?search=${encodeURIComponent(model.name)}%20gguf`,
     };
@@ -189,7 +204,7 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
           done,
           command: `download ${file.parts.map((part) => part.from).join(", ")} onto the rented GPU and merge into ${mergedName}`,
         });
-        return { runnable: true, runner: runner.id, file, fit, speed, measured: "", steps, qualities, fast, style, remote: detected.gpu.url, tryWith: { kind: "image", repo: model.id, file: mergedName, agent: detected.gpu.url }, remove: [{ kind: "gpu-file", repo: model.id, file: mergedName }] };
+        return { runnable: true, runner: runner.id, file, fit, speed, measured: "", steps, qualities, fast, style, remote: detected.gpu.url, tryWith: { kind: "image", repo: model.id, file: mergedName, agent: detected.gpu.url, picture: "optional" }, remove: [{ kind: "gpu-file", repo: model.id, file: mergedName }] };
       }
       const key = `${model.id}/${file.name}`;
       const done = detected.gpu.files.includes(key);
@@ -203,7 +218,7 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
         done,
         command: `download ${file.name} onto the rented GPU`,
       });
-      return { runnable: true, runner: runner.id, file, fit, speed, measured: "", steps, qualities, fast, style, remote: detected.gpu.url, tryWith: { kind: "image", repo: model.id, file: file.name, agent: detected.gpu.url }, remove: [{ kind: "gpu-file", repo: model.id, file: file.name }] };
+      return { runnable: true, runner: runner.id, file, fit, speed, measured: "", steps, qualities, fast, style, remote: detected.gpu.url, tryWith: { kind: "image", repo: model.id, file: file.name, agent: detected.gpu.url, picture: "optional" }, remove: [{ kind: "gpu-file", repo: model.id, file: file.name }] };
     }
     // With a remote image server nothing is downloaded here; the server
     // makes the picture with whatever model it has loaded.
@@ -421,7 +436,7 @@ function addonPlan({ model, files, detected }) {
     addon: true,
     file: { name: `${variants.length} variant${variants.length === 1 ? "" : "s"}`, gb: gb || null, variants: variants.length },
     fit: { level: "good", text: `${what.split(":")[0]}` },
-    speed: { text: bases.length ? `Applied to ${kind === "video-lora" ? baseName : "a base model"} on the rented GPU${kind === "video-lora" ? "" : `; ${bases.length} there now`}.` : kind === "video-lora" ? `Needs ${baseName} on the rented GPU first: open it and download it there.` : "Needs a Stable Diffusion 1.5 or SDXL model on the rented GPU first: download one there from the Easy to set up list.", seconds: null },
+    speed: { text: bases.length ? `Applied to ${kind === "video-lora" ? baseName : "a base model"} on the rented GPU${kind === "video-lora" ? "" : `; ${bases.length} there now`}.` : kind === "video-lora" ? `Needs ${baseName} on the rented GPU first: open it and download it there.` : `Needs a Stable Diffusion 1.5 or SDXL model on the rented GPU first: download one there from ${EASY}.`, seconds: null },
     measured: "",
     steps,
     qualities,
@@ -589,7 +604,7 @@ function diffusersPlan({ model, files, machine, detected, hasToken = false, twin
   // An image-to-video model animates a picture; a text-to-video one may take
   // one as well. Lucy Edit takes a clip and no picture.
   const startPicture = video && !lucy ? (/image-to-video/.test(model.pipeline ?? "") && !(model.tags ?? []).includes("text-to-video") ? "required" : "optional") : null;
-  return { runnable: true, runner: "diffusers", file: repo, fit, tierGb: recommendedGb(repo.gb, modular, ltx), speed, measured: "", steps, qualities, ...(videoSpec ? { video: videoSpec } : {}), fast, style: imageStyle(model), remote: detected.gpu.url, tryWith: { kind: video ? "video" : "image", repo: model.id, file: "model_index.json", agent: detected.gpu.url, engine: "diffusers", ...(startPicture ? { startPicture } : {}), ...(clipEdit ? { clip: clipEdit } : {}), ...(video ? { addonsHere: (detected.gpu.addons ?? []).slice(0, 400) } : {}), ...(repo.reference ? { references: referenceDone, referenceGb: repo.reference.gb, ...(referenceRoom ? { referenceGrowTo: referenceRoom.growTo } : {}) } : {}) }, remove: [{ kind: "gpu-file", repo: model.id, file: "model_index.json" }] };
+  return { runnable: true, runner: "diffusers", file: repo, fit, tierGb: recommendedGb(repo.gb, modular, ltx), speed, measured: "", steps, qualities, ...(videoSpec ? { video: videoSpec } : {}), fast, style: imageStyle(model), remote: detected.gpu.url, tryWith: { kind: video ? "video" : "image", repo: model.id, file: "model_index.json", agent: detected.gpu.url, engine: "diffusers", ...(startPicture ? { startPicture } : {}), ...(video ? {} : { picture: pictureFor(model) }), ...(clipEdit ? { clip: clipEdit } : {}), ...(video ? { addonsHere: (detected.gpu.addons ?? []).slice(0, 400) } : {}), ...(repo.reference ? { references: referenceDone, referenceGb: repo.reference.gb, ...(referenceRoom ? { referenceGrowTo: referenceRoom.growTo } : {}) } : {}) }, remove: [{ kind: "gpu-file", repo: model.id, file: "model_index.json" }] };
 }
 
 // How a folder model sits on the rented machine's card or cards: whole,

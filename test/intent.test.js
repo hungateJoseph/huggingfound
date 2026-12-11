@@ -92,6 +92,12 @@ test("files alone say something when no model reads the search", () => {
   assert.equal(attachmentIntent("what did they say", ["audio"]).kind, "speech");
   assert.equal(attachmentIntent("fix the failing test", ["code"]).categories[0], "coding");
   assert.equal(attachmentIntent("anything", []), null);
+  // With no file, words that ask for a picture to be changed are read the same way.
+  for (const q of ["photo editing", "brighten my holiday photos", "Qwen-Image-Edit", "remove the sign from this picture"]) {
+    const read = attachmentIntent(q, []);
+    assert.deepEqual([read?.wants, read?.by, read?.pipelines[0]], ["edit-image", "words", "image-to-image"], q);
+  }
+  for (const q of ["pictures of a lighthouse", "fix the failing tests in my python project", "edit my essay", "a model that writes image prompts"]) assert.equal(attachmentIntent(q, []), null, q);
 });
 
 test("a reading decides what fits and puts the models published for the job first", async () => {
@@ -106,6 +112,13 @@ test("a reading decides what fits and puts the models published for the job firs
   assert.equal(read.models[0].id, editor.id, "the model that edits a picture comes first");
   assert.ok(read.models[0].why.includes("does this job"));
   assert.ok(!read.models.some((m) => m.id === chat.id), "a chat model is no answer");
+  // A picture to change is no job for a model that only draws from words:
+  // it is left out, as is a LoRA; one named for editing stays whatever its tag.
+  const inpaint = { id: "diffusers/stable-diffusion-xl-1.0-inpainting-0.1", name: "stable-diffusion-xl-1.0-inpainting-0.1", pipeline: "text-to-image", categories: ["easy", "images"], runner: { id: "sd", easy: true }, likes: 300, summary: null };
+  const relight = { id: "someone/Qwen-Image-Edit-Relight", name: "Qwen-Image-Edit-Relight", pipeline: "image-to-image", tags: ["lora"], categories: ["images"], runner: { id: "diffusers", easy: false, gpu: true }, likes: 50, summary: null };
+  const strict = rankModels("my holiday photo came out too dark, brighten it without washing out the sky", { hub: [maker, editor, inpaint, relight], scanned: [chat], intent: attachmentIntent("brighten it", ["image"]) });
+  assert.deepEqual(strict.models.map((m) => m.id).sort(), [editor.id, inpaint.id].sort());
+  assert.equal(strict.leftOut, 3);
   // A request with no kind word at all is still understood.
   const snow = await createIntentReader({ client: fakeClient(VIDEO) }).read("the first snow falling on a quiet street, ten seconds");
   const video = { id: "Lightricks/LTX-Video", name: "LTX-Video", pipeline: "text-to-video", categories: ["images"], runner: { id: "diffusers", easy: false, gpu: true }, likes: 2000, summary: null };

@@ -272,7 +272,7 @@ test("an image model's plan on the rented GPU is one download, done by the machi
   assert.equal(plan.steps[0].done, false);
   assert.match(plan.steps[0].title, /on the rented GPU/);
   assert.match(plan.fit.text, /Fits the server's 48 GB GPU/);
-  assert.deepEqual(plan.tryWith, { kind: "image", repo: SD, file: FILE, agent: agent.url });
+  assert.deepEqual(plan.tryWith, { kind: "image", repo: SD, file: FILE, agent: agent.url, picture: "optional" });
   assert.deepEqual(plan.remove, [{ kind: "gpu-file", repo: SD, file: FILE }]);
   assert.equal(plan.qualities.default.steps, 20);
   assert.deepEqual([plan.qualities.default.size, plan.qualities.default.cfg, plan.qualities.default.sampler, plan.qualities.default.scheduler], [512, 7, "euler_a", "discrete"], "the presets carry the settings the machine needs");
@@ -294,7 +294,7 @@ test("an image model's plan on the rented GPU is one download, done by the machi
   assert.match(folder.steps[0].title, /4 files on the rented GPU and merge them \(6\.5 GB\)/);
   assert.deepEqual(folder.steps[0].args.files.map((f) => f.to), ["unet/diffusion_pytorch_model.safetensors", "vae/diffusion_pytorch_model.safetensors", "text_encoder/model.safetensors", "text_encoder_2/model.safetensors"]);
   assert.equal(folder.steps[0].args.into, MERGED);
-  assert.deepEqual(folder.tryWith, { kind: "image", repo: PONY, file: MERGED, agent: agent.url });
+  assert.deepEqual(folder.tryWith, { kind: "image", repo: PONY, file: MERGED, agent: agent.url, picture: "optional" });
   assert.deepEqual(folder.remove, [{ kind: "gpu-file", repo: PONY, file: MERGED }]);
   const merged = await post("/api/run", { kind: "pull-image-folder", args: folder.steps[0].args, where: "rented" });
   assert.equal(merged.status, 200);
@@ -334,7 +334,7 @@ test("a diffusers-family model is fetched as a folder on the rented GPU, and a v
   assert.ok(!plan.steps[0].args.files.some((f) => /README|assets\//.test(f)), "no card or demo pictures");
   assert.ok(plan.steps[0].args.files.includes("transformer/diffusion_pytorch_model-00001-of-00002.safetensors"));
   assert.match(plan.steps[0].title, /files on the rented GPU \(57\.6 GB\)/);
-  assert.deepEqual(plan.tryWith, { kind: "image", repo: QWEN_IMAGE, file: "model_index.json", agent: agent.url, engine: "diffusers" });
+  assert.deepEqual(plan.tryWith, { kind: "image", repo: QWEN_IMAGE, file: "model_index.json", agent: agent.url, engine: "diffusers", picture: "optional" });
   const res = await post("/api/run", { kind: "pull-image-repo", args: plan.steps[0].args, where: "rented" });
   assert.equal(res.status, 200);
   const log = await (await get(`/api/runs/${(await res.json()).id}`)).text();

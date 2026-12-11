@@ -24,7 +24,16 @@ const INTENTS = [
 // contains one ("stable-video-diffusion") is not much of a match for
 // "video generation", where any video model is wanted.
 const GENERIC = /^(video-generation|image-generation|image|images|picture|pictures|photo|photos|photograph|video|videos|animation|animations|clip|clips|speech|audio|voice|text|chat|chatbot|assistant|model|models|generation|generator|generate|generating|generated|creation|create|creating|tool|tools|llm|ai|gguf|txt2img|text-to-image|text-to-video|diffusion)$/i;
-const STOP = new Set(["a", "an", "the", "for", "of", "to", "in", "on", "with", "and", "or", "that", "this", "is", "are", "be", "model", "models", "good", "best", "great", "at", "about", "knows", "know", "which", "what", "some", "any", "me", "my", "i", "want", "need", "find", "like", "can", "does", "do", "it", "its", "one", "open", "source", "local", "free", "ai", "llm"]);
+const STOP = new Set(["a", "an", "the", "for", "of", "to", "in", "on", "with", "and", "or", "that", "this", "is", "are", "be", "model", "models", "good", "best", "great", "at", "about", "knows", "know", "which", "what", "some", "any", "me", "my", "i", "want", "need", "find", "like", "can", "does", "do", "it", "its", "one", "open", "source", "local", "free", "ai", "llm",
+  // The small words of a request told as a story ("my photo came out too dark, brighten it without washing out the sky"), which sit inside half the words on any card ("out" in "output", "too" in "tool").
+  "out", "too", "came", "come", "comes", "without", "but", "so", "very", "just", "up", "how", "when", "from", "into", "them", "these", "those", "there", "here", "have", "has", "had", "was", "were", "been", "will", "would", "could", "should", "get", "got", "make", "makes", "made", "please", "help", "than", "then", "they", "we", "you", "your", "our", "if", "as", "by", "more", "much", "also", "all"]);
+// A request to change a picture is answered by a model published for
+// that, or named for it: one that only draws from words cannot take the
+// picture the person has.
+const TAKES_PICTURE = /^(image-to-image|image-editing|inpainting)$/;
+const NAMED_FOR_EDITING = /(^|[^a-z])(edit|kontext|inpaint|inpainting|pix2pix|img2img)([^a-z]|$)/i;
+const FOLLOWS_WORDS = /(^|[^a-z])(edit|kontext)([^a-z]|$)/i;
+const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 export function queryWords(q) {
   return [...new Set(String(q).toLowerCase().split(/[^a-z0-9.+-]+/).filter((w) => w.length > 1 && !STOP.has(w)))];
@@ -86,6 +95,11 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
   // contain those words.
   const kindOnly = Boolean(kind) && words.every((w) => GENERIC.test(w));
   const relevanceWeight = kindOnly ? 0.25 : 1;
+  const editsPicture = intent?.wants === "edit-image";
+  // A search that is a model's name as its maker writes it, in one piece
+  // ("Qwen-Image-Edit", "FLUX.1-Kontext"): the models called that lead.
+  const typed = String(q).trim();
+  const asName = /^[a-z0-9]+([-_.][a-z0-9]+)+$/i.test(typed) && typed.length >= 5 ? squash(typed) : "";
   const byId = new Map();
   const add = (m, source) => {
     const cur = byId.get(m.id);
@@ -121,6 +135,10 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
       score += 1.5 * nameHits * relevanceWeight;
       why.push("name");
     }
+    if (asName && squash(String(m.id ?? "").split("/").pop()).includes(asName)) {
+      score += 4;
+      why.push("called that");
+    }
     if (hubIndex != null && hubIndex >= 0) score += Math.max(0, 1 - hubIndex / 20);
     const said = summaryText(m);
     const { positive, negative } = saidHits(words, m);
@@ -150,6 +168,13 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
       score += intent.edit ? 4 : 1.5;
       why.push("does this job");
     }
+    // Among models that take a picture, one made to change it as the words
+    // say (Qwen-Image-Edit, FLUX Kontext) is the plain answer to "brighten
+    // this"; the rest repaint the picture from a description of all of it.
+    if (editsPicture && FOLLOWS_WORDS.test(String(m.id ?? "").split("/").pop())) {
+      score += 2.5;
+      why.push("made for editing");
+    }
     if (m.isPick) {
       score += 1;
       why.push("curated pick");
@@ -169,7 +194,10 @@ export function rankModels(q, { hub = [], scanned = [], picks = [], voices = {},
     // worth less than any relevance signal, so it orders equals.
     const quality = qualityScore(m);
     score += quality * (kindOnly ? 2 : 0.6);
-    const fits = !kind || (kindOf(m) === kind && (wantsAddon || !isAddon(String(m.id ?? "").split("/").pop())));
+    const name = String(m.id ?? "").split("/").pop();
+    const doesIt = !editsPicture || TAKES_PICTURE.test(String(m.pipeline ?? "")) || NAMED_FOR_EDITING.test(name);
+    const addon = isAddon(name) || (m.tags ?? []).includes("lora");
+    const fits = !kind || (kindOf(m) === kind && doesIt && (wantsAddon || !addon));
     if (kind && fits) why.push(`makes ${kind}`);
     ranked.push({ ...m, score: Math.round(score * 100) / 100, quality, fits, why });
   }

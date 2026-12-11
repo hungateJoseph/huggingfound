@@ -422,7 +422,10 @@ function render() {
   // they need, rather than an empty page.
   const fitting = (state.found?.models ?? []).filter((m) => m.fits && state.found.kind);
   const keepFitting = fitting.length > 0 && !fitting.some((m) => m.runner?.easy);
-  const found = state.found ? state.found.models.filter((m) => shown(m) && (!onlyRunnable || m.runner?.easy || (keepFitting && m.fits))) : [];
+  // A model that runs on a rented GPU is one this site runs, so a search
+  // shows it beside the ones a laptop takes: the photo-editing and newer
+  // image families (Qwen-Image-Edit, FLUX) run nowhere else.
+  const found = state.found ? state.found.models.filter((m) => shown(m) && (!onlyRunnable || m.runner?.easy || m.runner?.gpu || (keepFitting && m.fits))) : [];
   if (foundSort === "capable") found.sort((a, b) => Number(b.fits ?? true) - Number(a.fits ?? true) || (b.quality ?? 0) - (a.quality ?? 0) || b.score - a.score);
   else if (foundSort === "likes") found.sort((a, b) => Number(b.fits ?? true) - Number(a.fits ?? true) || (b.likes ?? 0) - (a.likes ?? 0) || b.score - a.score);
   const foundHidden = state.found ? state.found.models.filter((m) => state.hidden.has(m.id)).length : 0;

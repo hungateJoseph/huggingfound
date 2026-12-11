@@ -1778,6 +1778,34 @@ await step("hosted: an image model is downloaded onto the rented GPU and picture
   await visitor.keyboard.press("Escape");
 });
 
+await step("hosted: a photo of the person's own goes to an image model on the machine as the picture to change, in its own shape", async () => {
+  await visitor.locator("#picks .model", { hasText: "stable-diffusion-v1-5-GGUF" }).locator(".name").click();
+  await visitor.waitForSelector("#image-go");
+  assert.match(await visitor.locator("#try label.field", { hasText: "Picture to change" }).innerText(), /Picture to change \(optional\)/);
+  assert.equal(await visitor.locator("#picture-change-field").isHidden(), true, "how much to change is asked once a picture is picked");
+  // A real picture, 300 by 200, drawn in the page.
+  const png = Buffer.from((await visitor.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 300;
+    c.height = 200;
+    c.getContext("2d").fillRect(0, 0, 300, 200);
+    return c.toDataURL("image/png");
+  })).split(",")[1], "base64");
+  await visitor.setInputFiles("#video-start", [{ name: "dim-photo.png", mimeType: "image/png", buffer: png }]);
+  assert.equal(await visitor.locator("#picture-change-field").isHidden(), false);
+  const cards = await visitor.locator("#image-out .image-card").count();
+  const jobs = rentedAgent.state.jobs.length;
+  await visitor.fill("#image-prompt", "the same harbour at noon, a bright sky");
+  await visitor.click("#image-go");
+  await visitor.waitForFunction((n) => document.querySelectorAll("#image-out .image-card").length > n && !document.querySelector("#image-go").disabled, cards, { timeout: 20000 });
+  assert.equal(rentedAgent.state.jobs.length, jobs + 1);
+  const job = rentedAgent.state.jobs.at(-1);
+  assert.match(job.init, /^data:image\/png;base64,iVBOR/, "the photo went to the machine with the words");
+  assert.deepEqual([job.width, job.height, job.strength], [512, 320, 0.5], "on the model's canvas, in the photo's shape");
+  assert.match(await visitor.locator("#image-log").innerText(), /Painting over dim-photo\.png, at 512 by 320: about 50% of it kept/);
+  await visitor.keyboard.press("Escape");
+});
+
 await step("hosted: the queue and a running log survive leaving the window, and a reply paints over the picture with the same seed at a fraction of the time", async () => {
   const openSd = async () => {
     await visitor.locator("#picks .model", { hasText: "stable-diffusion-v1-5-GGUF" }).locator(".name").click();
