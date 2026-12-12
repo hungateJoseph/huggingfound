@@ -230,6 +230,24 @@ The machine takes two to four minutes to start. Meanwhile:
   their cards in the search results, in Browse and in the LoRA finder
   carry a "!" that opens the ratings. Nothing reads the prompt on the
   way: the site is never sent it.
+- **Compare models** (above the search results) gives up to five models
+  of one kind, pictures or video, the same prompt, avoid list, starting
+  picture and seed. The page works through them one at a time
+  (`public/js/compare-run.js`): it asks the site for the model's plan,
+  runs the plan's download steps on the machine, asks the machine for a
+  result at each effort ticked, and removes the model again unless it
+  was there before the run. Low, Medium and High are a picture model's
+  Fast, Default and Max settings and a video model's own levels; a clip
+  is the model's usual length. Nothing is added to the words: no LoRA,
+  no expansion by Claude. With no machine rented the set-up rents one,
+  the card sized for the largest model picked and the disk for the
+  largest one at a time. A model that cannot run (gated, loose weights,
+  no room on the disk) is left out with the reason, and the rest go on.
+  The comparison is kept in the browser in a database of its own with
+  its log; each result is also kept under its model like any other.
+  Since the page drives it, the tab has to stay open: closed part way,
+  the page offers to go on with it when it is next opened, and a request
+  already on the machine is found again by its id and not asked twice.
 - The page sends the machine's secret only as the standard Authorization
   header: a browser asks the machine first whether a header may be sent,
   and a machine on an earlier image allows that one alone. The agent now
