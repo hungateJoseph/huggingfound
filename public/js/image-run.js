@@ -88,11 +88,7 @@ async function requestArgs(win, item, say = () => {}) {
   // Starting from a picture, the avoid list names what a model lets slip
   // through a turn or a long motion: another person in the same clothes,
   // another face, another place.
-  if (extra.init && video) {
-    const guard = "a different person, changed face, changed hair, changed clothes, changed background, studio backdrop";
-    const have = String(item.negative ?? "").toLowerCase();
-    extra.negative = [item.negative, ...guard.split(", ").filter((g) => !have.includes(g))].filter(Boolean).join(", ");
-  }
+  if (extra.init && video) extra.negative = pictureGuard(item.negative);
   // A reply paints over the picture it answers, kept in this browser.
   if (item.paintOver) {
     const src = (await keptResults(t.repo)).find((e) => e.id === item.replyTo?.id);
@@ -137,6 +133,14 @@ async function requestArgs(win, item, say = () => {}) {
     if (missing.length) prompt = `${missing.join(", ")}, ${prompt}`;
   }
   return { ...target, prompt, negative: extra.negative ?? item.negative, quality: item.q, video, seed: item.seed ?? null, ...extra };
+}
+
+// An avoid list with the guard for a clip that starts from a picture
+// added to it, less whatever it names already.
+function pictureGuard(negative) {
+  const guard = "a different person, changed face, changed hair, changed clothes, changed background, studio backdrop";
+  const have = String(negative ?? "").toLowerCase();
+  return [negative, ...guard.split(", ").filter((g) => !have.includes(g))].filter(Boolean).join(", ");
 }
 
 // A finished result: timed against the guess, kept in this browser,

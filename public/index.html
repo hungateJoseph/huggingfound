@@ -61,6 +61,7 @@
         </p>
         <p class="try-line" id="try-line"><a class="try-demo" href="/demo.html">Try a model in your browser<span aria-hidden="true"> &rarr;</span></a><span class="muted small">Nothing to install. A small model runs right in this tab.</span></p>
         <p class="muted small" id="home-hint"></p>
+        <p class="small" id="home-compares" hidden><a href="#">Your comparisons</a></p>
       </div>
       <div class="demo" id="demo" aria-hidden="true">
         <div class="demo-top"><i></i><i></i><i></i><span>huggingfound.com</span></div>
@@ -98,10 +99,12 @@
             <option value="likes">Recommended by users</option>
           </select>
         </label>
+        <span class="found-tools"><button class="ghost" id="compare-pick" hidden>Compare models</button><button class="ghost" id="compare-list" hidden>Your comparisons</button></span>
       </div>
       <p class="understood small" id="found-understood" hidden></p>
       <p class="muted small" id="found-hint"></p>
       <div id="found" class="cards"></div>
+      <div class="compare-bar" id="compare-bar" hidden><span id="compare-count"></span><span class="compare-bar-buttons"><button class="primary" id="compare-setup" disabled>Set up the comparison</button><button class="ghost" id="compare-cancel">Cancel</button></span></div>
       <p id="found-empty" class="muted" hidden></p>
       <details id="web-found" hidden>
         <summary class="section-title" id="web-found-summary">Also mentioned elsewhere</summary>
@@ -213,6 +216,17 @@ npm start</code>
       <div id="modal-body"></div>
     </div>
   </div>
+
+  <div class="modal" id="compare" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="compare-title">
+      <div class="modal-head">
+        <h2 id="compare-title"></h2>
+        <span class="modal-buttons"><button class="ghost" id="compare-close" aria-label="Close" title="Close">&times;</button></span>
+      </div>
+      <div id="compare-body"></div>
+    </div>
+  </div>
+  <button class="compare-chip" id="compare-chip" hidden></button>
 
   <div class="modal" id="presence" hidden>
     <div class="modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="presence-title">
@@ -509,6 +523,9 @@ npm start</code>
   <script src="js/credit.js"></script>
   <script src="js/kept.js"></script>
   <script src="js/ratings.js"></script>
+  <script src="js/compare-run.js"></script>
+  <script src="js/compare.js"></script>
+  <script src="js/compare-show.js"></script>
   <script src="js/clip-writing.js"></script>
   <script src="js/machine-care.js"></script>
   <script src="js/gpu-models.js"></script>

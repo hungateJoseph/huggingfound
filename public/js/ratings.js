@@ -11,32 +11,7 @@ const RATING_MAX = 10;
 const ratings = new Map();
 const ratedOpen = new Set();
 
-function ratingsOp(mode, run) {
-  return new Promise((resolve, reject) => {
-    let req;
-    try {
-      req = indexedDB.open("huggingfound-ratings", 1);
-    } catch (err) {
-      reject(err);
-      return;
-    }
-    req.onupgradeneeded = () => req.result.createObjectStore("ratings", { keyPath: "id" });
-    req.onerror = () => reject(req.error);
-    req.onsuccess = () => {
-      const db = req.result;
-      const tx = db.transaction("ratings", mode);
-      const out = run(tx.objectStore("ratings"));
-      tx.oncomplete = () => {
-        db.close();
-        resolve(out.result);
-      };
-      tx.onerror = tx.onabort = () => {
-        db.close();
-        reject(tx.error);
-      };
-    };
-  });
-}
+const ratingsOp = ownStore("ratings");
 // Read once when the page opens. Without storage the ratings last as long as the page.
 async function loadRatings() {
   try {

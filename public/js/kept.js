@@ -96,6 +96,42 @@ function keptOp(mode, run, store = "results") {
     };
   }));
 }
+// A small database of its own in this browser, holding one kind of
+// record by id: the ratings, the comparisons. Each call is one transaction.
+function ownStore(name) {
+  return (mode, run) => new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = indexedDB.open(`huggingfound-${name}`, 1);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    req.onupgradeneeded = () => req.result.createObjectStore(name, { keyPath: "id" });
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction(name, mode);
+      const out = run(tx.objectStore(name));
+      tx.oncomplete = () => {
+        db.close();
+        resolve(out.result);
+      };
+      tx.onerror = tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+// One kept result by its id, or nothing when it has been removed.
+async function keptResult(id) {
+  try {
+    return (await keptOp("readonly", (s) => s.get(id))) ?? keptMem.get(id) ?? null;
+  } catch {
+    return keptMem.get(id) ?? null;
+  }
+}
 async function keepResult(entry) {
   try {
     await keptOp("readwrite", (s) => s.put(entry));

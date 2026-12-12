@@ -2753,6 +2753,172 @@ await step("hosted: a clip is given a number and a note, kept in the browser wit
   rentedAgent.state.files = rentedAgent.state.files.filter((f) => f !== WAN_HERE);
 });
 
+await step("hosted: models picked in the search results are given one prompt, each fetched onto the machine in turn, asked at every effort ticked and removed again, and the comparison is kept in the browser", async () => {
+  const WAN = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
+  const LOOSE = "Wan-AI/Wan2.2-T2V-A14B";
+  await visitor.fill("#trait", "video clips");
+  await visitor.press("#trait", "Enter");
+  await visitor.waitForSelector("#compare-pick:not([hidden])");
+  await visitor.click("#compare-pick");
+  assert.equal(await visitor.locator("#compare-pick").isHidden(), true);
+  // While picking, a card is a choice and does not open its model.
+  assert.equal(await visitor.isDisabled("#compare-setup"), true, "two at least");
+  await visitor.locator(`#found .model[data-id="${WAN}"] .name`).click();
+  assert.equal(await visitor.locator("#modal").isHidden(), true);
+  assert.equal(await visitor.locator(`#found .model[data-id="${WAN}"] .compare-tick`).innerText(), "Picked");
+  assert.equal(await visitor.isDisabled("#compare-setup"), true, "one is not a comparison");
+  await visitor.locator(`#found .model[data-id="${LOOSE}"] .name`).click();
+  assert.equal(await visitor.locator("#compare-count").innerText(), "2 picked, all for video: Wan2.2-TI2V-5B-Diffusers, Wan2.2-T2V-A14B. Up to 5; search again for more.");
+  // A model taken out and put back, and the picks outlast another search.
+  await visitor.locator(`#found .model[data-id="${LOOSE}"] .name`).click();
+  assert.match(await visitor.locator("#compare-count").innerText(), /^1 picked/);
+  await visitor.locator(`#found .model[data-id="${LOOSE}"] .name`).click();
+  await visitor.fill("#trait", "make pictures");
+  await visitor.press("#trait", "Enter");
+  await visitor.waitForSelector('#found .model[data-id="second-state/stable-diffusion-v1-5-GGUF"] .compare-tick');
+  assert.match(await visitor.locator("#compare-count").innerText(), /^2 picked, all for video/);
+  assert.equal(await visitor.locator('#found .model[data-id="second-state/stable-diffusion-v1-5-GGUF"] .compare-tick').innerText(), "Makes pictures; this comparison is of video");
+  await visitor.click("#compare-setup");
+  await visitor.waitForFunction(() => document.querySelector("#compare-machine")?.textContent);
+  assert.match(await visitor.locator("#compare-machine").innerText(), /^Runs on your rented GPU\. NVIDIA A40, 48 GB, \$0\.40 an hour\.$/);
+  // One that cannot run is said so before anything starts.
+  assert.match(await visitor.locator(`.compare-models li[data-id="${WAN}"]`).innerText(), /22\.8 GB, wants a card of 24 GB$/);
+  assert.match(await visitor.locator(`.compare-models li[data-id="${LOOSE}"]`).innerText(), /Left out: Wan2\.2-T2V-A14B is published as loose pieces/);
+  await visitor.click("#compare-go");
+  assert.equal(await visitor.locator("#compare-note").innerText(), "Say what to make first.");
+  const words = "a heron lifting off a pond; 4k <i>slow</i>";
+  await visitor.fill("#compare-prompt", words);
+  await visitor.check('#compare-efforts input[value="high"]');
+  assert.match(await visitor.locator("#compare-estimate").innerText(), /^2 results in all, from 1 model, 23 GB of models fetched one at a time\. The making is about [\d.]+ (s|min), a guess, \$\d+\.\d\d of machine time/);
+  // The scan needs the machine up afterwards.
+  await visitor.uncheck("#compare-stop");
+  const posted = [];
+  const watch = (r) => r.url().startsWith(hostedBase) && posted.push(`${r.url()} ${r.postData() ?? ""}`);
+  visitor.on("request", watch);
+  const jobsBefore = rentedAgent.state.jobs.length;
+  await visitor.click("#compare-go");
+  await visitor.waitForSelector("#compare-body .compare-live");
+  assert.equal(await visitor.locator("#compare-chip").isVisible(), true, "a chip stays on the page while it runs");
+  assert.equal(await visitor.locator("#compare-bar").isHidden(), true, "the picking is over");
+  await visitor.waitForFunction(() => [...compares.values()].some((r) => r.status === "done"), null, { timeout: 60000 });
+  visitor.off("request", watch);
+  // Fetched, asked twice with the same words and seed, then removed.
+  assert.ok(rentedAgent.state.downloads.some((d) => d.repo === WAN));
+  const jobs = rentedAgent.state.jobs.slice(jobsBefore);
+  assert.deepEqual(jobs.map((j) => [j.repo, j.prompt, j.steps]), [[WAN, words, 30], [WAN, words, 50]]);
+  assert.equal(jobs[0].seed, jobs[1].seed);
+  assert.equal(jobs[0].loras, undefined, "the model alone");
+  assert.equal(rentedAgent.state.deleted.at(-1), `${WAN}/model_index.json`);
+  assert.equal(rentedAgent.state.files.some((f) => f.repo === WAN), false);
+  // The words went to the machine and nowhere else.
+  assert.deepEqual(posted.filter((p) => p.includes("heron")), []);
+  // On show: the words as text, each model with its results side by side.
+  await visitor.waitForSelector("#compare-body .compare-card.made video");
+  assert.equal(await visitor.locator("#compare-chip").isHidden(), true);
+  assert.equal(await visitor.locator(".compare-words").innerText(), words);
+  assert.equal(await visitor.locator(".compare-model").count(), 2);
+  const wan = visitor.locator(".compare-model").first();
+  assert.match(await wan.locator(".compare-fetched").innerText(), /^22\.8 GB · fetched in \d+ s · removed after its turn$/);
+  assert.deepEqual(await wan.locator(".compare-card").evaluateAll((els) => els.map((e) => [e.dataset.effort, e.classList.contains("made")])), [["medium", true], ["high", true]]);
+  await wan.locator(".compare-card .compare-made summary").last().click();
+  assert.match(await wan.locator(".compare-card .compare-made p").last().innerText(), /^3\.1 s at high quality, 1280 by 704, 49 frames, 50 steps · seed \d+ · /);
+  assert.match(await visitor.locator(".compare-model").last().locator(".compare-why").first().innerText(), /^Left out: Wan2\.2-T2V-A14B is published as loose pieces .*-Diffusers\.$/);
+  assert.match(await visitor.locator("#compare-body .compare-log .log").textContent(), /Wan2\.2-TI2V-5B-Diffusers is removed from the machine\./);
+  // A result is rated here as anywhere, and the record leaves out nothing but the clips.
+  await wan.locator(".compare-card .rate-go").first().click();
+  await wan.locator('.compare-card .rate-n[data-n="6"]').click();
+  await wan.locator(".compare-card .rate-save").click();
+  assert.equal(await visitor.evaluate((id) => ratingsOf(id).length, WAN), 1);
+  await visitor.evaluate((id) => removeRating(ratingsOf(id)[0].id), WAN);
+  const record = await visitor.evaluate(() => compareRecord([...compares.values()][0]));
+  assert.deepEqual([record.asked.prompt, record.asked.efforts, record.status, record.machine.gpu], [words, ["medium", "high"], "done", "NVIDIA A40"]);
+  assert.deepEqual(record.results.map((r) => [r.model, r.effort, r.status]), [[WAN, "medium", "made"], [WAN, "high", "made"], [LOOSE, "medium", "skipped"], [LOOSE, "high", "skipped"]]);
+  // It is there after a reload, from the front page and from the results.
+  await visitor.reload();
+  await visitor.waitForSelector("#home-compares:not([hidden])");
+  await visitor.click("#home-compares a");
+  assert.match(await visitor.locator(".compare-list li").innerText(), /a heron lifting off a pond; 4k <i>slow<\/i>\n.* · 2 models · 2 of 4 results made$/);
+  await visitor.click(".compare-list li button");
+  await visitor.waitForSelector("#compare-body .compare-card.made video");
+  assert.equal(await visitor.locator("#compare-body .compare-card.made").count(), 2);
+  await visitor.keyboard.press("Escape");
+  assert.equal(await visitor.locator("#compare").isHidden(), true);
+});
+
+await step("hosted: with no machine a comparison rents one sized for the largest model, starts every model from the same picture, leaves alone a model that was there already, and goes on after the page is closed", async () => {
+  const SD = "second-state/stable-diffusion-v1-5-GGUF";
+  const QWEN = "Qwen/Qwen-Image";
+  const SD_HERE = { repo: SD, file: "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf", gb: 1.1 };
+  await visitor.request.post(`${hostedBase}/api/rent/delete`, { data: {} });
+  await visitor.reload();
+  await visitor.fill("#trait", "make pictures");
+  await visitor.press("#trait", "Enter");
+  await visitor.waitForSelector("#compare-pick:not([hidden])");
+  await visitor.click("#compare-pick");
+  for (const id of [SD, QWEN, "stabilityai/sdxl-turbo"]) await visitor.locator(`#found .model[data-id="${id}"] .name`).click();
+  await visitor.click("#compare-setup");
+  await visitor.waitForSelector("#compare-size");
+  assert.match(await visitor.locator("#compare-machine").innerText(), /^A GPU is rented for the run\. None is rented now\. The largest model picked wants a card of 80 GB; the disk is 80 GB, room for the largest one at a time\./);
+  assert.equal(await visitor.locator("#compare-size").inputValue(), "80");
+  assert.match(await visitor.locator("#compare-size option:checked").innerText(), /^80 GB, .*\$1\.64 an hour \(fits them all\)$/);
+  // One the hub does not have is left out, and the rest go on.
+  assert.match(await visitor.locator('.compare-models li[data-id="stabilityai/sdxl-turbo"]').innerText(), /Left out: /);
+  const words = "the same bird, an eagle beside it";
+  await visitor.fill("#compare-prompt", words);
+  await visitor.setInputFiles("#compare-picture", { name: "hummingbird.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64") });
+  await visitor.uncheck('#compare-efforts input[value="medium"]');
+  await visitor.check('#compare-efforts input[value="low"]');
+  assert.match(await visitor.locator("#compare-estimate").innerText(), /^2 results in all, from 2 models, 59 GB of models fetched one at a time\./);
+  await visitor.uncheck("#compare-stop");
+  // On the machine before the run: used, and not removed after.
+  rentedAgent.state.files.push(SD_HERE);
+  const rentedBefore = runpod.state.created.length;
+  const jobsBefore = rentedAgent.state.jobs.length;
+  acceptDialogs = true;
+  await visitor.click("#compare-go");
+  await visitor.waitForSelector("#compare-body .compare-live");
+  acceptDialogs = false;
+  assert.equal(runpod.state.created.length, rentedBefore + 1, "a machine was rented");
+  assert.equal(runpod.state.created.at(-1).mounts.persistent.size, 80, "with a disk for the largest model");
+  const mine = () => [...compares.values()].find((r) => r.rows[0].effort === "low");
+  await visitor.waitForFunction(() => [...compares.values()].some((r) => r.rows[0].effort === "low" && r.status === "done"), null, { timeout: 90000 });
+  const jobs = rentedAgent.state.jobs.slice(jobsBefore);
+  assert.deepEqual(jobs.map((j) => [j.repo, j.prompt, j.strength]), [[SD, words, 0.5], [QWEN, words, 0.5]]);
+  for (const j of jobs) assert.match(j.init, /^data:image\/png;base64,/, "the picture went with the words");
+  assert.equal(jobs[0].seed, jobs[1].seed);
+  assert.equal(jobs[0].steps, 12, "Low is the model's fast setting");
+  assert.ok(rentedAgent.state.files.includes(SD_HERE), "the one that was there stays");
+  assert.equal(rentedAgent.state.deleted.at(-1), `${QWEN}/model_index.json`);
+  await visitor.waitForSelector("#compare-body .compare-card.made img");
+  assert.equal(await visitor.locator("#compare-body .compare-start").isVisible(), true);
+  assert.match(await visitor.locator(".compare-model").first().locator(".compare-fetched").innerText(), / · already on the machine$/);
+  assert.match(await visitor.locator(".compare-model").nth(1).locator(".compare-fetched").innerText(), / · fetched in \d+ s · removed after its turn$/);
+  assert.equal(await visitor.locator("#compare-body .compare-card.made").count(), 2);
+  // The page closed with one result still to make: offered again, and gone on with from there.
+  await visitor.evaluate(async (pick) => {
+    const run = new Function(`return (${pick})()`)();
+    run.status = "running";
+    run.rows.find((x) => x.model === "Qwen/Qwen-Image").status = "waiting";
+    await saveCompare(run);
+  }, mine.toString());
+  await visitor.reload();
+  await visitor.waitForSelector("#notice:not([hidden]) button");
+  assert.match(await visitor.locator("#notice").innerText(), /^A comparison of 3 models was under way when this page was closed: 1 of 3 results made\./);
+  await visitor.click("#notice button");
+  await visitor.waitForSelector("#compare-body .compare-live");
+  await visitor.waitForFunction(() => [...compares.values()].some((r) => r.rows[0].effort === "low" && r.status === "done" && r.rows.filter((x) => x.status === "made").length === 2), null, { timeout: 60000 });
+  assert.deepEqual(rentedAgent.state.jobs.slice(jobsBefore).map((j) => j.repo), [SD, QWEN, QWEN], "only what was left");
+  // Removed from the list, the other stays.
+  await visitor.waitForSelector("#compare-forget");
+  acceptDialogs = true;
+  await visitor.click("#compare-forget");
+  acceptDialogs = false;
+  await visitor.waitForSelector(".compare-list li");
+  assert.equal(await visitor.locator(".compare-list li").count(), 1);
+  await visitor.keyboard.press("Escape");
+  rentedAgent.state.files = rentedAgent.state.files.filter((f) => f !== SD_HERE);
+});
+
 await step("hosted: deleting the account deletes the machine and signs out", async () => {
   await visitor.keyboard.press("Escape");
   const podId = (await (await visitor.request.get(`${hostedBase}/api/rent`)).json()).id;

@@ -503,6 +503,7 @@ function render() {
     });
   }
   markRated();
+  markCompare();
 }
 
 // Civitai models and Reddit posts from a "what people say" search.
