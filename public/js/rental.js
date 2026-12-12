@@ -99,6 +99,25 @@ function bootStage(r) {
   }
   return null;
 }
+// A Vast.ai machine that runs while the site still lacks its address. The
+// step takes seconds as a rule, and the hour bills meanwhile, so past
+// three minutes the wait says what it is waiting on and whether waiting
+// can help: a host that does not pass its ports through never mends.
+const TUNNEL_SLOW_S = 180;
+function tunnelStuck(r) {
+  return r?.provider === "vast" && r.status === "RUNNING" && r.containerUp !== false && !r.url && r.uptimeSeconds > TUNNEL_SLOW_S;
+}
+function tunnelTrouble(r) {
+  const min = Math.max(1, Math.round(r.uptimeSeconds / 60));
+  const why = {
+    port: "Vast.ai has not given it a public address and port, so this site cannot ask it for its secure address. If that does not change in a few minutes, replace the machine.",
+    unreachable: "This site cannot reach it on its host's port to learn its secure address. Some Vast.ai hosts do not pass their ports through, and waiting does not mend that: replace the machine, which puts it on another host.",
+    refused: "It turns this site's secret away, so its secure address cannot be learned, and waiting does not mend that: replace the machine.",
+    cloudflare: "It answers this site, but Cloudflare has not given it the secure address your browser needs; the machine asks again every few seconds. If it has not come in ten minutes, replace the machine.",
+  }[r.tunnelWait] ?? "Its secure address has not come up. Stop and Start may bring it back; otherwise replace the machine.";
+  return `The machine has been running for ${min} min, and this step takes seconds as a rule. ${why} The hour bills meanwhile.`;
+}
+
 // When the wait began: when the site asked for the machine, else when this page first saw it starting.
 const bootSeen = new Map();
 function bootSince(r) {
@@ -128,7 +147,8 @@ function bootHtml(r) {
     <p class="small"><b>${pct}%</b> · ${esc(detail)}. ${esc(bootElapsed(elapsed))} so far; usually ${usual}.</p>
     <p class="boot-steps small">${steps}</p>
     ${r.podNote ? `<p class="muted small">${placeOf(r)} says: ${esc(r.podNote)}</p>` : ""}
-    ${slow ? `<p class="small warn-text">Longer than usual. The host may be slow to fetch the image or not delivering; replacing the machine puts it on another host.</p>` : ""}
+    ${tunnelStuck(r) ? `<p class="small warn-text">${esc(tunnelTrouble(r))}</p>` : ""}
+    ${slow && !tunnelStuck(r) ? `<p class="small warn-text">Longer than usual. The host may be slow to fetch the image or not delivering; replacing the machine puts it on another host.</p>` : ""}
   </div>`;
 }
 function bootElapsed(seconds) {
@@ -512,9 +532,9 @@ function renderRental() {
     // never started the container (the image still being fetched, or a
     // host not delivering), said plainly, with RunPod's own word on it and
     // the way out, rather than a bar that looks fine while the hour bills.
-    const stuckMin = running && !r.ready && !r.imagesReady && r.uptimeSeconds > 900 ? Math.round(r.uptimeSeconds / 60) : 0;
+    const stuckMin = running && !r.ready && !r.imagesReady && (r.uptimeSeconds > 900 || tunnelStuck(r)) ? Math.round(r.uptimeSeconds / 60) : 0;
     const place = placeOf(r);
-    const stuck = stuckMin ? `<div class="notice warn"><span>Listed as running by ${place} for ${stuckMin} minutes, but ${r.containerUp === false ? "no container has started on it" : r.provider === "vast" && !r.url ? "its secure address (a Cloudflare tunnel the machine opens) has not come up" : "nothing on it answers"}${r.podNote ? ` (${place}: ${esc(r.podNote)})` : ""}. ${r.containerUp === false ? "A fresh host fetches the 10 GB machine image first, which can take ten minutes or more far from the registry; this long with no progress, the host is not delivering." : "Stop and Start may bring it back."}${r.dataCenter ? ` Data centre ${esc(r.dataCenter)}${(r.slowDataCenters ?? []).includes(r.dataCenter) ? ", which the next rent is placed away from when the card is in stock elsewhere" : ""}.` : ""}</span> <button class="primary" id="rent-replace-stuck">Replace the machine</button></div>` : "";
+    const stuck = stuckMin ? `<div class="notice warn"><span>Listed as running by ${place} for ${stuckMin} minutes, but ${r.containerUp === false ? "no container has started on it" : r.provider === "vast" && !r.url ? "its secure address (a Cloudflare tunnel the machine opens) has not come up" : "nothing on it answers"}${r.podNote ? ` (${place}: ${esc(r.podNote)})` : ""}. ${r.containerUp === false ? "A fresh host fetches the 10 GB machine image first, which can take ten minutes or more far from the registry; this long with no progress, the host is not delivering." : tunnelStuck(r) ? esc(tunnelTrouble(r)) : "Stop and Start may bring it back."}${r.dataCenter ? ` Data centre ${esc(r.dataCenter)}${(r.slowDataCenters ?? []).includes(r.dataCenter) ? ", which the next rent is placed away from when the card is in stock elsewhere" : ""}.` : ""}</span> <button class="primary" id="rent-replace-stuck">Replace the machine</button></div>` : "";
     const older = r.agentVersion != null && r.agentCurrent != null && r.agentVersion < r.agentCurrent;
     const idle = r.idleMinutes ? `Stops by itself after ${r.idleMinutes} minutes without a ${state.hosted ? "download" : "chat or download"}${state.stopOnQuit ? ", and when HuggingFound quits" : ""}.${state.hosted ? " Chats go straight from your browser to the machine, so the site cannot see them; each message you send counts as use." : ""}` : `Never stops by itself${state.stopOnQuit ? "; quitting HuggingFound stops it" : ""}.`;
     panel.innerHTML = `<div class="rent-card">

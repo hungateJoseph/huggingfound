@@ -119,9 +119,17 @@ test("a size rented at Vast.ai runs the image with its tunnels, and its HTTPS ad
   assert.ok(made.env.HF_ORIGINS.split(",").includes(base), "the page's own address may call the machine");
   let env = readEnv(envFile);
   assert.deepEqual([env.RUNPOD_POD_PROVIDER, env.RUNPOD_POD_CLOUD, env.RUNPOD_POD_DISK_RATE, env.OLLAMA_SERVER ?? ""], ["vast", "VAST", "0.2", ""], "nothing to point chat at until the tunnels are known");
+  // Until its addresses are known the status says what the wait is on: a host whose port does not answer the site is told from a machine Cloudflare has given no address yet, since only the second mends itself.
+  agent.state.down = true;
+  r = await until((x) => x.tunnelWait === "unreachable");
+  assert.deepEqual([r.status, r.url, r.tunnelWait], ["RUNNING", "", "unreachable"]);
+  agent.state.down = false;
+  r = await until((x) => x.tunnelWait === "cloudflare");
+  assert.deepEqual([r.url, r.tunnelWait], ["", "cloudflare"], "the agent answers and has no address yet");
   // The machine runs and says its tunnels: chat and pictures point at them.
   agent.state.tunnels = { ollama: ollama.url, agent: agent.url };
   r = await until((x) => x.ready && x.imagesReady);
+  assert.equal(r.tunnelWait, undefined, "nothing is waited on once the addresses are known");
   assert.deepEqual([r.status, r.ready, r.imagesReady, r.url, r.agent, r.containerUp], ["RUNNING", true, true, ollama.url, agent.url, true]);
   env = readEnv(envFile);
   assert.deepEqual([env.OLLAMA_SERVER, env.GPU_AGENT, env.OLLAMA_SERVER_GB], [ollama.url, agent.url, "80"]);

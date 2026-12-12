@@ -126,6 +126,15 @@ size list holds both too. Either key alone works.
   `RUNPOD_POD_AGENT_URL`, only `https://*.trycloudflare.com`), and points
   chat and pictures at them. They change at every start, so a stop or
   start forgets them and they are learned again.
+- A machine that runs while its addresses are still unknown says what
+  the wait is on (`tunnelWait` in the status): `port` (Vast.ai has given
+  no public address), `unreachable` (the host's port does not answer the
+  site), `refused` (the agent turns the secret away) or `cloudflare` (the
+  agent answers and has no address yet). The step takes seconds as a
+  rule, so after three minutes the model's window and the Settings card
+  say which it is and that the hour is billing. Only `cloudflare` mends
+  itself; the others end with Replace the machine. One once sat at this
+  step for 22 minutes with a bar that looked fine.
 - The agent's idle stop asks Vast.ai to stop the machine
   (`CONTAINER_ID`, `CONTAINER_API_KEY`, which Vast.ai sets in every
   container) before exiting, since an exited container there would leave

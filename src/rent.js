@@ -688,6 +688,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       // running whose container has not come yet (the image still being
       // fetched by a fresh host, or a host not delivering) has no runtime.
       containerUp: Boolean(pod.runtime),
+      // What a Vast.ai machine that runs without its addresses is waiting on.
+      ...(tunnelWait && pod.status === "RUNNING" && !urlFor(pod.id) ? { tunnelWait } : {}),
       // RunPod's own word on the pod's last lifecycle event, when it gives one.
       podNote: typeof pod.lastStatusChange === "string" && pod.lastStatusChange.trim() ? pod.lastStatusChange.trim().slice(0, 200) : null,
     };
@@ -750,7 +752,14 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // forgotten at a stop or start and learned again from the machine: the
   // agent says them on /health, asked at the host's mapped port over
   // plain HTTP with the machine's secret.
+  // What the wait for them is waiting on, for the status: "port" (Vast.ai
+  // has given no public address and port), "unreachable" (the host's
+  // port does not answer the site), "refused" (the agent turns the site's
+  // secret away) or "cloudflare" (the agent answers and has no address
+  // yet). Only the last mends itself, so the page has to tell them apart.
+  let tunnelWait = "";
   function dropTunnels(id) {
+    tunnelWait = "";
     if (!env().RUNPOD_POD_URL && !env().RUNPOD_POD_AGENT_URL) return;
     unpoint(id);
     if (agentFor(id)) agentTokens.delete(agentFor(id));
@@ -758,17 +767,24 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   }
   async function learnTunnels(pod) {
     const port = hostPort(pod.raw, AGENT_PORT);
-    if (!pod.ip || !port) return;
+    const known = Boolean(env().RUNPOD_POD_URL && env().RUNPOD_POD_AGENT_URL);
+    // A machine whose addresses are known keeps them through a missed call.
+    const waitOn = (why) => {
+      if (!known) tunnelWait = why;
+    };
+    if (!pod.ip || !port) return waitOn("port");
     let health = null;
     try {
       const res = await fetchImpl(`${vastDirect(pod.ip, port)}/health`, { headers: agentToken() ? { Authorization: `Bearer ${agentToken()}`, "X-Agent-Token": agentToken() } : {}, signal: AbortSignal.timeout(4000) });
-      if (res.ok) health = await res.json();
+      if (!res.ok) return waitOn(res.status === 401 || res.status === 403 ? "refused" : "unreachable");
+      health = await res.json();
     } catch {
-      return;
+      return waitOn("unreachable");
     }
     const t = health?.tunnels ?? {};
     const ok = (u) => typeof u === "string" && tunnelCheck(u);
-    if (!ok(t.ollama) || !ok(t.agent)) return;
+    if (!ok(t.ollama) || !ok(t.agent)) return waitOn("cloudflare");
+    tunnelWait = "";
     if (t.ollama === env().RUNPOD_POD_URL && t.agent === env().RUNPOD_POD_AGENT_URL) return;
     dropTunnels(pod.id);
     save({ RUNPOD_POD_URL: t.ollama, RUNPOD_POD_AGENT_URL: t.agent });
