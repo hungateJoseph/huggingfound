@@ -13,6 +13,13 @@ node tools/tester/run.mjs             # a real run
 Reports land in `~/HuggingFound-tests/<date>/report.md`, beside their
 screenshots and a `run.json` with everything the run recorded.
 
+The dry run is a fixed script: a search with a photo attached, two models
+picked with Compare models and the comparison set up but not started, and
+a question to the site about what a test for a feature would ask. It
+calls no model, and its requests to rent, download or pay are answered by
+the tester and never reach the site, so it costs nothing whatever the
+script comes to click.
+
 ## Set it up once
 
 1. **A computer that stays on**, with Node 20 or newer, this repository and
@@ -54,6 +61,12 @@ The GPU limit does not depend on the model behaving:
 - The page cannot change settings, save keys, watch for stock, grow a
   disk, or delete the account or other machines; those requests are
   answered by the tester and never reach the site.
+- A comparison of models rents like anything else, so it passes the same
+  gate and ends with the same session.
+- A test for a feature is never started. Claude marks it with the
+  account's own Anthropic key, which is a cost none of these limits
+  counts, so the request is answered by the tester in a real run and a
+  dry one alike.
 
 Claude's tokens are a separate cost from the GPU dollar. A run stops when
 they reach `TESTER_CLAUDE_BUDGET_USD`, at 60 steps, or after 45 minutes,

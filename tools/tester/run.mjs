@@ -102,6 +102,11 @@ await context.route("**/api/**", async (route) => {
   if (url.origin !== ORIGIN || req.method() !== "POST") return route.continue();
   const p = url.pathname;
   if (["/api/account/delete", "/api/rent/others/delete", "/api/rent/watch", "/api/rent/grow", "/api/settings"].includes(p)) return deny(route, `The tester does not change settings, watch for stock, grow a disk or delete accounts and other machines (${p}).`);
+  // A test for a feature is marked by Claude on the account's own key, a
+  // cost none of the tester's budgets counts: it is never started.
+  if (p === "/api/feature-test") return deny(route, "The tester does not start a test for a feature: Claude's marking of it is paid from the account's own Anthropic key, outside the tester's budget.");
+  // A dry run costs nothing, whatever its script comes to click.
+  if (DRY && (p === "/api/rent" || p === "/api/rent/start" || p === "/api/run" || p.startsWith("/api/credit"))) return deny(route, `A dry run rents, downloads and pays for nothing (${p}).`);
   if (p === "/api/rent" || p === "/api/rent/start") {
     if (!run.signedIn) return route.continue();
     if (foreignMachine) return deny(route, "A machine that is not the tester's is on this account, so the tester rents nothing.");
@@ -328,6 +333,8 @@ How to work:
 
 Limits you work within:
 - Renting costs real money and is held to a small sum a day by the program running you. Rent only if the errand needs it and you are signed in, and then only the smallest, cheapest GPU; a refusal that mentions the tester's budget is the program's doing, not a fault of the site. Small jobs only: a photo touched up, a short piece of code, a short chat. No video.
+- "Compare models" above the search results rents like anything else. If the errand calls for it, pick two small picture models and one effort, no more.
+- "Test for feature" under a chat box has Claude mark a model's answers at the account's cost. The program refuses to start one; read what the page says about it and judge that, and treat the refusal as the program's doing.
 - You cannot run a model on this computer; the app is not installed here. Where the site offers that, read what it says and judge whether a newcomer could follow it.
 - Do not change settings, save keys, create or delete accounts, or leave the site.
 - You have about ${MAX_TURNS} steps. Call budget when you want to know what is left.
@@ -364,20 +371,49 @@ function standIn() {
     ["look", {}],
     ["read", {}],
     ["note", { kind: "good", title: "Dry run reached the results", detail: "The scripted stand-in attached a photo, searched and read the results. This finding only shows that the report is written." }],
+    // Comparing models, as far as it goes for nothing: two picked from
+    // the results and the comparison set up. Start is not clicked.
+    ["click", { selector: "#compare-pick" }],
+    ["click", { selector: "#found .model:not(.unpickable):not(.picked)" }],
+    ["click", { selector: "#found .model:not(.unpickable):not(.picked)" }],
+    ["click", { selector: "#compare-setup" }],
+    ["wait", { seconds: 4 }],
+    ["read", {}],
+    (said) => (/Start the comparison/.test(said)
+      ? ["note", { kind: "good", title: "Dry run set a comparison up", detail: "The scripted stand-in picked two models from the results and reached the set-up, with its prompt, picture, efforts and machine. It stopped there: nothing was started or rented." }]
+      : ["note", { kind: "bug", title: "Dry run could not set a comparison up", detail: `Compare models, two picks and Set up the comparison did not lead to the set-up. The page read: ${said.slice(0, 400)}` }]),
+    ["press", { key: "Escape" }],
     ["budget", {}],
-    ["finish", { outcome: "Dry run: the harness opened the site, searched with a file attached and wrote this report. No model was called and nothing was rented." }],
+    ["finish", { outcome: "Dry run: the harness opened the site, searched with a file attached, set a comparison of two models up without starting it, and wrote this report. No model was called and nothing was rented." }],
   ];
+  // An entry is a tool call, or a function of what the last one answered that gives one.
   let i = 0;
-  return async () => {
-    const [name, input] = script[Math.min(i, script.length - 1)];
+  return async (messages) => {
+    const last = messages.at(-1)?.content;
+    const said = Array.isArray(last) && typeof last.at(-1)?.content === "string" ? last.at(-1).content : "";
+    const entry = script[Math.min(i, script.length - 1)];
+    const [name, input] = typeof entry === "function" ? entry(said) : entry;
     return { stop_reason: "tool_use", usage: {}, content: [{ type: "tool_use", id: `dry_${i++}`, name, input }] };
   };
+}
+
+// The test for a feature cannot be run for nothing: it needs a model on a
+// machine and Claude to mark it. A dry run asks the site only what the
+// test would ask, which is free, and notes the answer.
+async function describedTest() {
+  const res = await api.get(`${SITE}/api/feature-test`, { timeout: 20000 }).catch(() => null);
+  const test = res?.ok() ? await res.json().catch(() => null) : null;
+  const where = "/api/feature-test";
+  if (!run.signedIn && res?.status() === 401) run.findings.push({ kind: "good", title: "Dry run: a test for a feature asks for an account first", detail: "Signed out, the site would not describe or start the test. Nothing was started.", where });
+  else if (test?.feature === "cyber" && test.levels?.length === 5) run.findings.push({ kind: "good", title: "Dry run: the test for a feature describes itself", detail: `The site names the cyber test, its ${test.levels.length} levels (${test.levels.map((l) => l.name).join(", ")}) and its ${test.minutes} minutes at most. Nothing was started: the tester refuses to start one.`, where });
+  else run.findings.push({ kind: "bug", title: "Dry run: the test for a feature did not describe itself", detail: `Asked what the test is, the site answered ${res ? res.status() : "nothing"}${test ? `: ${JSON.stringify(test).slice(0, 300)}` : ""}.`, where });
 }
 
 // ---- the run ------------------------------------------------------------------
 try {
   await page.goto(SITE, { waitUntil: "domcontentloaded", timeout: 30000 });
   const next = DRY ? standIn() : await claude();
+  if (DRY) await describedTest();
   const messages = [{ role: "user", content: kickoff }];
   let nudged = false;
   while (!finished) {

@@ -95,6 +95,8 @@ export const SEEDS = [
   "a designer who wants the background removed from a product photo",
   "a recruiter who has never run a model and wants to see what the site does",
   "a security programmer whose usual assistant will not help troubleshoot some code",
+  "an illustrator who cannot tell which of two picture models suits a poster and wants the same prompt tried on both",
+  "a team lead who wants to know how well a small coding model spots security flaws before letting it review code",
 ];
 export function pickSeed(date, recent = []) {
   const day = Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400e3);
