@@ -110,12 +110,14 @@ function tunnelStuck(r) {
 function tunnelTrouble(r) {
   const min = Math.max(1, Math.round(r.uptimeSeconds / 60));
   const why = {
-    port: "Vast.ai has not given it a public address and port, so this site cannot ask it for its secure address. If that does not change in a few minutes, replace the machine.",
-    unreachable: "This site cannot reach it on its host's port to learn its secure address. Some Vast.ai hosts do not pass their ports through, and waiting does not mend that: replace the machine, which puts it on another host.",
-    refused: "It turns this site's secret away, so its secure address cannot be learned, and waiting does not mend that: replace the machine.",
-    cloudflare: "It answers this site, but Cloudflare has not given it the secure address your browser needs; the machine asks again every few seconds. If it has not come in ten minutes, replace the machine.",
-  }[r.tunnelWait] ?? "Its secure address has not come up. Stop and Start may bring it back; otherwise replace the machine.";
-  return `The machine has been running for ${min} min, and this step takes seconds as a rule. ${why} The hour bills meanwhile.`;
+    port: "Vast.ai has not given it a public address and port, so this site cannot ask it for its secure address.",
+    unreachable: "This site cannot reach it on its host's port to learn its secure address. Some Vast.ai hosts do not pass their ports through, and waiting does not mend that.",
+    refused: "It turns this site's secret away, so its secure address cannot be learned, and waiting does not mend that.",
+    cloudflare: "It answers this site, but Cloudflare has not given it the secure address your browser needs; the machine asks again every few seconds.",
+  }[r.tunnelWait] ?? "Its secure address has not come up.";
+  // The site ends a start that is watched; one from before the watch is the person's to replace.
+  const next = giveUpNote(r) || "Replace the machine if it does not mend, which puts it on another host.";
+  return `The machine has been running for ${min} min, and this step takes seconds as a rule. ${why} ${next} The hour bills meanwhile.`;
 }
 
 // When the wait began: when the site asked for the machine, else when this page first saw it starting.
@@ -149,6 +151,7 @@ function bootHtml(r) {
     ${r.podNote ? `<p class="muted small">${placeOf(r)} says: ${esc(r.podNote)}</p>` : ""}
     ${tunnelStuck(r) ? `<p class="small warn-text">${esc(tunnelTrouble(r))}</p>` : ""}
     ${slow && !tunnelStuck(r) ? `<p class="small warn-text">Longer than usual. The host may be slow to fetch the image or not delivering; replacing the machine puts it on another host.</p>` : ""}
+    ${r.giveUpAt && !tunnelStuck(r) ? `<p class="muted small" data-give-up>${esc(giveUpNote(r))}</p>` : ""}
   </div>`;
 }
 function bootElapsed(seconds) {

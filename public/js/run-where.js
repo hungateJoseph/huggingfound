@@ -91,6 +91,7 @@ function rentAskHtml(choice, plan) {
     const short = viaCredit && pick ? creditBalance() < Math.max(state.credit?.minStart ?? 1, pick.pricePerHour) : viaCredit && creditBalance() <= 0;
     const creditHtml = viaCredit ? `<div class="credit-ask ${short ? "short" : ""}"><p class="small">${short ? `<b>Your credit is ${money(Math.max(0, creditBalance()))}.</b> Renting takes at least an hour of the card paid for${pick ? ` (${money(Math.max(state.credit?.minStart ?? 1, pick.pricePerHour))})` : ""}; ${money(10)} is ${pick ? creditHoursText(10, pick.pricePerHour) : "a good start"}.` : `You have ${money(creditBalance())} of credit${pick && creditLasts(pick.pricePerHour) ? `, ${creditLasts(pick.pricePerHour)} of this card` : ""}.`}</p>${short ? creditAddHtml("ask-credit") : ""}</div>` : "";
     return `<div class="rent-ask rent-offer">
+      ${gaveUpLine()}
       <p><b>Rent a GPU for this.</b> ${esc(size)} ${viaCredit ? `It is paid from your HuggingFound credit by the minute while it runs, at ${placesText().replace(" and ", " or ")}'s price with a ${state.credit?.feePercent ?? 10}% fee` : `${placesText().replace(" and ", " or ")} bills your account by the hour while it runs`}; it stops itself after sitting idle, and the bar at the top can stop or delete it any time.</p>
       ${outHtml}
       ${sizes}

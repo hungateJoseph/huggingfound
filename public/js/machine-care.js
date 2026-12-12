@@ -135,6 +135,7 @@ function stopWhy(r) {
   if (why === "done") return "It stopped when the download finished, as asked. ";
   if (why === "funds") return "It was stopped when your credit ran out. ";
   if (why === "frozen") return "It was stopped because renting with credit is paused on this account. ";
+  if (why.startsWith("nostart:")) return `The site stopped it because it did not come up after it was started: ${GAVE_UP_WHY[why.slice(8)] ?? "it never answered"}. Replacing it puts it on another host. `;
   return "";
 }
 
@@ -234,6 +235,11 @@ async function replaceMachine({ diskGb: biggerDisk = null } = {}) {
     return;
   }
   state.rentError = null;
+  await openRenting({ gb, provider, diskGb });
+}
+
+// Opens renting in Settings with a size, place and disk already chosen.
+async function openRenting({ gb, provider, diskGb }) {
   state.rentWant = (state.rentTiers ?? []).find((t) => t.gb === gb)?.gb ?? state.rentWant;
   // The same place too: a Vast.ai machine is replaced at Vast.ai when it has one.
   state.rentWantKey = provider === "vast" && gb ? `${gb}:vast` : null;
@@ -259,6 +265,19 @@ function renderRentBar(r) {
     state.watchTold = true;
     queueMicrotask(() => announceRented(r.watchResult));
   }
+  // A machine the site gave up on: said once, and kept here with the way
+  // to rent another until it is dismissed.
+  const gone = gaveUpNew(r);
+  if (gone) tellGaveUp(gone);
+  if (gone && !r?.rented) {
+    bar.hidden = false;
+    bar.innerHTML = gaveUpBarHtml(gone);
+    wireGaveUp(bar, gone);
+    return;
+  }
+  // One that was only stopped keeps its place in the bar, with the reason
+  // on its card and Replace beside it: told the once.
+  if (gone) rememberGaveUp(gone.at);
   const others = state.others ?? [];
   if (!r?.rented) {
     // A watch for a sold-out size: what is watched for, and the way to stop it.

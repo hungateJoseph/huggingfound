@@ -1126,6 +1126,37 @@ await step("renting from the model window preselects its size, and the bar shows
   await page.keyboard.press("Escape");
 });
 
+await step("a machine the site gave up on is told in the bar with the way to rent another, and one still waited for says when it will be ended", async () => {
+  // While the start is within its time, the wait says when the site will end it.
+  const boot = await page.evaluate(() => bootHtml({ ...state.rental, status: "RUNNING", containerUp: false, ready: false, imagesReady: false, giveUpAt: Date.now() + 9.5 * 60e3, giveUpWhy: "container" }));
+  assert.match(boot, /If it has not answered in 10 more minutes, the site ends it for you, so it stops billing, and offers you another\./);
+  // The site ended one: the status says so with nothing rented, and the bar keeps it until it is dismissed.
+  const gone = { action: "deleted", why: "address:cloudflare", provider: "vast", gpu: "RTX 4090", gpuCount: 1, gb: 24, diskGb: 60, minutes: 6, spent: 0.04 };
+  const show = (at) => page.evaluate(([g, when]) => {
+    state.rental = { rented: false, gaveUp: { ...g, at: when } };
+    renderRentBar(state.rental);
+  }, [gone, at]);
+  await show(Date.now());
+  assert.match(await page.locator("#rent-bar").innerText(), /Your rented GPU \(RTX 4090, 24 GB at Vast\.ai\) did not come up in 6 minutes: Cloudflare never gave it the secure address your browser needs\. The site deleted it, so nothing more is charged for it\. About \$0\.04 was charged for the 6 minutes\./);
+  assert.match(await page.locator("#notice").innerText(), /did not come up in 6 minutes/, "said once as a notice too");
+  assert.deepEqual(await page.$$eval("#rent-bar button", (els) => els.map((e) => e.textContent)), ["Rent another", "Dismiss"]);
+  await page.click("#bar-gave-up-ok");
+  assert.doesNotMatch(await page.locator("#rent-bar").innerText(), /did not come up/, "dismissed, it is not said again");
+  // Rent another opens renting with the same size, place and disk chosen.
+  await show(Date.now() + 1000);
+  await page.click("#bar-rent-again");
+  await page.waitForSelector("#settings:not([hidden])");
+  assert.deepEqual(await page.evaluate(() => [state.rentWantKey, state.rentDisk]), ["24:vast", 60]);
+  await page.evaluate(() => localStorage.removeItem("gaveUpSeen"));
+  await page.click("#close-settings");
+  // The machine that is really rented is back in the bar.
+  await page.evaluate(async () => {
+    state.rental = await api.get("/api/rent");
+    renderRental();
+  });
+  await page.waitForFunction(() => /Rented GPU: NVIDIA A40/.test(document.querySelector("#rent-bar").textContent));
+});
+
 await step("left alone while the machine runs, the page asks whether anyone is there and stops the machine when nobody answers", async () => {
   // Six seconds for the test; the default is ten minutes.
   await openSettings();
