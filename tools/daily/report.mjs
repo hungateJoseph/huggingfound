@@ -1,6 +1,7 @@
 // The daily report, and what counts as slower than usual.
+import { spinupLines } from "./spinup.mjs";
 
-const SUITES = { pages: "Pages and buttons", links: "Links", text: "Words", security: "Security" };
+const SUITES = { pages: "Pages and buttons", links: "Links", text: "Words", security: "Security", spinup: "Renting a GPU" };
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
 // Today's loading times against the middle of the last week's. A page has
@@ -72,6 +73,7 @@ export function renderReport(run) {
     if (searches.length) lines.push("", `A search took ${searches.map((m) => `${Math.round(m.load)} ms in ${m.profile}`).join(", ")}.`);
     lines.push("", "Largest paint and layout shift are only measured by Chrome. The weight is what came over the wire, so a page already in the browser's cache counts for little.", "");
   }
+  lines.push(...spinupLines(run.spinups));
   if (oks.length) {
     const counts = new Map();
     for (const n of oks) counts.set(`${SUITES[n.suite]}: ${n.check}`, (counts.get(`${SUITES[n.suite]}: ${n.check}`) ?? 0) + 1);

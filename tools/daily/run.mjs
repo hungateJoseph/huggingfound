@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // The daily checks: the live site looked at the way a visitor meets it, in
 // several browsers and on a phone, with its words proofread, its links
-// followed and its doors tried. Nothing is paid for and no model is asked;
-// a run sends about as many requests as a dozen visitors would.
+// followed and its doors tried. Nothing is paid for and no model is asked
+// by those; a run sends about as many requests as a dozen visitors would.
+// Last, signed in on the live site, a GPU is rented at each provider to
+// see that it comes up, and deleted: a dollar a day each at the most.
 //
 //   node tools/daily/run.mjs                 the live site, everything
 //   node tools/daily/run.mjs --local         a copy started here, with a stand-in Hub
 //   node tools/daily/run.mjs --only pages,security --profiles chrome,iphone
 //   node tools/daily/run.mjs --signed-out    leave the tester's account out of it
+//   node tools/daily/run.mjs --only spinup   only rent the GPUs
+//   node tools/daily/run.mjs --no-spinup     everything but renting
 //
 // The report goes to ~/HuggingFound-tests/<date>-daily/report.md.
 import fs from "node:fs";
@@ -21,6 +25,7 @@ import { PROFILES, PAGES, checkProfile, comparePictures } from "./pages.mjs";
 import { checkSecurity, checkTypedScript } from "./security.mjs";
 import { loadWords, misspelled, grammarSlips, textOfHtml, textOfScript } from "./text.mjs";
 import { renderReport, slowerThanUsual, keyOf } from "./report.mjs";
+import { checkSpinup } from "./spinup.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -34,7 +39,7 @@ for (const line of fs.existsSync(path.join(here, "../tester/.env")) ? fs.readFil
   if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
 }
 const env = process.env;
-const only = (value("only") ?? "pages,links,text,security").split(",");
+const only = (value("only") ?? "pages,links,text,security,spinup").split(",").filter((s) => s !== "spinup" || !flag("no-spinup"));
 const profiles = PROFILES.filter((p) => !value("profiles") || value("profiles").split(",").includes(p.id));
 const out = value("out") ?? env.TESTER_OUT ?? path.join(os.homedir(), "HuggingFound-tests");
 const date = new Date().toLocaleDateString("en-CA");
@@ -50,6 +55,7 @@ if (flag("local")) ({ site, account, stop } = await startLocal());
 const started = Date.now();
 const notes = [];
 const metrics = [];
+let spinups = [];
 const note = (n) => {
   notes.push(n);
   if (n.level !== "ok") console.log(`${n.level === "fail" ? "FAIL" : "warn"}  ${n.check}${n.where ? ` (${n.where})` : ""}: ${n.detail}`);
@@ -102,6 +108,8 @@ try {
       requests += done.sent;
       await checkTypedScript({ site, note, engine: chromium });
     }
+    // The paid check, last: only on the live site, as the tester's account.
+    if (only.includes("spinup") && account && !flag("local")) spinups = await checkSpinup({ site, account, note, out, date });
   }
 } finally {
   await stop();
@@ -115,7 +123,7 @@ if (last) {
   for (const n of notes) if (n.level !== "ok" && !before.has(keyOf(n))) n.fresh = true;
   last.gone = [...new Set(last.notes.filter((n) => n.level !== "ok" && !now.has(keyOf(n)) && notes.some((m) => m.suite === n.suite)).map((n) => n.check))];
 }
-const run = { compared: last?.date, gone: last?.gone, site, date, started, minutes: (Date.now() - started) / 60000, notes, metrics, requests, profiles: profiles.map((p) => p.name), signedIn: Boolean(account), only, dir };
+const run = { compared: last?.date, gone: last?.gone, site, date, started, minutes: (Date.now() - started) / 60000, notes, metrics, spinups, requests, profiles: profiles.map((p) => p.name), signedIn: Boolean(account), only, dir };
 fs.writeFileSync(path.join(dir, "report.md"), renderReport(run));
 fs.writeFileSync(path.join(dir, "results.json"), JSON.stringify({ ...run, started: new Date(started).toISOString() }, null, 2));
 // One line a day of how long things took; a second run in a day replaces the first.
