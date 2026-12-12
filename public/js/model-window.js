@@ -138,6 +138,9 @@ function renderModel(model, plan, choice = null) {
   state.model = model;
   state.choice = choice;
   if (choice) whereFor.set(model.id, choice.where);
+  // The disk this model wants, for any rental made from its window: a
+  // machine rented with less would run out partway through the download.
+  state.rentDiskWant = choice?.diskGb ?? plan.diskGb ?? null;
   const sub = [model.author, model.summary, model.gated ? "gated" : ""].filter(Boolean).join(" · ");
   $("#modal-sub").innerHTML = `${esc(sub)} · <a href="${esc(model.url)}" target="_blank" rel="noopener">Open on Hugging Face</a>${plan.runnable ? ` · <a href="#" id="say-link">What people say</a>` : ""}`;
   $("#say-link")?.addEventListener("click", (e) => {
@@ -156,8 +159,6 @@ function renderModel(model, plan, choice = null) {
     // A model that runs only on a rented GPU leads straight to renting one.
     if (plan.needsGpu && choice) {
       state.rentAsk = model.id;
-      // The disk this model wants, for the rental made from here.
-      state.rentDiskWant = plan.diskGb ?? null;
       parts.push(rentAskHtml(choice, plan));
     }
     // A machine from before this feature is replaced from here.

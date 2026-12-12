@@ -94,9 +94,13 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
         };
       }
       const done = detected.ollama.models.some((m) => m.toLowerCase() === ollamaName.toLowerCase());
+      // On a machine HuggingFound rented the disk is known, and a model
+      // with no room on it is stopped here, not partway through the pull.
+      const room = done || !detected.gpu ? null : diskRoom(detected.gpu, model, file.gb || 0);
+      if (room) return { ...room, file, fit, speed, link: model.url };
       steps.push({
         kind: "pull-model",
-        args: { name: ollamaName },
+        args: { name: ollamaName, gb: file.gb || 0 },
         title: `Download the model on the chat server (${file.gb ? file.gb.toFixed(1) + " GB" : "size unknown"})`,
         text: `The server fetches the ${quant} version of ${model.name} straight from Hugging Face; nothing is downloaded to this computer. ${fit.text}.${detected.ollama.running ? "" : ` ${serverDownNote(detected.ollama.rented)}`}`,
         done,
@@ -661,9 +665,16 @@ export function diskFor(gb) {
 // rental. Over the line the plan stops before a download that would die
 // partway (a full disk once left the agent dead and the site waiting on
 // it) and says what disk to grow to.
-function diskRoom(gpu, model, needGb) {
+//
+// Two things the machine's own count leaves out are added to what is
+// used: `chatGb`, the chat models in Ollama's store, which lies beside
+// the folders the agent counts, and `pendingGb`, chat models still being
+// pulled, which Ollama does not list until they are whole.
+export function diskRoom(gpu, model, needGb) {
   if (!(needGb > 0)) return null;
   const rented = gpu.rented ?? null;
+  const pending = Number(gpu.pendingGb) || 0;
+  const unseen = (Number(gpu.chatGb) || 0) + pending;
   let free = gpu.diskFreeGb ?? rented?.diskGb ?? null;
   let total = gpu.diskTotalGb ?? rented?.diskGb ?? null;
   // The disk's size is what was rented (and grown since): the machine's own
@@ -673,9 +684,13 @@ function diskRoom(gpu, model, needGb) {
   if (rented?.diskGb) {
     const plausible = gpu.diskTotalGb != null && gpu.diskTotalGb <= rented.diskGb * 2 && gpu.diskTotalGb >= rented.diskGb;
     const counted = gpu.diskUsedGb != null && gpu.diskUsedGb <= rented.diskGb * 1.05 ? gpu.diskUsedGb : null;
-    const used = counted ?? (plausible ? Math.max(0, gpu.diskTotalGb - (gpu.diskFreeGb ?? 0)) : 0);
+    // A reading of the disk itself has the chat models in it already; a
+    // count of folders has not.
+    const used = counted != null ? counted + unseen : plausible ? Math.max(0, gpu.diskTotalGb - (gpu.diskFreeGb ?? 0)) + pending : unseen;
     total = rented.diskGb;
     free = Math.max(0, total - used);
+  } else if (free != null) {
+    free = Math.max(0, free - pending);
   }
   if (free == null) return null;
   // Free space is exact; a disk's size alone leaves the file system's share unknown.
@@ -683,7 +698,8 @@ function diskRoom(gpu, model, needGb) {
   const used = total != null ? Math.max(0, total - free) : 0;
   const diskGb = rented?.diskGb ?? (total != null ? Math.round(total) : null);
   const growTo = Math.max((diskGb ?? 0) + 10, Math.ceil((used + needGb * 1.1 + 10) / 10) * 10);
-  const have = gpu.diskFreeGb != null && total != null ? ` (${free.toFixed(1)} GB free of ${Math.round(total)})` : "";
+  const spoken = pending ? `, ${pending.toFixed(1)} GB of it spoken for by a download under way` : "";
+  const have = gpu.diskFreeGb != null && total != null ? ` (${free.toFixed(1)} GB free of ${Math.round(total)}${spoken})` : "";
   // A Vast.ai machine's disk is set when it is rented; the way to more is a fresh machine.
   const vast = rented?.provider === "vast";
   return {

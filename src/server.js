@@ -17,6 +17,7 @@ import { createIntentReader } from "./intent.js";
 import { kindOf, qualityScore } from "./quality.js";
 import { settingsAdvice } from "./settings.js";
 import { createGrader } from "./grader.js";
+import { machineLook } from "./machine-disk.js";
 import { createReviewer } from "./review.js";
 import { createRental, agentFetch } from "./rent.js";
 import { createLoraFinder } from "./loras.js";
@@ -202,6 +203,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const rentedChat = (ctx) => Boolean(ctx.rental?.owns(chatServer(ctx)));
   const remoteFor = (runnerId, ctx) => (runnerId === "ollama" ? chatServer(ctx) : runnerId === "sd" || runnerId === "diffusers" ? imageAgent(ctx) : "");
   const machineFor = (runnerId, ctx) => (remoteFor(runnerId, ctx) ? chatServerMachine(remoteFor(runnerId, ctx), ctx.settings().OLLAMA_SERVER_GB) : machine);
+  // What a rented machine holds and the room on its disk (machine-disk.js).
+  const { withGpu, noRoom } = machineLook({ fetchImpl, chatServer, rentedChat });
   const hub = () => createHub({ fetchImpl, base: hubBase, token: env().HF_TOKEN });
   // The Hugging Face token for gated models: the person's own on the hosted
   // site (kept with their account), the settings file's in the app.
@@ -469,10 +472,10 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const app = {
     accountBusy, accounts, addressOf, adultAccess, adultFor, adultListing, chatServer, checker, checkingOut, civitai, civitaiTokenFor, claudeReady,
     credit, creditContact, details, devCode, env, envFile, fetchImpl, fullAccess, gatherAll, github, grader, hn, hosted, hostedAccess, hub, hub_, hubBase,
-    imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, NOT_HERE,
+    imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, noRoom, NOT_HERE,
     payments, paysIn, push, reddit, refreshHours, remoteFor, rentalFor, rentalOfAccount, rentals, rentedChat, scanFile, scanHub, searchLimit,
     shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, VISITOR_ONLY, voicesFile, withSpeed,
-    writtenSummaries, wrongTry, youtube,
+    withGpu, writtenSummaries, wrongTry, youtube,
   };
   const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes, featureTestRoutes].map((group) => group(app));
   return server;

@@ -1634,6 +1634,13 @@ await step("hosted: signed in, Settings hold only the account's keys, and the pr
 await step("hosted: the model window rents the GPU, the download runs on it, and the chat goes straight from the browser to the machine", async () => {
   await toBrowse(visitor);
   await visitor.click("#home-categories [data-cat=chat]");
+  // The window is told what disk a machine rented for this model should have. A model of 103 GB is played here by raising that figure, and the rental has to carry it: with the usual 50 GB the download would run out of room partway.
+  await visitor.route("**/api/model?*", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    if (body.choice) body.choice.diskGb = 130;
+    await route.fulfill({ response: res, json: body });
+  });
   await visitor.locator("#models .model", { hasText: "Mistral-Small-24B-Instruct-2501-GGUF" }).first().locator(".name").click();
   await visitor.waitForSelector(".where");
   await visitor.click('.where-opt[data-where="rented"]');
@@ -1646,6 +1653,8 @@ await step("hosted: the model window rents the GPU, the download runs on it, and
   await visitor.waitForSelector("#rent-bar:not([hidden])");
   acceptDialogs = false;
   const made = runpod.state.created.at(-1);
+  assert.equal(made.mounts.persistent.size, 130, "the machine's disk is the one this model wants, not the default");
+  await visitor.unroute("**/api/model?*");
   assert.equal(made.env.OLLAMA_ORIGINS, hostedBase, "Ollama on the machine accepts this site's pages");
   await visitor.waitForFunction(() => document.querySelector("#settings").hidden, null, { timeout: 10000 });
   await visitor.waitForSelector("#steps .step .go");

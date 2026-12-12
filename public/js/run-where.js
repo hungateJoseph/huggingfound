@@ -503,6 +503,9 @@ async function runStep(model, plan, index) {
   try {
     ({ id } = await api.post("/api/run", { kind: step.kind, args: step.args ?? {}, where: state.choice?.where ?? (plan.remote ? "rented" : "local"), model: model.id, title: step.title }));
   } catch (err) {
+    // The disk filled up since this window was drawn: drawn again, it says
+    // so and offers the bigger disk.
+    if (err.body?.needsDisk) return openModel(model.id);
     li.classList.remove("running");
     li.classList.add("failed");
     let log = li.querySelector(".log");

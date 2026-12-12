@@ -3,7 +3,7 @@ import { json, send, stream } from "../http.js";
 import { cancelRun, clearOutputs, describeImageServer, getRun, listRuns, ollamaUrl, pullAddonOnAgent, pullChatSplitOnAgent, pullImageFolderOnAgent, pullImageOnAgent, pullImageRepoOnAgent, pullOnChatServer, removeAgentAddon, removeAgentModel, removeFile, removeFolder, removeOllamaModel, startRun, stepKey, stopImageServer, storage } from "../runners.js";
 
 // Steps: starting one, following its output, stopping it, and removing what it downloaded.
-export function runRoutes({ chatServer, civitaiTokenFor, env, fetchImpl, hosted, hubBase, imageAgent, machine, machineAsk, rentedChat, shutDownload, stopWhenDone, tokenFor }) {
+export function runRoutes({ chatServer, civitaiTokenFor, env, fetchImpl, hosted, hubBase, imageAgent, machine, machineAsk, noRoom, rentedChat, shutDownload, stopWhenDone, tokenFor }) {
   // Starts the rented machine again when a step needs it and it has stopped.
   // True when it was started, false when it was running already or is not
   // this account's rental, and the error when RunPod would not start it.
@@ -161,10 +161,19 @@ export function runRoutes({ chatServer, civitaiTokenFor, env, fetchImpl, hosted,
         if (where === "rented" && !remote) return send(res, 400, { error: "No GPU is rented. Rent one in Settings, or run the model on this computer." });
         if (where === "rented" && ["install-ollama", "start-ollama", "create-model"].includes(body.kind)) return send(res, 400, { error: "Chat models run on the chat server from Settings; this step is for running them on this computer." });
         if (where === "rented" && body.kind === "pull-model") {
+          // Ollama starts a pull whatever the disk holds and fails when it
+          // is full, so the room is weighed here first, as it stands now.
+          const gb = Number(args.gb) || 0;
+          const named = String(body.model ?? "").split("/").pop() || String(args.name ?? "");
+          const weigh = async () => (rentedChat(ctx) ? await noRoom(ctx, agent, named, gb, { key: stepKey("pull-model", args) }) : null);
+          const full = await weigh();
+          if (full) return send(res, 409, { error: full.reason, needsDisk: true, growTo: full.growTo });
           // A download keeps a rented machine awake, and the model is loaded
           // into the GPU afterwards so the first message is not the slow one.
           const release = ctx.rental?.hold() ?? (() => {});
-          const run = pullOnChatServer(String(args.name ?? ""), fetchImpl, remote, { owner: ctx.user?.id ?? null });
+          // Weighed again by the run itself once the machine answers: one
+          // that was stopped or starting could not say what it holds.
+          const run = pullOnChatServer(String(args.name ?? ""), fetchImpl, remote, { owner: ctx.user?.id ?? null, gb, room: async () => (await weigh())?.reason ?? null });
           run.finished.then((status) => {
             release();
             if (status === "done" && rentedChat(ctx) && !run.stopAfter) warm(String(args.name ?? ""), remote);

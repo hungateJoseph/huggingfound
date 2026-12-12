@@ -22,6 +22,36 @@ test("an open gguf chat model pulls straight through Ollama", () => {
   assert.ok(plan.steps.every((s) => !s.done));
 });
 
+test("a chat model with no room on the rented machine's disk is stopped before the pull, with the disk to grow to", () => {
+  const model = withFiles("bartowski/Llama-3.2-3B-Instruct-GGUF");
+  const files = model.files.map((f) => ({ ...f, gb: 103 }));
+  const name = "hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M";
+  const big = { ...machine, remote: true, gpuGb: 282 };
+  const on = (gpu, models = []) => ({ ...nothing(), ollama: { installed: true, running: true, remote: "http://pod:11434", models }, ...(gpu ? { gpu: { url: "http://pod:8000", running: true, files: [], ...gpu } } : {}) });
+  const plan = (gpu, models) => buildPlan({ model, files, machine: big, detected: on(gpu, models), hasToken: false });
+  // The disk a rental has when nothing sized it for the model: Ollama would fill it and fail at "no space left on device".
+  const small = plan({ diskFreeGb: 50, diskTotalGb: 50, diskUsedGb: 0, rented: { rented: true, diskGb: 50 } });
+  assert.deepEqual([small.runnable, small.needsDisk, small.growTo, small.steps.length], [false, true, 130, 0]);
+  assert.match(small.reason, /needs 103\.0 GB more on the rented machine's storage disk .* \(50\.0 GB free of 50\)\. Grow the disk to 130 GB/);
+  assert.equal(small.file.gb, 103, "the window still says how big it is");
+  assert.equal(plan({ diskFreeGb: 50, diskTotalGb: 50, diskUsedGb: 0, rented: { rented: true, diskGb: 50, provider: "vast" } }).replaceForDisk, true);
+  // The disk its window asks for holds it, and the step carries the size to be weighed again when it starts.
+  const roomy = plan({ diskFreeGb: 130, diskTotalGb: 130, diskUsedGb: 0, rented: { rented: true, diskGb: diskFor(103) } });
+  assert.equal(roomy.runnable, true, roomy.reason);
+  assert.deepEqual(roomy.steps[0].args, { name, gb: 103 });
+  // Chat models already in Ollama's store are not in the machine's count of its folders; they are added to it.
+  const stored = plan({ diskFreeGb: 190, diskTotalGb: 200, diskUsedGb: 10, chatGb: 100, rented: { rented: true, diskGb: 200 } });
+  assert.deepEqual([stored.needsDisk, stored.growTo], [true, 240]);
+  assert.match(stored.reason, /\(90\.0 GB free of 200\)/);
+  // So is one still being pulled, which Ollama does not list yet.
+  const pulling = plan({ diskFreeGb: 200, diskTotalGb: 200, diskUsedGb: 0, pendingGb: 120, rented: { rented: true, diskGb: 200 } });
+  assert.equal(pulling.needsDisk, true);
+  assert.match(pulling.reason, /\(80\.0 GB free of 200, 120\.0 GB of it spoken for by a download under way\)/);
+  // A model that is there already is not weighed, and a chat server of one's own has a disk nobody can read.
+  assert.equal(plan({ diskFreeGb: 1, diskTotalGb: 50, diskUsedGb: 49, rented: { rented: true, diskGb: 50 } }, [name]).steps[0].done, true);
+  assert.equal(plan(null).runnable, true);
+});
+
 test("steps already taken are marked done", () => {
   const model = withFiles("bartowski/Llama-3.2-3B-Instruct-GGUF");
   const detected = { ...nothing(), ollama: { installed: true, running: true, models: ["hf.co/bartowski/Llama-3.2-3B-Instruct-GGUF:Q4_K_M"] } };

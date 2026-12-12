@@ -205,7 +205,7 @@ test("a chat model's plan can be for the rented machine or for the visitor's own
   assert.equal(local.plan.remote, undefined);
   assert.match(local.plan.fit.text, /laptop/);
   const nobody = await json(`/api/model?id=${QWEN}`);
-  assert.deepEqual(nobody.choice, { where: "local", rented: false, tier: 24, hasRunpodKey: false });
+  assert.deepEqual(nobody.choice, { where: "local", rented: false, tier: 24, hasRunpodKey: false, diskGb: 50 });
   const bens = await json(`/api/model?id=${QWEN}&where=rented`, ben);
   assert.equal(bens.choice.where, "local", "asking for a machine he has not rented gives the local plan");
   const image = await json("/api/model?id=second-state/stable-diffusion-v1-5-GGUF", ana);

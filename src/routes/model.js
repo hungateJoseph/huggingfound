@@ -2,16 +2,16 @@ import { chooseFile } from "../hf.js";
 import { send } from "../http.js";
 import { chatServerMachine } from "../machine.js";
 import { PICKS } from "../picks.js";
-import { buildPlan } from "../plans.js";
+import { buildPlan, diskFor } from "../plans.js";
 import { isAddon } from "../quality.js";
 import { tierFor } from "../rent.js";
-import { agentAddons, agentHealth, agentModelList, agentTaskKey, agentTasks, attachAgentTask, describeImageServer, detect, listRuns, noRunners, readTimings, stepKey } from "../runners.js";
+import { agentTaskKey, attachAgentTask, describeImageServer, detect, listRuns, noRunners, readTimings, stepKey } from "../runners.js";
 import { guessSizeGb } from "../speed.js";
 
 const RUNNER_NAMES = { ollama: "Ollama", whisper: "whisper.cpp", sd: "stable-diffusion.cpp" };
 
 // One model's window: its files, whether it fits, and the steps to run it.
-export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub, imageAgent, machine, machineAsk, NOT_HERE, remoteFor, rentedChat, tokenFor, visible, VISITOR_ONLY }) {
+export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub, imageAgent, machine, machineAsk, NOT_HERE, remoteFor, rentedChat, tokenFor, visible, VISITOR_ONLY, withGpu }) {
   // A model published as pieces often has a twin in the folder the
   // diffusers library loads, named with -Diffusers. Looked up once.
   const twins = new Map();
@@ -35,38 +35,10 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
     return found;
   }
 
-  // What the rented machine's agent holds, for an image model's plan: the
-  // files on its disk and whether it answers.
-  // A used figure larger than the disk is a miscount (a machine on image
-  // 21 counted its folders twice); the models' sizes stand in for it.
-  function plausibleUsed(used, diskGb) {
-    return used == null || (diskGb && used > diskGb * 1.05) ? null : used;
-  }
-
-  async function withGpu(detected, agent, ctx) {
-    let files = [];
-    const folders = {};
-    let addons = [];
-    let running = false;
-    let health = null;
-    let tasks = [];
-    let usedGb = null;
-    try {
-      let models;
-      [models, addons, health, tasks] = await Promise.all([agentModelList(agent, fetchImpl), agentAddons(agent, fetchImpl), agentHealth(agent, fetchImpl, { diskGb: ctx.rental?.owns(agent) ? ctx.rental.cached()?.diskGb ?? null : null }), agentTasks(agent, fetchImpl)]);
-      files = models.map((m) => `${m.repo}/${m.file}`);
-      // What the models on it weigh, for a disk whose free space the machine
-      // cannot read (a quota on a larger pool): an older agent says nothing of it.
-      usedGb = models.reduce((t, m) => t + (Number(m.gb) || 0), 0);
-      // A diffusers folder's own files, where the agent lists them: the plan
-      // tells a whole model from a download that stopped partway.
-      for (const m of models) if (Array.isArray(m.files)) folders[m.repo] = m.files;
-      running = true;
-    } catch {
-      // not up yet, or stopped
-    }
-    return { ...detected, gpu: { url: agent, running, files, folders, addons, tasks, version: Number(health?.version) || (running ? 1 : null), diskFreeGb: health?.diskFreeGb ?? null, diskTotalGb: health?.diskTotalGb ?? null, diskUsedGb: plausibleUsed(health?.diskUsedGb, ctx.rental?.owns(agent) ? ctx.rental.cached()?.diskGb : null) ?? usedGb, rented: ctx.rental?.owns(agent) ? ctx.rental.cached() : null } };
-  }
+  // The disk a machine rented for this model should have: what the plan
+  // asks for, or room for its file with a margin. Every rental made from a
+  // model's window takes it, so the disk is never smaller than the model.
+  const wantedDisk = (plan, guessGb) => (plan.needsDisk ? plan.growTo : null) ?? (plan.needsGpu ? plan.diskGb : null) ?? diskFor(plan.file?.gb ?? plan.tierGb ?? guessGb);
 
   // When the chat server is the rented machine, the plan can say whether it
   // is starting or stopped rather than "check the tunnel".
@@ -114,18 +86,21 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       const useRemote = where === "rented" && remote;
       const planMachine = useRemote ? chatServerMachine(remote, ctx.settings().OLLAMA_SERVER_GB) : machine;
       // The parts of a split model sit with the machine's agent, not in
-      // Ollama's store: its plan asks the agent what is there too.
+      // Ollama's store: its plan asks the agent what is there too. So does
+      // the plan of any chat model on a machine rented here, for the room
+      // on its disk: Ollama would start a pull that cannot fit.
       const chatDetected = async () => {
-        const d = withRental(await detect(fetchImpl, remote), ctx);
-        return splitChat && imageAgent(ctx) ? withGpu(d, imageAgent(ctx), ctx) : d;
+        const agent = imageAgent(ctx) && (splitChat || rentedChat(ctx)) ? imageAgent(ctx) : "";
+        const [d, held] = await Promise.all([detect(fetchImpl, remote), agent ? withGpu({}, agent, ctx, { model: id }) : null]);
+        return { ...withRental(d, ctx), ...(held ?? {}) };
       };
-      const detected = useRemote && kind === "ollama" ? await chatDetected() : useRemote && (kind === "sd" || kind === "diffusers") ? await withGpu(hosted ? noRunners() : await detect(fetchImpl), remote, ctx) : hosted ? noRunners() : await detect(fetchImpl);
+      const detected = useRemote && kind === "ollama" ? await chatDetected() : useRemote && (kind === "sd" || kind === "diffusers") ? await withGpu(hosted ? noRunners() : await detect(fetchImpl), remote, ctx, { model: id }) : hosted ? noRunners() : await detect(fetchImpl);
       const plan = model.gatedBlocked
         ? { runnable: false, gated: true, reason: "This model is gated and the request was refused. Accept the licence on Hugging Face and add a token in Settings.", steps: [], link: `https://huggingface.co/${id}` }
         : buildPlan({ model, files: model.files, machine: planMachine, detected, hasToken: Boolean(own), preferredFile: pick?.file, timings: hosted ? {} : readTimings(), imageServer: hosted ? null : await remoteImageServer(), twin: await diffusersTwin(model, own) });
       // What the page needs to offer the other place: the size of GPU this
       // file wants, and whether a machine is rented already.
-      const choice = ["ollama", "sd", "diffusers"].includes(kind) ? { where: useRemote || gpuOnly ? "rented" : "local", rented: Boolean(remote), tier: gpuOnly && plan.addon ? 24 : tierFor(plan.tierGb ?? plan.file?.gb ?? guessSizeGb({ id, runnerId: kind }))?.gb ?? null, hasRunpodKey: Boolean(ctx.settings().RUNPOD_API_KEY || ctx.settings().VAST_API_KEY || ctx.rental?.configured()), ...(gpuOnly ? { gpuOnly: true } : {}) } : null;
+      const choice = ["ollama", "sd", "diffusers"].includes(kind) ? { where: useRemote || gpuOnly ? "rented" : "local", rented: Boolean(remote), tier: gpuOnly && plan.addon ? 24 : tierFor(plan.tierGb ?? plan.file?.gb ?? guessSizeGb({ id, runnerId: kind }))?.gb ?? null, hasRunpodKey: Boolean(ctx.settings().RUNPOD_API_KEY || ctx.settings().VAST_API_KEY || ctx.rental?.configured()), diskGb: wantedDisk(plan, guessSizeGb({ id, runnerId: kind })), ...(gpuOnly ? { gpuOnly: true } : {}) } : null;
       // A step whose download is already going (started from this window
       // earlier, or from another tab) shows its progress instead of a button.
       const owner = ctx.user?.id ?? null;

@@ -750,10 +750,18 @@ export function startCustomRun(text, work, { owner = null } = {}) {
 
 // Asks the chat server to download a model itself, through Ollama's own
 // API, and relays its progress. Nothing passes through this computer.
-export function pullOnChatServer(name, fetchImpl = fetch, remote = "", { owner = null } = {}) {
+// `room`, when given, is asked once the server answers and before a byte
+// is pulled: it resolves with why the model has no room there, or null.
+export function pullOnChatServer(name, fetchImpl = fetch, remote = "", { owner = null, gb = 0, room = null } = {}) {
   if (!OLLAMA_NAME_RE.test(name)) throw new Error("Bad model name");
   if (!remote) throw new Error("No chat server is set");
   const base = ollamaUrl(remote);
+  const run = pullRun(name, base, fetchImpl, owner, room);
+  // Its size is held against the server's disk until it is over.
+  run.pullGb = Number(gb) || 0;
+  return run;
+}
+function pullRun(name, base, fetchImpl, owner, room) {
   return startCustomRun(`Downloading ${name} on the chat server`, async (emit, cancelled) => {
     // A machine rented a moment ago reports itself running before Ollama
     // on it answers (its container is still being fetched); the download
@@ -774,6 +782,10 @@ export function pullOnChatServer(name, fetchImpl = fetch, remote = "", { owner =
       await new Promise((r) => setTimeout(r, 5000));
     }
     if (said) emit("The machine is up.");
+    // Ollama pulls until the disk is full and fails there. What is on a
+    // machine that was not answering is only known now.
+    const full = await room?.();
+    if (full) throw new Error(full);
     const stop = new AbortController();
     const res = await fetchImpl(`${base}/api/pull`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: name, name, stream: true }), signal: stop.signal });
     if (!res.ok) throw new Error(`the chat server answered HTTP ${res.status}`);
@@ -1151,6 +1163,32 @@ export function getRun(id) {
 // name, file or merged name. Set by the server when a step starts.
 export function stepKey(kind, args = {}) {
   return `${kind}|${args.repo ?? args.name ?? ""}|${args.file ?? args.into ?? ""}`;
+}
+
+// What the chat models in a chat server's store weigh, in GB: 0 when it
+// does not answer.
+export async function chatStoreGb(remote, fetchImpl = fetch) {
+  try {
+    const res = await fetchImpl(`${ollamaUrl(remote)}/api/tags`, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return 0;
+    return ((await res.json()).models ?? []).reduce((t, m) => t + (Number(m.size) || 0), 0) / 1024 ** 3;
+  } catch {
+    return 0;
+  }
+}
+
+// The gigabytes of chat models an owner is still pulling onto the chat
+// server. Ollama lists a model only once it is whole, so until then the
+// run is the one record of the room it will take. The download being
+// weighed, known by its step or its model, is not held against itself.
+export function pendingPullGb(owner = null, { key = "", model = "" } = {}) {
+  let gb = 0;
+  for (const run of runs.values()) {
+    if (run.status !== "running" || !run.pullGb || (owner != null && run.owner !== owner)) continue;
+    if ((key && run.key === key) || (model && run.model === model)) continue;
+    gb += run.pullGb;
+  }
+  return gb;
 }
 
 // The runs that belong to an owner (every run when owner is null): the ones

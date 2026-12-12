@@ -264,7 +264,7 @@ test("an image model's plan on the rented GPU is one download, done by the machi
   const SD = "second-state/stable-diffusion-v1-5-GGUF";
   const FILE = "stable-diffusion-v1-5-pruned-emaonly-Q8_0.gguf";
   const { plan, choice } = await json(`/api/model?id=${SD}`);
-  assert.deepEqual(choice, { where: "rented", rented: true, tier: 24, hasRunpodKey: true });
+  assert.deepEqual(choice, { where: "rented", rented: true, tier: 24, hasRunpodKey: true, diskGb: 50 });
   assert.equal(plan.runnable, true);
   assert.equal(plan.remote, agent.url);
   assert.equal(plan.steps.length, 1);
@@ -324,10 +324,14 @@ test("an image model's plan on the rented GPU is one download, done by the machi
   agent.state.down = false;
 });
 
-test("a diffusers-family model is fetched as a folder on the rented GPU, and a video family answers with a clip", async () => {
+test("a diffusers-family model is fetched as a folder on the rented GPU, and a video family answers with a clip", async (t) => {
   const QWEN_IMAGE = "Qwen/Qwen-Image";
+  // The chat models pulled so far weigh on the machine's 60 GB disk too: set aside here, so this model has its room.
+  const chats = ollama.state.models;
+  ollama.state.models = [];
+  t.after(() => (ollama.state.models = chats));
   const { plan, choice } = await json(`/api/model?id=${QWEN_IMAGE}`);
-  assert.deepEqual(choice, { where: "rented", rented: true, tier: 80, hasRunpodKey: true, gpuOnly: true }, "rented only; 58 GB of weights load at 8 bits with room on an 80 GB card");
+  assert.deepEqual(choice, { where: "rented", rented: true, tier: 80, hasRunpodKey: true, diskGb: 80, gpuOnly: true }, "rented only; 58 GB of weights load at 8 bits with room on an 80 GB card, and want a disk of 80");
   assert.equal(plan.runnable, true);
   assert.equal(plan.steps[0].kind, "pull-image-repo");
   assert.match(plan.fit.text, /Loads at 8 bits on the server's 48 GB \(57\.6 GB in full precision\)/, "the fit follows the worker's ladder");
@@ -1121,6 +1125,62 @@ test("the machine's disk grows for a model that does not fit it, and never shrin
   const smaller = await post("/api/rent/grow", { diskGb: 100 });
   assert.equal(smaller.status, 400);
   assert.match((await smaller.json()).error, /160 GB already; RunPod grows a disk but never shrinks one/);
+  assert.equal((await post("/api/rent/delete", {})).status, 200);
+});
+
+test("a chat model the machine's disk has no room for is stopped before the pull: in its plan, when the download is pressed, and once a machine that was not answering says what it holds", async () => {
+  const LLAMA = "bartowski/Llama-3.2-3B-Instruct-GGUF";
+  const kept = ollama.state.models;
+  const res = await post("/api/rent", { gb: 24, diskGb: 50 });
+  assert.equal(res.status, 200, await res.text());
+  // Nothing on the disk: the 4.7 GB model fits, its step carries its size, and a rental made from its window would take a disk that holds it.
+  ollama.state.models = [];
+  agent.state.diskUsedGb = 0;
+  let got = await json(`/api/model?id=${QWEN}`);
+  assert.equal(got.plan.runnable, true, got.plan.reason);
+  assert.deepEqual(got.plan.steps[0].args, { name: PULLED, gb: got.plan.file.gb });
+  assert.equal(got.choice.diskGb, 50);
+  const fresh = got.plan.steps[0].args;
+  // Chat models lie in Ollama's store, beside the folders the machine counts: 47 GB of them leave no room on a 50 GB disk.
+  ollama.state.models = [{ name: "big:latest", size: 47 * 1024 ** 3 }];
+  got = await json(`/api/model?id=${QWEN}`);
+  assert.deepEqual([got.plan.runnable, got.plan.needsDisk, got.plan.steps.length], [false, true, 0]);
+  assert.match(got.plan.reason, /needs 4\.7 GB more on the rented machine's storage disk .* its 50 GB disk has no room for that \(3\.0 GB free of 50\)\. Grow the disk to 70 GB/);
+  assert.equal(got.choice.diskGb, 70, "a machine rented in its place would take the bigger disk");
+  // A window drawn before the disk filled still has its button: the download is refused when it is pressed, and Ollama is never asked.
+  const pulls = ollama.state.pulls.length;
+  const refused = await post("/api/run", { kind: "pull-model", args: fresh, where: "rented", model: QWEN });
+  assert.equal(refused.status, 409);
+  const why = await refused.json();
+  assert.deepEqual([why.needsDisk, why.growTo], [true, 70]);
+  assert.match(why.error, /has no room for that/);
+  assert.equal(ollama.state.pulls.length, pulls);
+  // A machine that is not answering cannot say what its store holds, so the download is let through, waits for it, and is weighed again before a byte is pulled.
+  ollama.state.down = true;
+  const waiting = await post("/api/run", { kind: "pull-model", args: fresh, where: "rented", model: QWEN });
+  assert.equal(waiting.status, 200, "the store could not be read");
+  const run = (await waiting.json()).id;
+  await new Promise((r) => setTimeout(r, 200));
+  // While it waits its 4.7 GB are spoken for: another model is weighed against what is left, and the model itself is not held against its own download.
+  agent.state.diskUsedGb = 44;
+  const other = await json(`/api/model?id=${LLAMA}`);
+  assert.deepEqual([other.plan.runnable, other.plan.needsDisk], [false, true]);
+  assert.match(other.plan.reason, /\(1\.3 GB free of 50, 4\.7 GB of it spoken for by a download under way\)/);
+  assert.equal((await json(`/api/model?id=${QWEN}`)).plan.runnable, true);
+  agent.state.diskUsedGb = 0;
+  ollama.state.down = false;
+  const log = await (await get(`/api/runs/${run}`)).text();
+  assert.match(log, /The machine is up\./);
+  assert.match(log, /has no room for that/);
+  assert.equal(ollama.state.pulls.length, pulls, "stopped before the pull, not partway through it");
+  // With room made, the same step runs.
+  ollama.state.models = [];
+  const ok = await post("/api/run", { kind: "pull-model", args: fresh, where: "rented", model: QWEN });
+  assert.equal(ok.status, 200);
+  await (await get(`/api/runs/${(await ok.json()).id}`)).text();
+  assert.equal(ollama.state.pulls.at(-1), PULLED);
+  ollama.state.models = kept;
+  delete agent.state.diskUsedGb;
   assert.equal((await post("/api/rent/delete", {})).status, 200);
 });
 
