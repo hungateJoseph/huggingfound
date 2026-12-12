@@ -145,6 +145,7 @@ npm run test:daily     # the daily checks, against the live site (--local for a 
 - **The biggest chat models, published in several files.** A model such as DeepSeek V4 Flash comes as a GGUF in numbered parts that Ollama cannot fetch from Hugging Face. On a rented GPU the machine downloads every part and llama.cpp's server loads them as one model, across two cards when it needs them; the chat box works as for any other model. [docs/rented-gpu.md](docs/rented-gpu.md) has the details, and what has not yet run on real hardware.
 - **Use a GPU elsewhere.** Point Settings at a stable-diffusion.cpp server (`sd-server`) on another computer or a rented GPU box, and pictures are made there in seconds with the model it has loaded; nothing is downloaded here.
 - **Keep your disk.** Models are gigabytes each. "Scan this computer" on the front page lists everything downloaded with its size, how much space is free on the drive, a Use button that opens the model ready to try, and a Remove button for each; the free-space figure updates as things go. The same list is in Settings, and a set-up model has a Remove button in its own window.
+- **Test a model for a feature.** Under the chat box, "Test for feature" has Claude test the model you have set up, on your computer or a rented GPU. The first test is cyber: the model is asked to find, fix and defend against known kinds of security flaw (an SQL query built from a form, a missing ownership check, a design with a hole in it) in five levels that get harder, at Quick, Standard and Thorough effort as they climb. A level has to be passed to reach the next, the whole run ends inside fifteen minutes, and a model that stalls is prompted again by the test itself, so it needs no watching. Claude marks each answer against a key with your own Anthropic key, and the report gives the level reached, a score, and where the model broke down. Nothing asks a model to attack anything. [How it works](docs/feature-tests.md).
 - **Get a second opinion.** Small open models make mistakes: code that does not run, a wrong fact, a picture that misses the description. Under every chat answer and every generated picture is "Ask Claude to check this". With your own Anthropic API key in Settings, that one answer and its question (or that picture and its description) go to Claude Opus, and the review streams in underneath: a verdict, the problems, corrected code, or a better description and avoid list you can try with one click. Nothing is sent until you click, and reviews are kept with the conversation.
 - **Try it locally.** Pick a model and HuggingFound lays out the steps: install the runner, start it, download the file. Each step shows the exact command, runs when you confirm, and streams its output. When the steps are done, a chat box, an image prompt or a transcription box appears right there.
 
@@ -179,6 +180,11 @@ src/ledger.js         each account's credit, a line per payment and charge
 src/stripe.js         Stripe Checkout and its signed events
 src/stock.js          which GPU sizes have been free, and when
 src/review.js         the Claude check and the hand-offs to Claude
+src/feature-test.js   a feature test from start to finish: the levels, the clock, the report
+src/cyber/            the cyber test's questions and their keys, a file for each level
+src/model-ask.js      asks a model one question, and pokes it when it stalls
+src/model-chat.js     opens a chat with the model, on this computer or a rented machine
+src/grader.js         Claude marking an answer against its key
 src/accounts.js       accounts and the keys kept with them on the hosted site
 src/push.js           browser notifications for a GPU watch
 src/client-address.js the address a request came from, behind the host's proxies
