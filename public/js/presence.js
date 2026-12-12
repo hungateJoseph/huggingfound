@@ -93,6 +93,7 @@ async function rentalTick() {
   if (!state.rental?.rented) return;
   const wasReady = state.rental.ready;
   const wasUp = machineUp(state.rental);
+  const hadUrl = Boolean(state.rental.url);
   try {
     state.rental = await api.get("/api/rent");
   } catch {
@@ -104,5 +105,9 @@ async function rentalTick() {
   // The window follows once Ollama answers, and again once the agent does
   // (a picture or video model waits for the agent, which can come a little
   // later): a window on "starting" never outlives the machine's start.
-  if (((!wasReady && state.rental?.ready) || (!wasUp && machineUp(state.rental))) && state.open && !state.agentBusy) openModel(state.open);
+  // It follows as well when the machine gets its address (a download
+  // waiting on it can start), and when the machine is gone: the site ends
+  // one that never comes up, and the window turns to renting another.
+  const now = state.rental;
+  if (((!wasReady && now?.ready) || (!wasUp && machineUp(now)) || (!hadUrl && now?.url && state.autoStep) || !now?.rented) && state.open && !state.agentBusy) openModel(state.open);
 }

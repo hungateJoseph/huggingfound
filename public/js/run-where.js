@@ -159,7 +159,7 @@ function wireRentAsk(body, model, choice) {
     state.rentWantKey = offer.key;
     // The disk is at least what this model wants, with room to spare.
     const diskGb = Math.max(Number(state.rentDisk ?? 50), Number(state.rentDiskWant ?? 0));
-    if (!confirm(`Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
+    if (!confirm(`Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?\n\nThe model's download starts by itself as soon as the machine can take it.\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
     if (!(await guardOthers())) return;
     const btn = body.querySelector("#ask-rent");
     const note = body.querySelector("#ask-rent-note");
@@ -177,6 +177,8 @@ function wireRentAsk(body, model, choice) {
       return;
     }
     state.rentFrom = null;
+    // Rented for this model: its download is not left waiting for a press.
+    state.autoStep = model.id;
     notice(`A ${gb} GB GPU is being rented; ${model.id.split("/").pop()} now runs on it. It usually answers within a few minutes.`, "ok");
     await load();
     whereFor.set(model.id, "rented");
@@ -365,6 +367,14 @@ async function followStep(model, plan, index, id) {
       li.querySelector(".num").textContent = "✓";
       btn.textContent = "Done";
       btn.className = "go ghost";
+      // A download that ran on the rented machine means the machine
+      // answers: the page's picture of it is brought up to date here, so
+      // the bar says so now, and the window is not drawn again for it
+      // later, over whatever is on show by then.
+      if (plan.remote && state.rental?.rented && !machineUp(state.rental)) {
+        state.rental = await api.get("/api/rent").catch(() => state.rental);
+        renderRental();
+      }
       // Re-check the machine so later steps and the try box see the new state.
       const fresh = await api.get(modelUrl(model.id));
       if (state.open === model.id) {
@@ -482,7 +492,25 @@ function stepProgress(li, log) {
   };
 }
 
-async function runStep(model, plan, index) {
+// A GPU rented for a model starts that model's first step by itself, so
+// the download is under way the moment the machine answers and nobody has
+// to come back to press it. It waits for the machine to have an address
+// to send the step to (a Vast.ai machine has none until its tunnels
+// open); the window is drawn again when it does.
+function startAfterRent(model, plan, choice) {
+  if (state.autoStep !== model.id || choice?.where !== "rented") return;
+  const r = state.rental;
+  if (!r?.rented) return void (state.autoStep = null);
+  if (!plan.runnable || !r.url) return;
+  state.autoStep = null;
+  const first = plan.steps.findIndex((s) => !s.done);
+  if (first < 0 || plan.steps[first].running || !$(`#steps .step[data-index="${first}"] .go`)) return;
+  queueMicrotask(() => runStep(model, plan, first, { asked: true }));
+}
+
+// `asked`: the person has said yes already (renting for this model), so
+// the step is not confirmed again.
+async function runStep(model, plan, index, { asked = false } = {}) {
   const step = plan.steps[index];
   const li = $(`#steps .step[data-index="${index}"]`);
   const btn = li.querySelector(".go");
@@ -491,7 +519,7 @@ async function runStep(model, plan, index) {
   if (before.length) return runStep(model, plan, plan.steps.indexOf(before[0]));
 
   const what = step.command ? `HuggingFound will run:\n\n${step.command}\n\nContinue?` : `Run "${step.title}" now?`;
-  if (!confirm(what)) return;
+  if (!asked && !confirm(what)) return;
   // A step offered elsewhere (the reference part, from the clip window)
   // shows here while it runs, with its log.
   li.hidden = false;

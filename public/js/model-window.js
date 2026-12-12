@@ -285,6 +285,7 @@ npm start</code>
   for (const btn of body.querySelectorAll(".go")) {
     btn.addEventListener("click", () => runStep(model, plan, Number(btn.dataset.index)));
   }
+  startAfterRent(model, plan, choice);
   for (const btn of body.querySelectorAll("[data-where]")) btn.addEventListener("click", () => chooseWhere(model.id, btn.dataset.where));
   body.querySelector("#way-rented")?.addEventListener("click", () => {
     state.pane.set(model.id, "fit");

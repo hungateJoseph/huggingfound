@@ -36,6 +36,8 @@ export function startStubOllama() {
         for (const line of [{ status: "pulling manifest" }, { status: "pulling 5ee4f07cdb9b", total, completed: total / 2 }, { status: "pulling 5ee4f07cdb9b", total, completed: total }, { status: "success" }]) {
           res.write(`${JSON.stringify(line)}\n`);
           await new Promise((r) => setTimeout(r, 5));
+          // A test can hold a download open part way, to look at it while it runs.
+          if (state.pullGate && line.completed === total / 2) await state.pullGate;
         }
         state.models.push({ name: data.model, size: total });
         return res.end();

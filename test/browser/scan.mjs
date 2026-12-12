@@ -1103,6 +1103,13 @@ await step("renting from the model window preselects its size, and the bar shows
   await page.waitForFunction(() => document.querySelector("#settings").hidden);
   await page.waitForSelector("#steps .step");
   assert.equal(await page.locator("#modal-title").innerText(), "Cydonia-24B-v2-GGUF");
+  // Rented for this model, its download starts by itself, with no second press and no second question, and waits for the machine.
+  await page.waitForFunction(() => /Waiting for Ollama on the machine to start/.test(document.querySelector("#steps .step")?.textContent ?? ""), null, { timeout: 15000 });
+  const auto = (await (await page.request.get(`${base}/api/runs`)).json()).runs.find((r) => r.status === "running" && /^pull-model/.test(r.key ?? ""));
+  assert.equal(auto.model, "TheDrummer/Cydonia-24B-v2-GGUF");
+  // Called off here, so the steps below find the window as it stands before a download.
+  await page.request.post(`${base}/api/runs/${auto.id}/cancel`, { data: {} });
+  await page.waitForFunction(() => !document.querySelector("#steps .step.running"), null, { timeout: 15000 });
   // Settings, opened again, show the machine and the chat server pointing at it.
   await page.evaluate(() => document.querySelector("#open-settings").click());
   await page.waitForSelector("#settings:not([hidden])");
@@ -1679,6 +1686,12 @@ await step("hosted: the model window rents the GPU, the download runs on it, and
   assert.equal(await visitor.locator(".rent-offer #ask-size").inputValue(), "48");
   assert.equal(await visitor.locator("#ask-key").count(), 0, "a saved key is never asked for again");
   rentedOllama.state.down = false;
+  // The default stop-when-done is tried on the slower download below, and
+  // kept off here so the machine stays up. The download that follows the
+  // rent is held open part way, to be seen running.
+  await visitor.evaluate(() => localStorage.setItem("stopAfterDownload", "0"));
+  let letGo;
+  rentedOllama.state.pullGate = new Promise((r) => (letGo = r));
   acceptDialogs = true;
   await visitor.click("#ask-rent");
   await visitor.waitForSelector("#rent-bar:not([hidden])");
@@ -1694,19 +1707,16 @@ await step("hosted: the model window rents the GPU, the download runs on it, and
   // Two polls bring the stand-in machine to RUNNING; the page's own poll would take longer.
   await visitor.request.get(`${hostedBase}/api/rent`);
   await visitor.request.get(`${hostedBase}/api/rent`);
-  // This download is over in a blink: the default stop-when-done is tried
-  // on the slower one below, and kept off here so the machine stays up.
-  await visitor.evaluate(() => localStorage.setItem("stopAfterDownload", "0"));
-  acceptDialogs = true;
-  await visitor.click("#steps .step .go");
+  // Rented for this model, its download has started by itself: nothing is pressed and nothing more is asked.
   // A running step says the work goes on without the window, with a way out and a way to stay, and a Refresh that reattaches.
   await visitor.waitForSelector(".bg-note");
   assert.equal(await visitor.locator("#steps .step .refresh-step").count(), 1, "a running step offers Refresh");
   assert.match(await visitor.locator(".bg-note").innerText(), /keeps going if you leave this window/);
   await visitor.click("#bg-stay");
   assert.equal(await visitor.locator(".bg-note").count(), 0);
+  letGo();
+  rentedOllama.state.pullGate = null;
   await visitor.waitForSelector("#steps .step.done", { timeout: 15000 });
-  acceptDialogs = false;
   assert.ok(rentedOllama.state.pulls.some((p) => /Mistral-Small/.test(p)));
   // A running step carries a progress bar, full and labelled Done at the end.
   assert.equal(await visitor.locator("#steps .step .progress .fill").evaluate((el) => el.style.width), "100%");
