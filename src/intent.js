@@ -16,7 +16,7 @@ export const INTENT_MODEL = process.env.HF_SEARCH_MODEL || "claude-haiku-5-5";
 // A model not listed is counted at the dearest rate here, so the budget
 // errs towards stopping early.
 const PRICES = { "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] };
-const priceOf = (model) => PRICES[model] ?? PRICES["claude-opus-5-5"];
+export const priceOf = (model) => PRICES[model] ?? PRICES["claude-opus-5-5"];
 const MAX_OUT = 1024;
 // The most one call can cost: a long search plus the instructions going in,
 // every allowed token coming out.

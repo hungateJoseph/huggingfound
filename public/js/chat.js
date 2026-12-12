@@ -558,6 +558,7 @@ function renderChat(box, modelName) {
     saveChat(modelName, chat);
     renderChat(box, modelName);
     renderRemove(box, state.model, state.plan);
+    renderFeatureTest(box, modelName);
   });
   // What is being typed stays with the conversation while the window is away.
   $("#chat-text").value = chat.draft ?? "";

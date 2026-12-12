@@ -16,6 +16,7 @@ import { collectVoices, extractiveSummary, summarize, summarizerModel } from "./
 import { createIntentReader } from "./intent.js";
 import { kindOf, qualityScore } from "./quality.js";
 import { settingsAdvice } from "./settings.js";
+import { createGrader } from "./grader.js";
 import { createReviewer } from "./review.js";
 import { createRental, agentFetch } from "./rent.js";
 import { createLoraFinder } from "./loras.js";
@@ -38,6 +39,7 @@ import { creditRoutes } from "./routes/credit.js";
 import { rentRoutes } from "./routes/rent.js";
 import { chatRoutes } from "./routes/chat.js";
 import { reviewRoutes } from "./routes/review.js";
+import { featureTestRoutes } from "./routes/feature-test.js";
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
@@ -52,9 +54,9 @@ const HOSTED_ENV_KEYS = ["HF_TOKEN", "GITHUB_TOKEN", "YOUTUBE_API_KEY", "REDDIT_
 const NOT_HOSTED = new Set(["/api/scan", "/api/voices/gather", "/api/storage", "/api/image-server", "/api/unload", "/api/chat", "/api/upload", "/api/result"]);
 // What a signed-in person may do on the hosted site: keep keys, rent a
 // machine, have it download models, and follow those downloads.
-const SIGNED_IN = new Set(["/api/settings", "/api/rent", "/api/run", "/api/remove", "/api/chat-server", "/api/account/delete"]);
+const SIGNED_IN = new Set(["/api/settings", "/api/rent", "/api/run", "/api/remove", "/api/chat-server", "/api/account/delete", "/api/feature-test"]);
 
-export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
+export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, testGrader = null, testPace = {}, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
   // Calls to a rented machine's agent carry the secret it was started with.
   fetchImpl = agentFetch(fetchImpl);
   // A hosted copy does not know the visitor's computer; it describes a
@@ -294,8 +296,10 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     // A repository nothing could be learned of is not sent to the machine on trust.
     return model ? null : { status: 502, error: "Hugging Face did not say what this model is, so the download could not be checked. Try again in a moment." };
   }
-  const claudeReady = () => Boolean(reviewer || claudeKey() || process.env.ANTHROPIC_AUTH_TOKEN);
+  const claudeReady = () => Boolean(reviewer || testGrader || claudeKey() || process.env.ANTHROPIC_AUTH_TOKEN);
   const checker = reviewer ?? createReviewer({ apiKey: claudeKey, outputDir: OUTPUT_DIR });
+  // Claude marking a model's answers in a feature test (grader.js).
+  const grader = testGrader ?? createGrader({ apiKey: claudeKey });
   // A search is read by a small Claude model before it is run (intent.js).
   // On the hosted site the owner's key pays for everyone's searches, so
   // they stop at a sum a day (HF_SEARCH_BUDGET_USD, ten dollars unless
@@ -464,13 +468,13 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   // What the routes share. Each group takes the pieces it uses.
   const app = {
     accountBusy, accounts, addressOf, adultAccess, adultFor, adultListing, chatServer, checker, checkingOut, civitai, civitaiTokenFor, claudeReady,
-    credit, creditContact, details, devCode, env, envFile, fetchImpl, fullAccess, gatherAll, github, hn, hosted, hostedAccess, hub, hub_, hubBase,
+    credit, creditContact, details, devCode, env, envFile, fetchImpl, fullAccess, gatherAll, github, grader, hn, hosted, hostedAccess, hub, hub_, hubBase,
     imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, NOT_HERE,
     payments, paysIn, push, reddit, refreshHours, remoteFor, rentalFor, rentalOfAccount, rentals, rentedChat, scanFile, scanHub, searchLimit,
-    shutDownload, siteOrigin, stock, stopWhenDone, stripe, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, VISITOR_ONLY, voicesFile, withSpeed,
+    shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, VISITOR_ONLY, voicesFile, withSpeed,
     writtenSummaries, wrongTry, youtube,
   };
-  const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes].map((group) => group(app));
+  const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes, featureTestRoutes].map((group) => group(app));
   return server;
 
   // One pass: the scan, then the voices for every model in it.

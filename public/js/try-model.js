@@ -15,7 +15,10 @@ function renderTry(model, plan) {
     renderKept(box, model.id);
     return;
   }
-  if (plan.tryWith.kind === "chat") renderChat(box, plan.tryWith.model);
+  if (plan.tryWith.kind === "chat") {
+    renderChat(box, plan.tryWith.model);
+    renderFeatureTest(box, plan.tryWith.model);
+  }
   if (plan.tryWith.kind === "image" || plan.tryWith.kind === "video") renderImage(box, plan.tryWith);
   if (plan.tryWith.kind === "transcribe") renderTranscribe(box, plan.tryWith);
   renderRemove(box, model, plan);

@@ -1056,3 +1056,16 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 @media (max-width: 359px) { .top:has(.credit-chip:not([hidden])) .brand span { display: none; } }
 /* Signing in is asked for from inside other windows (a model's, Settings): it sits above them all. */
 #signin, #signup { z-index: 12; }
+
+/* Testing a model for a feature: the menu under the chat, the run as it goes, and the report. */
+.feature-test { margin-top: 16px; display: grid; gap: 10px; }
+.feature-menu > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.feature-option { display: grid; gap: 6px; margin-top: 8px; justify-items: start; }
+.feature-option button { font-size: 13px; padding: 5px 12px; }
+.feature-rows { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.feature-levels { border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+.feature-levels th, .feature-levels td { text-align: left; padding: 3px 14px 3px 0; }
+.feature-levels th { font-weight: 600; color: var(--muted); }
+.feature-summary { margin: 8px 0; }
+.feature-result { max-width: 100%; }
+.feature-error { color: var(--bad); font-size: 14px; }

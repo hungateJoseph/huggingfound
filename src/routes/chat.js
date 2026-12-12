@@ -2,11 +2,12 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { json, send } from "../http.js";
-import { agentFetch } from "../rent.js";
-import { OUTPUT_DIR, UPLOAD_DIR, ollamaUrl, recordTiming, which } from "../runners.js";
+import { chatOpener } from "../model-chat.js";
+import { OUTPUT_DIR, UPLOAD_DIR, recordTiming, which } from "../runners.js";
 
 // What the app on a person's own computer does itself: chat, and the files given to a model or made by one.
 export function chatRoutes({ chatServer, fetchImpl }) {
+  const openChat = chatOpener({ chatServer, fetchImpl });
   // whisper.cpp is happiest with 16 kHz wav. Other formats go through
   // ffmpeg when it is installed; otherwise whisper.cpp's own decoder gets
   // a go at the original file.
@@ -35,16 +36,7 @@ export function chatRoutes({ chatServer, fetchImpl }) {
       });
       const messages = Array.isArray(body.messages) ? body.messages.slice(-40) : [];
       const toOllama = JSON.stringify({ model: String(body.model ?? ""), messages, stream: true, ...(typeof body.think === "boolean" ? { think: body.think } : {}), ...(Object.keys(options).length ? { options } : {}) });
-      const plain = () => fetchImpl(`${ollamaUrl(chatServer(ctx))}/api/chat`, { method: "POST", signal: gone.signal, headers: { "Content-Type": "application/json" }, body: toOllama });
-      // On a rented machine the agent carries the chat from image 28, the
-      // request base64-wrapped: the proxy in front of the machine's
-      // addresses (Cloudflare, for RunPod's) blocks a plain one whose words
-      // read like attack payloads to a web firewall, as a binary file's
-      // strings do. An older agent has no such route and says 404.
-      const rental = ctx.rental?.cached?.() ?? null;
-      const viaAgent = Boolean(rental?.rented && rental.agent && ctx.rental.owns(chatServer(ctx)) && (rental.agentVersion == null || Number(rental.agentVersion) >= 28));
-      let upstream = viaAgent ? await agentFetch(fetchImpl)(`${rental.agent}/chat`, { method: "POST", signal: gone.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ b64: Buffer.from(toOllama).toString("base64") }) }) : null;
-      if (!upstream || upstream.status === 404 || upstream.status === 405) upstream = await plain();
+      const { upstream, viaAgent } = await openChat(ctx, toOllama, gone.signal);
       if (!upstream.ok) {
         // What a refusal means, said plainly: a web firewall's page is the
         // proxy blocking the request, most likely over an attached file,
