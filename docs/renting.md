@@ -133,8 +133,34 @@ size list holds both too. Either key alone works.
   agent answers and has no address yet). The step takes seconds as a
   rule, so after three minutes the model's window and the Settings card
   say which it is and that the hour is billing. Only `cloudflare` mends
-  itself; the others end with Replace the machine. One once sat at this
-  step for 22 minutes with a bar that looked fine.
+  itself. One once sat at this step for 22 minutes with a bar that looked
+  fine.
+- A machine that will not come up is ended by the site, not left for the
+  person to notice (`checkStart` in rent.js, once a minute from the
+  server's watch, so with the page closed too). A start is watched from
+  the rent or the Start (`RUNPOD_POD_UP` "0") until Ollama or the agent
+  answers ("1"), and each thing it can be waiting on has a limit
+  (`START_LIMITS`, minutes): the host starting the container, 15 at
+  RunPod and 25 at Vast.ai from when the machine was asked for, since
+  that is the image download; then, from when the container began to
+  run, 5 for an address Cloudflare has not given, 3 for a host port that
+  does not answer or gives no address, 2 for an agent that turns the
+  secret away, 6 for a machine where nothing answers. The status carries
+  the deadline (`giveUpAt`, `giveUpWhy`) and the page says it while the
+  person waits.
+- Past the deadline a machine that has never answered is deleted, since
+  nothing is on it and a stopped machine still bills for its disk; one
+  that has run before (`RUNPOD_POD_EVER_UP`) is stopped, so its models
+  are kept (`RUNPOD_LAST_STOP` "nostart:<why>"). What happened is kept
+  for a day (`RUNPOD_GAVE_UP`, `gaveUp` in the status), pushed to the
+  browser, said once as a notice and kept in the bar with Rent another,
+  which opens renting with the same size, place and disk chosen. The
+  next rent leaves that host out: a Vast.ai host by its machine id
+  (`RUNPOD_BAD_HOSTS`, a day), a RunPod data centre as a slow one.
+- A GPU rented from a model's window starts that model's first download
+  by itself as soon as the machine has an address to send it to, so the
+  download is under way the moment the machine answers
+  (`startAfterRent` in run-where.js).
 - The agent's idle stop asks Vast.ai to stop the machine
   (`CONTAINER_ID`, `CONTAINER_API_KEY`, which Vast.ai sets in every
   container) before exiting, since an exited container there would leave

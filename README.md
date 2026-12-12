@@ -108,7 +108,7 @@ No package manager is involved. Ollama comes from its GitHub releases; on a macO
 
 ## The daily checks
 
-`tools/daily` looks at the live site once a day without spending anything: every page in Chrome, Firefox and Safari and on two phones (loading times, layout, tap sizes, contrast, console errors, the buttons people use), every link, the spelling and grammar of the site's words, and a light set of security probes from outside. See `tools/daily/README.md`.
+`tools/daily` looks at the live site once a day: every page in Chrome, Firefox and Safari and on two phones (loading times, layout, tap sizes, contrast, console errors, the buttons people use), every link, the spelling and grammar of the site's words, and a light set of security probes from outside. Those spend nothing. Last, it rents a GPU at each provider to see that it comes up, times it, and deletes it, at no more than a dollar a day each. See `tools/daily/README.md`.
 
 ## Tests
 
@@ -196,7 +196,7 @@ gpu/                  the rented machine: its image, agent and Python worker
 docs/                 the rented GPU in detail: renting, clips and LoRAs, chat, hardware runs
 tools/video/          the demo film, rendered frame by frame
 tools/tester/         the daily tester
-tools/daily/          the daily checks: browsers, links, words, security
+tools/daily/          the daily checks: browsers, links, words, security, renting a GPU
 test/                 node:test suites and the Playwright browser test
 ```
 

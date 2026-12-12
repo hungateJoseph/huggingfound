@@ -1,8 +1,11 @@
 # The daily checks
 
-Once a day the live site is looked at the way a visitor meets it. Nothing is
-paid for, no model is asked, and no GPU is rented: a run takes a few minutes
-and sends about as many requests as a dozen visitors would. (The
+Once a day the live site is looked at the way a visitor meets it. For
+those checks nothing is paid for, no model is asked, and no GPU is rented:
+they take a few minutes and send about as many requests as a dozen
+visitors would. One check does cost money, and is kept apart: last of
+all a GPU is rented at each provider to see that it comes up, at no more
+than a dollar a day each (see Renting a GPU below). (The
 [tester](../tester/README.md) is the other daily job: Claude using the site
 as a person, with a budget.)
 
@@ -10,6 +13,8 @@ as a person, with a budget.)
     node tools/daily/run.mjs --local          a copy started here, with a stand-in Hub
     node tools/daily/run.mjs --only pages --profiles chrome,iphone
     node tools/daily/run.mjs --signed-out     leave the tester's account out of it
+    node tools/daily/run.mjs --only spinup    only rent the GPUs
+    node tools/daily/run.mjs --no-spinup      everything but renting
 
 The report is `~/HuggingFound-tests/<date>-daily/report.md`: what failed,
 what is worth a look, what is new since the last run, and how long each
@@ -81,6 +86,46 @@ it is deployed.
 - no key is in a file the site serves, scripts come only from known
   places, and `npm audit` knows of no hole in the packages.
 
+## Renting a GPU
+
+Starting a machine is where the site has let people down most, and no
+stand-in shows it: a host that never starts the container, a Vast.ai
+machine that Cloudflare gives no address. So once a day a real one is
+rented at each provider the tester's account can rent from (a key of its
+own for RunPod or Vast.ai, or credit), as the last thing in the run:
+
+- the cheapest free card is rented with the smallest disk;
+- the wait is timed, from the rent to the provider running it, the
+  container starting, its address (Vast.ai) and Ollama and the agent
+  answering, against a time to aim for and a limit (`SPINUP` in
+  `budgets.mjs`: 8 minutes at RunPod, 15 at Vast.ai);
+- a small chat model is downloaded through the site and asked one
+  question straight from here, as a browser would, so "ready to use" is
+  measured and not only "running";
+- the machine is deleted, whatever became of it, and the account is
+  asked again to see that it is gone. A machine that would not delete is
+  the loudest failure there is, with its id.
+
+A machine not answering by the limit is a failure that says what the
+start was waiting on. When the site ends the machine itself first (it
+gives up on one that will not come up), that is a failure of the start
+too, with the site's reason.
+
+Each provider's test may cost a dollar a day and no more, whatever the
+card costs an hour. Before anything is rented the worst case (the card
+for the whole time limit, and a quarter over) is written to
+`~/HuggingFound-tests/spinup-spend.json`; a card that the rest of today's
+dollar does not cover is not rented, and the report says so. When the
+test ends the worst case is replaced by what it cost. A run that dies in
+the middle leaves the worst case counted, the next run deletes its
+machine before doing anything else, and a run stopped from the keyboard
+deletes its machine on the way out. A machine already on the tester's
+account is never touched: nothing is rented that day. A typical run costs
+a few cents.
+
+The test is left out with `--signed-out`, `--local` or `--no-spinup`, and
+when the tester's account is not set.
+
 ## What it will not do
 
 The security probes are the light kind that is safe on a live site. Each
@@ -92,7 +137,7 @@ Stripe, Google, RunPod, Hugging Face or the host: the unsigned payment
 notice goes to the site's own address, which refuses it before anything
 looks inside. If the site starts answering 429 or failing, the probes stop.
 
-The checks cost nothing, and not by care alone. In every browser a request
+The page checks cost nothing, and not by care alone. In every browser a request
 that would rent or start a machine, download onto one, start a test that
 Claude marks, or take a payment is answered by the check itself and never
 reaches the site (the list is `SPENDS` in `budgets.mjs`). A check that
