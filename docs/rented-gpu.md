@@ -164,6 +164,19 @@ The machine takes two to four minutes to start. Meanwhile:
   file as it goes, and stops with a plain message when the disk is full
   rather than dying partway; a folder that stopped partway is not taken for
   a whole model, and running the step again fetches only what is missing.
+- A chat model is pulled by Ollama, which weighs nothing: it fills the
+  disk and fails with "no space left on device". So the site weighs it,
+  three times. A machine rented from a model's window takes the disk that
+  model wants (`choice.diskGb`: the file with a tenth over and 10 GB,
+  in tens, 50 at least), whatever kind of model it is. The model's plan
+  stops with the disk to grow to when there is no room. And the download
+  is weighed again when it is pressed and once more inside the run, after
+  the machine answers and before a byte is pulled, since a window can be
+  older than the disk and a stopped machine cannot say what it holds.
+  The machine's own count covers its folders only; Ollama's store lies
+  beside them, so the chat models there (from its list) and the ones
+  still being pulled (from the runs) are added to it
+  (`src/machine-disk.js`).
 - A machine that stops under a download (its idle timer, the daily cap, a
   Stop, or RunPod itself) ends the step within seconds with the reason, not
   after minutes of waiting on a dead link. The files it fetched stay on its

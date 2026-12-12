@@ -175,6 +175,7 @@ src/convert.js        merges a diffusers folder into one checkpoint file
 src/plans.js          the step plan for a model on this computer
 src/runners.js        commands, downloads, releases, live step output
 src/rent.js           renting a GPU at RunPod and looking after the machine
+src/machine-disk.js   what a rented machine holds, and whether a download has room on its disk
 src/vast.js           the same at Vast.ai
 src/managed.js        renting on credit, from the site's own account
 src/ledger.js         each account's credit, a line per payment and charge
