@@ -12,8 +12,8 @@ import { instanceStatus } from "../src/vast.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-vast-"));
 const { createServer } = await import("../src/server.js");
-const { GPU_IMAGE, pinnedImage } = await import("../src/rent.js");
-const { readEnv } = await import("../src/envfile.js");
+const { GPU_IMAGE, START_LIMITS, createRental, pinnedImage } = await import("../src/rent.js");
+const { readEnv, writeEnv } = await import("../src/envfile.js");
 
 // Renting at Vast.ai, the second place: its cards listed with RunPod's,
 // a machine rented there whose HTTPS addresses (Cloudflare tunnels) are
@@ -263,4 +263,51 @@ test("with both keys, each size lists RunPod's card and Vast.ai's, and a rent go
   assert.deepEqual([r.provider, r.cloud], ["runpod", "SECURE"], "no place named: RunPod, as before");
   assert.equal(readEnv(envFile).RUNPOD_POD_PROVIDER ?? "", "");
   assert.equal((await post("/api/rent/delete", {})).status, 200);
+});
+
+test("a Vast.ai machine that Cloudflare never gives an address is ended by the site, and its host is left out of the next rent", async (t) => {
+  let clock = Date.now();
+  const file = path.join(home, "gaveup.env");
+  writeEnv(file, { VAST_API_KEY: VAST_KEY });
+  const told = [];
+  const rental = createRental({ env: () => readEnv(file), save: (u) => writeEnv(file, u), base: runpod.base, vastBase: vast.base, tunnelCheck: (u) => /^http:\/\/127\.0\.0\.1:\d+$/.test(u), imageCheck: async () => true, statusTtl: 0, now: () => clock, onWatch: (e) => told.push(e) });
+  const had = agent.state.tunnels;
+  for (const id of [1001, 1002]) vast.state.taken.delete(id);
+  agent.state.tunnels = null;
+  t.after(() => {
+    agent.state.tunnels = had;
+  });
+  const rented = await rental.rent({ gb: 24, diskGb: 50, provider: "vast" });
+  assert.equal(vast.state.created.at(-1).offerId, 1001, "the cheapest host");
+  let r = rented;
+  for (let i = 0; i < 6 && r.tunnelWait !== "cloudflare"; i++) {
+    clock += 5000;
+    r = await rental.status();
+  }
+  // It runs and answers the site, and has no address: held to a few minutes, counted from when it began to run.
+  assert.deepEqual([r.status, r.url, r.tunnelWait, r.giveUpWhy], ["RUNNING", "", "cloudflare", "address:cloudflare"]);
+  assert.ok(Math.abs(r.giveUpAt - (clock - r.uptimeSeconds * 1000 + START_LIMITS.address.cloudflare * 60e3)) < 1000);
+  assert.equal(await rental.checkStart(), null, "not before its time");
+  clock += START_LIMITS.address.cloudflare * 60e3;
+  const gone = await rental.checkStart();
+  assert.deepEqual([gone.action, gone.why, gone.provider, gone.gb], ["deleted", "address:cloudflare", "vast", 24]);
+  assert.ok(vast.state.destroyed.includes(String(rented.id)) || vast.state.destroyed.includes(Number(rented.id)), "deleted at Vast.ai, so neither the card nor the disk bills");
+  assert.match(told[0].text, /at Vast\.ai never came up: Cloudflare never gave it the secure address a browser needs\. It was deleted so it stops billing/);
+  r = await rental.status();
+  assert.deepEqual([r.rented, r.gaveUp.why], [false, "address:cloudflare"]);
+  // The next one of that size goes to another host, though the first is the cheaper and is free again.
+  vast.state.taken.delete(1001);
+  assert.match(readEnv(file).RUNPOD_BAD_HOSTS, /^vast:10001@\d+$/);
+  const next = await rental.rent({ gb: 24, diskGb: 50, provider: "vast" });
+  assert.equal(vast.state.created.at(-1).offerId, 1002);
+  assert.equal(readEnv(file).RUNPOD_GAVE_UP ?? "", "", "a new machine, and the old outcome is no longer told");
+  assert.equal(next.rented, true);
+  await rental.remove();
+  // A day on, the host is given another go.
+  clock += 25 * 3600e3;
+  vast.state.taken.delete(1002);
+  vast.state.taken.delete(1001);
+  await rental.rent({ gb: 24, diskGb: 50, provider: "vast" });
+  assert.equal(vast.state.created.at(-1).offerId, 1001);
+  await rental.remove();
 });

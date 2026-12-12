@@ -165,6 +165,8 @@ export function createVast({ key, fetchImpl = fetch, base = VAST_BASE, now = Dat
           // What the host charges for data downloaded, in dollars a TB.
           downloadPerTb: num(o.inet_down_cost) != null ? Math.round(num(o.inet_down_cost) * 1024 * 100) / 100 : null,
           inetDownMbps: num(o.inet_down),
+          // The host's machine, by which one that never came up is left out next time.
+          machineId: o.machine_id != null ? String(o.machine_id) : "",
         }));
     },
     // Rents an offer: the image, its environment, the two ports mapped,

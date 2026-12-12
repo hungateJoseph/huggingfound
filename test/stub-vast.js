@@ -41,7 +41,8 @@ export function startStubVast({ agentPort = () => 1, ollamaPort = () => 1 } = {}
         state.queries.push(data);
         // A host's free disk is `disk_space`; one unsaid has room for anything.
         const offers = state.offers.filter((o) => (!data.num_gpus?.eq || o.num_gpus === data.num_gpus.eq) && (!data.gpu_ram?.gte || o.gpu_ram >= data.gpu_ram.gte) && (!data.disk_space?.gte || (o.disk_space ?? Infinity) >= data.disk_space.gte) && !state.taken.has(o.id));
-        return reply(200, { offers });
+        // Each offer is on a host's machine; here the two are numbered alike.
+        return reply(200, { offers: offers.map((o) => ({ machine_id: o.id + 9000, ...o })) });
       }
       let m = /^\/asks\/(\d+)\/$/.exec(p);
       if (req.method === "PUT" && m) {
@@ -51,7 +52,7 @@ export function startStubVast({ agentPort = () => 1, ollamaPort = () => 1 } = {}
         const id = state.nextId++;
         state.created.push({ offerId: offer.id, ...data });
         // A host gives its free disk at most, whatever was asked for (`givesDisk` for one that says more than it has).
-        state.instances[id] = { id, label: data.label, image: data.image, disk_space: Math.min(data.disk, offer.givesDisk ?? offer.disk_space ?? data.disk), gpu_name: offer.gpu_name, num_gpus: offer.num_gpus, gpu_ram: offer.gpu_ram, dph_total: offer.dph_total, storage_cost: offer.storage_cost, geolocation: offer.geolocation, actual_status: null, intended_status: "running", cur_state: "running", status_msg: "", public_ipaddr: "127.0.0.1", env: data.env, start_date: Date.now() / 1000, polls: 0, fresh: true };
+        state.instances[id] = { id, label: data.label, image: data.image, disk_space: Math.min(data.disk, offer.givesDisk ?? offer.disk_space ?? data.disk), machine_id: offer.machine_id ?? offer.id + 9000, gpu_name: offer.gpu_name, num_gpus: offer.num_gpus, gpu_ram: offer.gpu_ram, dph_total: offer.dph_total, storage_cost: offer.storage_cost, geolocation: offer.geolocation, actual_status: null, intended_status: "running", cur_state: "running", status_msg: "", public_ipaddr: "127.0.0.1", env: data.env, start_date: Date.now() / 1000, polls: 0, fresh: true };
         return reply(200, { success: true, new_contract: id });
       }
       const view = (inst) => {

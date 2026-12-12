@@ -134,6 +134,30 @@ export function tierFor(fileGb) {
   return TIERS.find((t) => fileGb <= t.files) ?? null;
 }
 
+// How long each part of a start may take, in minutes, before the machine
+// is given up on. A host fetches the machine image first: a few minutes
+// at RunPod, up to twenty at Vast.ai on a host that has not had it. Once
+// its container runs, a machine answers within a minute; a Vast.ai one
+// first opens its HTTPS addresses, which takes seconds. A wait on
+// Cloudflare can mend itself, so it gets a little longer than a host
+// whose port is shut or an agent that turns the site away, which cannot.
+export const START_LIMITS = { container: { runpod: 15, vast: 25 }, address: { cloudflare: 5, port: 3, unreachable: 3, refused: 3 }, refused: 2, silent: 6 };
+
+// When a machine that was asked to start and has not answered yet is
+// given up on, and for what: `{ at, why }`, or null for one that is not
+// starting (stopped, waiting for its host's card, or answering).
+export function startDeadline(r, nowMs = Date.now()) {
+  if (!r?.rented || r.waitingForGpu || !r.startAskedAt) return null;
+  const vast = r.provider === "vast";
+  if (["PROVISIONING", "STARTING"].includes(r.status) || (r.status === "RUNNING" && r.containerUp === false)) return { at: r.startAskedAt + START_LIMITS.container[vast ? "vast" : "runpod"] * 60e3, why: "container" };
+  // Ollama answering is a machine that works, whatever its agent is doing.
+  if (r.status !== "RUNNING" || r.ready || r.imagesReady) return null;
+  const running = nowMs - (r.uptimeSeconds ?? 0) * 1000;
+  if (vast && !r.url) return { at: running + (START_LIMITS.address[r.tunnelWait] ?? START_LIMITS.address.cloudflare) * 60e3, why: `address:${r.tunnelWait || "cloudflare"}` };
+  if (r.agentRefused) return { at: running + START_LIMITS.refused * 60e3, why: "refused" };
+  return { at: running + START_LIMITS.silent * 60e3, why: "silent" };
+}
+
 export class RentError extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -499,7 +523,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   // in the kept answer the page loads with as in a fresh one.
   function notRented() {
     const info = watchInfo();
-    return { rented: false, ...(info.watch || info.watchResult ? info : {}) };
+    const gone = gaveUp();
+    return { rented: false, ...(info.watch || info.watchResult ? info : {}), ...(gone ? { gaveUp: gone } : {}) };
   }
   function endWatch(kind, text) {
     save({ RUNPOD_WATCH: "", RUNPOD_WATCH_RESULT: `${kind}|${now()}|${String(text).replace(/\|/g, "/").slice(0, 300)}` });
@@ -540,8 +565,11 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     const count = tier.count ?? 1;
     const seen = new Set();
     const site = vastManaged();
-    const cards = (found.lists[count] ?? [])
-      .filter((o) => o.memoryMb / 1000 >= tier.min && o.memoryMb / 1000 <= tier.max && gpuSupported({ id: o.name, name: o.name }) && !(BLACKWELL.test(o.name) && (o.cuda ?? 0) < Number(MIN_CUDA_BLACKWELL)))
+    // A host a machine was given up on in the last day is left out, unless it is the only one.
+    const bad = new Set(badHosts().map(([h]) => h));
+    const fit = (found.lists[count] ?? []).filter((o) => o.memoryMb / 1000 >= tier.min && o.memoryMb / 1000 <= tier.max && gpuSupported({ id: o.name, name: o.name }) && !(BLACKWELL.test(o.name) && (o.cuda ?? 0) < Number(MIN_CUDA_BLACKWELL)));
+    const sound = fit.filter((o) => !bad.has(`vast:${o.machineId}`));
+    const cards = (sound.length ? sound : fit)
       .sort((a, b) => a.pricePerHour - b.pricePerHour)
       .filter((o) => {
         const k = `${o.name}|${o.location}`;
@@ -629,7 +657,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     const diskGb = pod.mounts?.persistent?.size ?? (Number(env().RUNPOD_POD_DISK_GB) || null);
     const running = pod.status === "RUNNING";
     if (running) meterAdd(pod, uptime, cost);
-    return {
+    const out = {
       rented: true,
       id: pod.id,
       status: pod.status ?? "UNKNOWN",
@@ -693,6 +721,70 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       // RunPod's own word on the pod's last lifecycle event, when it gives one.
       podNote: typeof pod.lastStatusChange === "string" && pod.lastStatusChange.trim() ? pod.lastStatusChange.trim().slice(0, 200) : null,
     };
+    // A start that is being watched says when it will be given up on, so
+    // the page can say so while the person waits.
+    const deadline = env().RUNPOD_POD_UP === "0" ? startDeadline(out, now()) : null;
+    if (deadline) Object.assign(out, { giveUpAt: deadline.at, giveUpWhy: deadline.why });
+    const gone = gaveUp();
+    if (gone && pod.status === "EXITED") out.gaveUp = gone;
+    return out;
+  }
+
+  // ---- a machine that will not come up ----------------------------------
+  // A start is watched from the moment it is asked for (RUNPOD_POD_UP "0")
+  // until the machine answers ("1"). One that passes its deadline first is
+  // ended by the site, with nobody having to notice: deleted when it has
+  // never answered since it was rented, since nothing is on it and a
+  // stopped machine still bills for its disk; stopped when it has run
+  // before, so the models on its disk are kept. What happened is kept as
+  // "at|action|why|provider|gpu|count|gb|disk|minutes|spent" for the page
+  // to tell, and the host is left out of the next rent.
+  const GAVE_UP_MS = 24 * 3600e3;
+  function gaveUp() {
+    const [at, action, why, provider, gpu, count, gb, diskGb, minutes, spent] = String(env().RUNPOD_GAVE_UP || "").split("|");
+    if (!(Number(at) > 0) || now() - Number(at) > GAVE_UP_MS) return null;
+    return { at: Number(at), action, why, provider: provider || "runpod", gpu, gpuCount: Number(count) || 1, gb: Number(gb) || null, diskGb: Number(diskGb) || null, minutes: Number(minutes) || 0, spent: spent === "" ? null : Number(spent) };
+  }
+  const GAVE_UP_WORDS = {
+    container: "its host never started it",
+    "address:cloudflare": "Cloudflare never gave it the secure address a browser needs",
+    "address:port": "Vast.ai never gave it a public address",
+    "address:unreachable": "its host's port never answered",
+    "address:refused": "it turned the site's secret away",
+    refused: "it turned the site's secret away",
+    silent: "nothing on it ever answered",
+  };
+  // Hosts a machine was given up on, kept for a day like the slow data
+  // centres: "vast:12345@1760000000000,…".
+  function badHosts() {
+    return String(env().RUNPOD_BAD_HOSTS || "").split(",").map((x) => x.trim().split("@")).filter(([id, at]) => id && Number(at) > 0 && now() - Number(at) < SLOW_DC_MS);
+  }
+  function rememberBadHost(id) {
+    if (!id || badHosts().some(([h]) => h === id)) return;
+    save({ RUNPOD_BAD_HOSTS: [...badHosts(), [id, String(now())]].map(([h, at]) => `${h}@${at}`).join(",") });
+    // The sizes on offer were listed with that host among them: listed again.
+    options.at = 0;
+  }
+  let lastHost = "";
+  let givingUp = false;
+  async function giveUp(r) {
+    const fresh = env().RUNPOD_POD_EVER_UP !== "1";
+    const why = r.giveUpWhy;
+    const record = [now(), fresh ? "deleted" : "stopped", why, r.provider ?? "runpod", String(r.gpu ?? "").replace(/\|/g, "/"), r.gpuCount ?? 1, r.gb ?? "", r.diskGb ?? "", Math.max(1, Math.round((now() - r.startAskedAt) / 60e3)), r.spent ?? ""].join("|");
+    if (r.provider === "vast") rememberBadHost(lastHost ? `vast:${lastHost}` : "");
+    else if (r.dataCenter) rememberSlowDataCenter(r.dataCenter);
+    // Deleting can fail (the provider not answering): then nothing is
+    // recorded and the next pass tries again.
+    if (fresh) await self.remove();
+    else await self.stop({ reason: `nostart:${why}` });
+    save({ RUNPOD_GAVE_UP: record, RUNPOD_POD_UP: "" });
+    const what = `${r.gpu || "GPU"}${r.gb ? `, ${r.gb} GB` : ""}${r.provider === "vast" ? " at Vast.ai" : ""}`;
+    try {
+      onWatch?.({ kind: "gaveup", text: `The ${what} never came up: ${GAVE_UP_WORDS[why] ?? "it never answered"}. It was ${fresh ? "deleted" : "stopped"} so it stops billing` });
+    } catch {
+      // telling is a nicety; the outcome is kept all the same
+    }
+    return gaveUp();
   }
 
   // Asks the machine's Ollama or agent; the parsed answer, or null when it does not answer.
@@ -721,6 +813,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     // A machine rented on credit is metered to this moment, and no further.
     if (id && managedPod()) managed?.closed(onVast() ? "vast" : "runpod", id);
     const updates = { RUNPOD_POD_MANAGED: "", RUNPOD_POD_BASE: "", RUNPOD_POD_ID: "", RUNPOD_POD_GB: "", RUNPOD_POD_DISK_GB: "", RUNPOD_POD_AGENT: "", RUNPOD_POD_COST: "", RUNPOD_POD_CLOUD: "", RUNPOD_HOLD_UNTIL: "", RUNPOD_AGENT_TOKEN: "", RUNPOD_POD_PROVIDER: "", RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_DISK_RATE: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_START_ASKED: "" };
+    Object.assign(updates, { RUNPOD_POD_UP: "", RUNPOD_POD_EVER_UP: "" });
     if (id && agentFor(id)) agentTokens.delete(agentFor(id));
     if (id && urlFor(id) && env().OLLAMA_SERVER === urlFor(id)) {
       updates.OLLAMA_SERVER = "";
@@ -1121,6 +1214,9 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         imagesReady = Boolean(health?.ok);
         counts = { chat: tags?.models?.length ?? 0, images: health?.models ?? 0, imageProblem: health && health.sdOk === false ? String(health.sdProblem || "the image server cannot start") : "", agentVersion: health ? Number(health.version) || 1 : null, fp8: typeof health?.fp8 === "boolean" ? health.fp8 : null, agentRefused };
       }
+      if (onVast()) lastHost = String(pod.raw?.machine_id ?? "");
+      // It answers: the start is over, and it has been seen to work.
+      if (running && (ready || imagesReady) && env().RUNPOD_POD_UP !== "1") save({ RUNPOD_POD_UP: "1", RUNPOD_POD_EVER_UP: "1" });
       last = summarize(pod, ready, imagesReady, counts);
       lastAt = now();
       return last;
@@ -1212,6 +1308,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     const vastBasePrice = pick.basePricePerHour ?? pick.pricePerHour;
     const vastDiskRate = pick.baseStoragePerGbMonth ?? pick.storagePerGbMonth;
     save({ RUNPOD_POD_MANAGED: site ? "1" : "", RUNPOD_POD_BASE: String(vastBasePrice), RUNPOD_POD_ID: id, RUNPOD_POD_PROVIDER: "vast", RUNPOD_POD_CLOUD: "VAST", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: "1", RUNPOD_POD_COST: String(pick.pricePerHour), RUNPOD_POD_DISK_RATE: vastDiskRate != null ? String(vastDiskRate) : "", RUNPOD_AGENT_TOKEN: secret, RUNPOD_POD_URL: "", RUNPOD_POD_AGENT_URL: "", RUNPOD_POD_RUN_SINCE: "", RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+    // The start is watched until the machine answers (checkStart).
+    save({ RUNPOD_POD_UP: "0", RUNPOD_POD_EVER_UP: "", RUNPOD_GAVE_UP: "" });
     othersCache = { at: 0, key: "", list: null };
     if (site) managed.opened({ provider: "vast", id, base: vastBasePrice, diskGb: disk, diskRate: vastDiskRate ?? 0, status: "PROVISIONING" });
     last = summarize({ id, status: "PROVISIONING", cost: vastBasePrice, runtime: null, gpu: { id: pick.name, count }, mounts: { persistent: { size: disk } }, dataCenterId: pick.location || null }, false);
@@ -1320,6 +1418,8 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       lastActivity = now();
       const basePrice = typeof pod.cost === "number" ? pod.cost : pick.basePricePerHour ?? pick.pricePerHour ?? 0;
       save({ RUNPOD_POD_MANAGED: site ? "1" : "", RUNPOD_POD_BASE: String(basePrice), RUNPOD_POD_ID: pod.id, RUNPOD_POD_PROVIDER: "", RUNPOD_POD_CLOUD: pick.cloud ?? "SECURE", RUNPOD_POD_GB: String(totalGb), RUNPOD_POD_DISK_GB: String(disk), RUNPOD_POD_AGENT: full ? "1" : "", RUNPOD_POD_COST: String(pick.pricePerHour ?? offer?.pricePerHour ?? pod.cost ?? ""), RUNPOD_AGENT_TOKEN: secret, RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+      // The start is watched until the machine answers (checkStart).
+      save({ RUNPOD_POD_UP: "0", RUNPOD_POD_EVER_UP: "", RUNPOD_GAVE_UP: "" });
       registerToken();
       othersCache = { at: 0, key: "", list: null };
       if (site) {
@@ -1373,7 +1473,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       if (!id) throw new RentError("Nothing is rented.", 404);
       // On credit, a machine starts only with an hour of its card paid for.
       if (managedPod()) await managed.guard({ provider: onVast() ? "vast" : "runpod", basePricePerHour: basePrice(), diskGb: Number(env().RUNPOD_POD_DISK_GB) || 0, action: "start" });
-      save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+      save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()), RUNPOD_POD_UP: "0", RUNPOD_GAVE_UP: "" });
       lastActivity = now();
       try {
         if (onVast()) {
@@ -1411,7 +1511,7 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       if (!id) throw new RentError("Nothing is rented.", 404);
       // A restart can start a stopped machine: on credit it is asked as a start is.
       if (managedPod()) await managed.guard({ provider: onVast() ? "vast" : "runpod", basePricePerHour: basePrice(), diskGb: Number(env().RUNPOD_POD_DISK_GB) || 0, action: "start" });
-      save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()) });
+      save({ RUNPOD_LAST_STOP: "", RUNPOD_LAST_ACTIVITY: String(now()), RUNPOD_START_ASKED: String(now()), RUNPOD_POD_UP: "0", RUNPOD_GAVE_UP: "" });
       lastActivity = now();
       try {
         if (onVast()) {
@@ -1573,9 +1673,24 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
       }
     },
 
+    // Ends a machine whose start has passed its deadline. Called on a
+    // timer; the record of what was done, or null when nothing was.
+    async checkStart() {
+      if (!podId() || env().RUNPOD_POD_UP !== "0" || givingUp) return null;
+      const r = await this.status().catch(() => null);
+      if (!r?.rented || !r.giveUpAt || now() < r.giveUpAt || givingUp) return null;
+      // One at a time: the page's own look and the minute's pass may meet here.
+      givingUp = true;
+      try {
+        return await giveUp(r);
+      } finally {
+        givingUp = false;
+      }
+    },
+
     watch(everyMs = 60e3) {
       if (watching) return;
-      watching = setInterval(() => this.checkIdle().catch(() => {}), everyMs);
+      watching = setInterval(() => this.checkStart().catch(() => {}).then(() => this.checkIdle()).catch(() => {}), everyMs);
       watching.unref?.();
     },
 

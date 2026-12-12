@@ -13,7 +13,7 @@ import { machineWait } from "../src/runners.js";
 
 process.env.HUGGINGFOUND_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-rent-"));
 const { createServer } = await import("../src/server.js");
-const { createRental, GPU_IMAGE, TIERS, tierFor, pinnedImage, siteCommit } = await import("../src/rent.js");
+const { createRental, GPU_IMAGE, START_LIMITS, TIERS, startDeadline, tierFor, pinnedImage, siteCommit } = await import("../src/rent.js");
 const { readEnv, writeEnv } = await import("../src/envfile.js");
 // A call straight to the machine's agent, as the page or another tab makes
 // it, carries the secret of the machine in force.
@@ -724,6 +724,91 @@ test("a page asking several times at once costs one RunPod call, and a throttled
   assert.equal(fresh.rented, true);
   assert.equal(fresh.error, undefined, "the new key is asked straight away");
   clock += 31e3;
+  await rental.remove();
+});
+
+test("a start has a deadline for each thing it can be waiting on, and a machine that answers has none", () => {
+  const at = 2_000_000_000_000;
+  const asked = at - 4 * 60e3;
+  const min = (d) => Math.round((d.at - at) / 60e3);
+  // The host is still fetching the image: counted from when the machine was asked for, longer at Vast.ai.
+  assert.deepEqual(startDeadline({ rented: true, status: "STARTING", startAskedAt: asked }, at), { at: asked + 15 * 60e3, why: "container" });
+  assert.deepEqual(startDeadline({ rented: true, status: "RUNNING", containerUp: false, startAskedAt: asked }, at), { at: asked + 15 * 60e3, why: "container" });
+  assert.equal(startDeadline({ rented: true, provider: "vast", status: "STARTING", startAskedAt: asked }, at).at, asked + 25 * 60e3);
+  // The container runs: counted from when it began. A wait on Cloudflare may mend; a shut port or a refusal does not, and gets less.
+  const up = { rented: true, provider: "vast", status: "RUNNING", containerUp: true, url: "", startAskedAt: asked, uptimeSeconds: 60 };
+  assert.deepEqual([startDeadline({ ...up, tunnelWait: "cloudflare" }, at).why, min(startDeadline({ ...up, tunnelWait: "cloudflare" }, at))], ["address:cloudflare", 4]);
+  assert.deepEqual([startDeadline({ ...up, tunnelWait: "unreachable" }, at).why, min(startDeadline({ ...up, tunnelWait: "unreachable" }, at))], ["address:unreachable", 2]);
+  assert.deepEqual([startDeadline({ ...up, url: "https://a.trycloudflare.com" }, at).why, min(startDeadline({ ...up, url: "https://a.trycloudflare.com" }, at))], ["silent", 5]);
+  assert.deepEqual([startDeadline({ ...up, provider: "runpod", url: "https://x", agentRefused: true }, at).why, min(startDeadline({ ...up, provider: "runpod", url: "https://x", agentRefused: true }, at))], ["refused", 1]);
+  // Nothing to wait out: it answers, it is stopped, or it waits for its host's card with no hour billing.
+  assert.equal(startDeadline({ ...up, ready: true }, at), null);
+  assert.equal(startDeadline({ rented: true, status: "EXITED", startAskedAt: asked }, at), null);
+  assert.equal(startDeadline({ ...up, waitingForGpu: true }, at), null);
+  assert.equal(startDeadline({ rented: false }, at), null);
+  assert.ok(START_LIMITS.address.cloudflare > START_LIMITS.address.unreachable);
+});
+
+test("a machine that never comes up is ended by the site: deleted when it has never answered, stopped when it has run before, and the page is told what happened", async (t) => {
+  let clock = 1_900_000_000_000;
+  const file = path.join(home, "gaveup.env");
+  writeEnv(file, { RUNPOD_API_KEY: KEY });
+  const told = [];
+  const rental = createRental({ env: () => readEnv(file), save: (u) => writeEnv(file, u), base: runpod.base, proxyUrl: () => ollama.url, agentUrl: () => agent.url, imageCheck: async () => false, now: () => clock, onWatch: (e) => told.push(e) });
+  t.after(async () => {
+    runpod.state.noContainer = false;
+    ollama.state.down = false;
+    if (readEnv(file).RUNPOD_POD_ID) await rental.remove().catch(() => {});
+  });
+  // A host that never starts the container: RunPod lists the machine as running, nothing on it answers, and the hour bills.
+  runpod.state.noContainer = true;
+  ollama.state.down = true;
+  const rented = await rental.rent({ gb: 24, diskGb: 50 });
+  const asked = clock;
+  let r = await rental.status();
+  r = await rental.status();
+  assert.deepEqual([r.status, r.containerUp, r.giveUpWhy, r.giveUpAt], ["RUNNING", false, "container", asked + START_LIMITS.container.runpod * 60e3], "the status says when it will be given up on");
+  clock += 14 * 60e3;
+  assert.equal(await rental.checkStart(), null, "not before its time");
+  assert.equal((await rental.status({ probe: false })).rented, true);
+  clock += 2 * 60e3;
+  const gone = await rental.checkStart();
+  assert.deepEqual([gone.action, gone.why, gone.provider, gone.gb, gone.diskGb, gone.minutes], ["deleted", "container", "runpod", 24, 50, 16], "never answered: nothing is on it, so it is deleted and its disk does not bill either");
+  assert.equal(runpod.state.pods[rented.id]?.status ?? "TERMINATED", "TERMINATED");
+  r = await rental.status();
+  assert.deepEqual([r.rented, r.gaveUp.action, r.gaveUp.why], [false, "deleted", "container"], "kept for the page, with nothing rented");
+  assert.deepEqual(told.map((e) => e.kind), ["gaveup"]);
+  assert.match(told[0].text, /never came up: its host never started it\. It was deleted so it stops billing/);
+  assert.equal(await rental.checkStart(), null, "nothing left to end");
+  // The next one comes up: the start is over, nothing is waited on, and the old outcome is no longer told.
+  runpod.state.noContainer = false;
+  ollama.state.down = false;
+  await rental.rent({ gb: 24, diskGb: 50 });
+  for (let i = 0; i < 4 && !r.ready; i++) r = await rental.status();
+  assert.deepEqual([r.ready, r.giveUpAt, r.gaveUp], [true, undefined, undefined]);
+  assert.equal(readEnv(file).RUNPOD_POD_UP, "1");
+  clock += 3 * 3600e3;
+  assert.equal(await rental.checkStart(), null, "a machine that answered is not watched");
+  // Stopped, started again, and this time nothing on it answers: it has models on its disk, so it is stopped, not deleted.
+  clock += 10e3;
+  await rental.stop();
+  clock += 10e3;
+  ollama.state.down = true;
+  await rental.start();
+  for (let i = 0; i < 4 && r.status !== "RUNNING"; i++) {
+    clock += 10e3;
+    r = await rental.status();
+  }
+  clock += 10e3;
+  r = await rental.status();
+  assert.deepEqual([r.status, r.ready, r.giveUpWhy], ["RUNNING", false, "silent"]);
+  clock += START_LIMITS.silent * 60e3;
+  const stopped = await rental.checkStart();
+  assert.deepEqual([stopped.action, stopped.why], ["stopped", "silent"]);
+  ollama.state.down = false;
+  clock += 10e3;
+  r = await rental.status({ probe: false });
+  assert.deepEqual([r.rented, r.status, r.stopReason, r.gaveUp.action], [true, "EXITED", "nostart:silent", "stopped"]);
   await rental.remove();
 });
 

@@ -110,7 +110,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const push = createPush({ file: pushFile, sendImpl: pushSend });
   // A watch that rented a card, or ended, tells the account's browser.
   const tellWatch = (settings) => (e) => {
-    const title = e.kind === "rented" ? "Your GPU is rented" : e.kind === "expired" ? "No GPU came free" : "The GPU watch ended";
+    const title = e.kind === "rented" ? "Your GPU is rented" : e.kind === "gaveup" ? "Your GPU never came up" : e.kind === "expired" ? "No GPU came free" : "The GPU watch ended";
     push.send(settings().RUNPOD_PUSH, { title, body: e.kind === "rented" ? `${e.text}. Open HuggingFound to use it.` : `${e.text}.`, kind: e.kind }).catch(() => {});
   };
   // Renting on credit, on the hosted site: a signed-in person pays the
@@ -437,6 +437,9 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     }
   }
   server.checkIdle = () => Promise.all([...rentals.values()].map((r) => r.checkIdle().catch(() => false)));
+  // Every machine that was asked to start and has not answered, once a
+  // minute: one past its deadline is ended, so it does not bill unseen.
+  server.checkStarts = () => Promise.all([...rentals.values()].map((r) => r.checkStart().catch(() => null)));
   // Every watch, once a minute: a size that came free is rented for its account.
   server.checkWatches = () => Promise.all([...rentals.values()].map((r) => r.checkWatch().catch(() => null)));
   // Every machine rented on credit, once a minute: metered, and stopped
@@ -465,7 +468,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     setInterval(() => {
       if (passing) return;
       passing = true;
-      server.checkWatches().then(server.checkIdle).then(server.checkCredit).then(server.sweepGuests).catch(() => {}).finally(() => (passing = false));
+      server.checkWatches().then(server.checkStarts).then(server.checkIdle).then(server.checkCredit).then(server.sweepGuests).catch(() => {}).finally(() => (passing = false));
     }, 60e3).unref();
 
   // What the routes share. Each group takes the pieces it uses.
