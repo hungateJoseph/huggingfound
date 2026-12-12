@@ -57,6 +57,11 @@ What keeps the site from losing money:
   are opened. After $50
   paid, seven days since the first payment and no dispute: $100 at a
   time, $300 a day, $500 held, cards up to $10 an hour, disks to 1000 GB.
+  The owner's own account (`ADMIN_EMAILS`) pays in as a trusted one from
+  the first day and rents a card of any price with a disk of any size:
+  the limits are against a stolen card, and that money is the owner's.
+  It still needs an hour of the card in credit, and the two limits below
+  on the site's own account hold for it too.
 - A machine starts only with an hour of its card paid for (at least $1).
   The person is told at ten minutes of credit left. At zero the machine
   is stopped in the same minute. Its disk is kept until it has cost $2

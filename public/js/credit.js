@@ -49,7 +49,7 @@ function payChoiceHtml() {
   const places = p.providers.map((x) => (x === "vast" ? "Vast.ai" : "RunPod"));
   const own = `your own ${places.join(" and ")} account${places.length > 1 ? "s" : ""}`;
   if (p.pay === "credit") {
-    return `<div class="pay-choice"><p class="small">Your credit pays for the next machine. A ${places.join(" and a ")} key of your own is saved as well: billed there, a machine has no fee and no limit on its price.</p>
+    return `<div class="pay-choice"><p class="small">Your credit pays for the next machine. A ${places.join(" and a ")} key of your own is saved as well: billed there, a machine has no fee${state.credit.maxHourly == null ? "" : " and no limit on its price"}.</p>
       <p class="tools-row"><button class="ghost" data-pay="own">Bill ${own} instead</button></p></div>`;
   }
   const have = creditBalance() > 0 ? ` You have ${money(creditBalance())} of credit.` : "";
@@ -77,7 +77,7 @@ function wirePayChoice(root) {
 // A card dearer than credit rents: said before the button is pressed.
 function creditOverText(offer) {
   const c = state.credit;
-  if (!offer?.managed || !(offer.pricePerHour > c?.maxHourly)) return "";
+  if (!offer?.managed || c?.maxHourly == null || !(offer.pricePerHour > c.maxHourly)) return "";
   const limit = c.trusted ? `machines rented with credit go up to ${money(c.maxHourly)} an hour` : `an account's first machines on credit go up to ${money(c.maxHourly)} an hour (${money(c.trustedAt.maxHourly)} once it has paid ${money(c.trustedAt.paid)} in all and is ${c.trustedAt.days} days from its first payment)`;
   return `This card is ${money(offer.pricePerHour)} an hour with the fee, and ${limit}. ${c.pay ? "Bill your own account for it, below, or pick a smaller size." : "A key of your own in Settings rents any size."}`;
 }
@@ -178,7 +178,7 @@ function renderCredit() {
     box.querySelector("#credit-signin")?.addEventListener("click", openSignIn);
     return;
   }
-  const limits = c.trusted ? `Machines up to ${money(c.maxHourly)} an hour, disks up to ${c.maxDiskGb} GB.` : `A new account rents machines up to ${money(c.maxHourly)} an hour with disks up to ${c.maxDiskGb} GB; that rises to ${money(c.trustedAt.maxHourly)} an hour once it has paid ${money(c.trustedAt.paid)} in all and is ${c.trustedAt.days} days from its first payment.`;
+  const limits = c.owner ? "This is the site owner's account: a machine of any price and a disk of any size." : c.trusted ? `Machines up to ${money(c.maxHourly)} an hour, disks up to ${c.maxDiskGb} GB.` : `A new account rents machines up to ${money(c.maxHourly)} an hour with disks up to ${c.maxDiskGb} GB; that rises to ${money(c.trustedAt.maxHourly)} an hour once it has paid ${money(c.trustedAt.paid)} in all and is ${c.trustedAt.days} days from its first payment.`;
   box.innerHTML = `<div class="credit-card">
     <div class="rent-head"><span>HuggingFound credit</span><span class="credit-balance ${creditBalance() <= 0 ? "empty" : ""}">${creditBalance() < 0 ? `${money(-creditBalance())} owed` : money(creditBalance())}</span></div>
     <p class="muted small">${how}</p>

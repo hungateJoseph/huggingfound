@@ -138,6 +138,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         ...(vastBase ? { vastBase } : {}),
         ...(credit.now ? { now: credit.now } : {}),
         contact: creditContact,
+        // The owner's own account rents any card on credit.
+        owner: (user) => isOwner(user),
         // With a test key only the owner's payments are credit; with a live one, none made on a test page.
         accepts: (session, account) => (stripe.sandbox() ? isOwner(accounts.get(account)) : session.livemode !== false && !String(session.id ?? "").startsWith("cs_test_")),
         // Told through the browser's push service, as a watch that rented is.

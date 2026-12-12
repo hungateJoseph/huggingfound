@@ -247,6 +247,26 @@ test("renting on credit is for a signed-in, verified person with an hour of the 
   await assert.rejects(guard(r.adapter, { basePricePerHour: 0.44 }), (err) => err.status === 503 && /in use/.test(err.message));
 });
 
+test("the site's owner rents any card and disk on credit from the first day, with the credit to pay for it", async () => {
+  const dir = tmp("owner");
+  const ledger = createLedger({ dir });
+  const fetchImpl = async () => new Response(JSON.stringify({ balanceAmount: 500, billingMode: "PREPAID" }));
+  const managed = createManaged({ ledger, file: path.join(dir, "machines.json"), keys: { runpod: "rpa_site_key_0123456789abcdef" }, fetchImpl, runpodBase: "http://runpod.test", log: () => {}, owner: (user) => user?.id === B });
+  const ask = (id, args) => managed.for(id, () => verified(id)).guard({ provider: "runpod", diskGb: 50, ...args });
+  ledger.add(A, { kind: "topup", micros: toMicros(25), key: "a1" });
+  ledger.add(B, { kind: "topup", micros: toMicros(25), key: "b1" });
+  // Two H200s at $10.58 an hour, $11.64 with the fee: past what anyone else's credit rents, and the owner's rents it.
+  await assert.rejects(ask(A, { basePricePerHour: 10.58 }), /up to \$2\.00 an hour/);
+  await ask(B, { basePricePerHour: 10.58, diskGb: 2000 });
+  managed.for(B, () => verified(B)).guardDisk(3000);
+  const mine = managed.summary(verified(B));
+  assert.deepEqual({ owner: mine.owner, trusted: mine.trusted, maxHourly: mine.maxHourly, maxDiskGb: mine.maxDiskGb, allAmounts: mine.allAmounts }, { owner: true, trusted: true, maxHourly: null, maxDiskGb: null, allAmounts: [10, 25, 50, 100] });
+  assert.equal(managed.summary(verified(A)).owner, undefined);
+  managed.checkTopup(verified(B), 10000);
+  // An hour of the card is still to be paid for, as for anyone.
+  await assert.rejects(ask(B, { basePricePerHour: 30 }), (err) => err.status === 402 && err.credit.need === 33);
+});
+
 test("a payment becomes credit once; a refund takes it back, and a dispute takes it back, freezes the account and stops its machine", async () => {
   const r = rig();
   const session = { id: "cs_test_1", mode: "payment", payment_status: "paid", currency: "usd", amount_subtotal: 2500, client_reference_id: A, metadata: { kind: "credit", account: A }, payment_intent: "pi_1" };

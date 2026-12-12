@@ -74,7 +74,7 @@ const RECONCILE_MS = 3600e3;
 const SETTLE_MS = 2 * 3600e3;
 const money = (usd) => `$${Number(usd).toFixed(2)}`;
 
-export function createManaged({ ledger, file, keys = {}, policy: given = {}, now = Date.now, fetchImpl = fetch, runpodBase = "https://api.runpod.io/v2", vastBase = "https://console.vast.ai/api/v0", notify = () => {}, log = (text) => console.error(text), contact = "", fingerprint = () => "", accepts = () => true }) {
+export function createManaged({ ledger, file, keys = {}, policy: given = {}, now = Date.now, fetchImpl = fetch, runpodBase = "https://api.runpod.io/v2", vastBase = "https://console.vast.ai/api/v0", notify = () => {}, log = (text) => console.error(text), contact = "", fingerprint = () => "", accepts = () => true, owner = () => false }) {
   const policy = { ...POLICY, ...given, budget: { runpod: { ...POLICY.budget.runpod, ...(given.budget?.runpod ?? {}) }, vast: { ...POLICY.budget.vast, ...(given.budget?.vast ?? {}) } } };
   const help = contact ? ` Write to ${contact}.` : "";
 
@@ -192,8 +192,12 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
     const s = ledger.standing(account);
     return !s.frozen && s.disputes === 0 && s.paid >= toMicros(policy.trustedAfterPaid) && s.firstPaidAt > 0 && now() - s.firstPaidAt >= policy.trustedAfterDays * 86400e3;
   }
-  function limits(account) {
-    const t = trusted(account) ? "trusted" : "fresh";
+  // The site's owner is taken as trusted from the start, and rents any
+  // card and disk: the limits are there for a stolen card, and the money
+  // at risk is the owner's own. The credit to pay for it is still asked.
+  function limits(account, user = null) {
+    const own = owner(user);
+    const t = own || trusted(account) ? "trusted" : "fresh";
     const s = ledger.standing(account);
     // A page opened and not yet paid may still be paid: it counts as if it had been.
     const open = openSessions(account);
@@ -201,7 +205,7 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
     const dayLeft = policy.dayTopup[t] - Math.round(ledger.paidSince(account, now() - 86400e3) / 1e4) - waiting;
     const room = policy.maxBalance[t] - Math.round(Math.max(0, s.balance) / 1e4) - waiting;
     // An amount with a page already open is still offered: the same page is given again.
-    return { trusted: t === "trusted", maxHourly: policy.maxHourly[t], maxDiskGb: policy.maxDiskGb[t], amounts: policy.amounts[t].filter((c) => (c <= dayLeft && c <= room) || open.some((o) => o.cents === c)), allAmounts: policy.amounts[t], dayLeft, room, open };
+    return { trusted: t === "trusted", owner: own, maxHourly: own ? null : policy.maxHourly[t], maxDiskGb: own ? null : policy.maxDiskGb[t], amounts: policy.amounts[t].filter((c) => (c <= dayLeft && c <= room) || open.some((o) => o.cents === c)), allAmounts: policy.amounts[t], dayLeft, room, open };
   }
   const frozenText = (s) => `Renting with credit is paused on this account${s.frozenWhy ? ` (${s.frozenWhy})` : ""}.${help}`;
 
@@ -276,11 +280,11 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
         if (why) throw new RentError(why, 403);
         const s = ledger.standing(account);
         if (s.frozen) throw new RentError(frozenText(s), 403);
-        const lim = limits(account);
+        const lim = limits(account, getUser());
         const hourly = price(basePricePerHour);
         const own = `a ${provider === "vast" ? "Vast.ai" : "RunPod"} key of your own in Settings rents any size`;
-        if (hourly > lim.maxHourly) throw new RentError(lim.trusted ? `This card is ${money(hourly)} an hour; machines rented with credit go up to ${money(lim.maxHourly)} an hour. For a dearer one, ${own}.` : `This card is ${money(hourly)} an hour. An account's first machines on credit go up to ${money(lim.maxHourly)} an hour; that rises to ${money(policy.maxHourly.trusted)} once the account has paid ${money(policy.trustedAfterPaid)} in all and is ${policy.trustedAfterDays} days from its first payment. Meanwhile ${own}.`, 403);
-        if (Number(diskGb) > lim.maxDiskGb) throw new RentError(`Machines rented with credit take a disk of up to ${lim.maxDiskGb} GB${lim.trusted ? "" : ` (${policy.maxDiskGb.trusted} GB once the account has paid for a while)`}; for a bigger one, ${own}.`, 403);
+        if (lim.maxHourly != null && hourly > lim.maxHourly) throw new RentError(lim.trusted ? `This card is ${money(hourly)} an hour; machines rented with credit go up to ${money(lim.maxHourly)} an hour. For a dearer one, ${own}.` : `This card is ${money(hourly)} an hour. An account's first machines on credit go up to ${money(lim.maxHourly)} an hour; that rises to ${money(policy.maxHourly.trusted)} once the account has paid ${money(policy.trustedAfterPaid)} in all and is ${policy.trustedAfterDays} days from its first payment. Meanwhile ${own}.`, 403);
+        if (lim.maxDiskGb != null && Number(diskGb) > lim.maxDiskGb) throw new RentError(`Machines rented with credit take a disk of up to ${lim.maxDiskGb} GB${lim.trusted ? "" : ` (${policy.maxDiskGb.trusted} GB once the account has paid for a while)`}; for a bigger one, ${own}.`, 403);
         const have = toUsd(available(account));
         const need = Math.max(policy.minStart, Math.ceil(hourly * 100) / 100);
         if (have < need) {
@@ -302,8 +306,8 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
       },
       // A disk grown later stays within the account's limit, with credit to pay for it.
       guardDisk(diskGb) {
-        const lim = limits(account);
-        if (Number(diskGb) > lim.maxDiskGb) throw new RentError(`Machines rented with credit take a disk of up to ${lim.maxDiskGb} GB.`, 403);
+        const lim = limits(account, getUser());
+        if (lim.maxDiskGb != null && Number(diskGb) > lim.maxDiskGb) throw new RentError(`Machines rented with credit take a disk of up to ${lim.maxDiskGb} GB.`, 403);
         if (available(account) <= 0) throw new RentError("There is no credit left to pay for a bigger disk. Add credit first.", 402);
       },
       opened(info) {
@@ -698,8 +702,8 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
       const why = eligible(user);
       if (why) return { ...base, eligible: false, why, signedIn: Boolean(user && !user.guest) };
       const s = ledger.standing(user.id);
-      const lim = limits(user.id);
-      return { ...base, eligible: true, signedIn: true, balance: toUsd(available(user.id)), frozen: s.frozen, frozenWhy: s.frozen ? frozenText(s) : "", trusted: lim.trusted, maxHourly: lim.maxHourly, maxDiskGb: lim.maxDiskGb, amounts: lim.amounts.map((c) => c / 100), allAmounts: lim.allAmounts.map((c) => c / 100), trustedAt: { paid: policy.trustedAfterPaid, days: policy.trustedAfterDays, maxHourly: policy.maxHourly.trusted } };
+      const lim = limits(user.id, user);
+      return { ...base, eligible: true, signedIn: true, balance: toUsd(available(user.id)), frozen: s.frozen, frozenWhy: s.frozen ? frozenText(s) : "", trusted: lim.trusted, ...(lim.owner ? { owner: true } : {}), maxHourly: lim.maxHourly, maxDiskGb: lim.maxDiskGb, amounts: lim.amounts.map((c) => c / 100), allAmounts: lim.allAmounts.map((c) => c / 100), trustedAt: { paid: policy.trustedAfterPaid, days: policy.trustedAfterDays, maxHourly: policy.maxHourly.trusted } };
     },
     // Whether so many cents may be paid in by this account now. Throws what the person is told.
     checkTopup(user, cents) {
@@ -707,7 +711,7 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
       if (why) throw new RentError(why, 403);
       const s = ledger.standing(user.id);
       if (s.frozen) throw new RentError(frozenText(s), 403);
-      const lim = limits(user.id);
+      const lim = limits(user.id, user);
       if (!lim.allAmounts.includes(cents)) throw new RentError(`Credit is added ${lim.allAmounts.map((c) => money(c / 100)).join(", ").replace(/, ([^,]+)$/, " or $1")} at a time.`, 400);
       // A page for this amount is open already: it is the one to pay on.
       const open = lim.open.find((o) => o.cents === cents && o.expiresAt - now() > 5 * 60e3);
