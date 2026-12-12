@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWords, misspelled, grammarSlips, textOfHtml, textOfScript, stringsOfScript } from "../tools/daily/text.mjs";
 import { slowerThanUsual, grouped, keyOf, renderReport } from "../tools/daily/report.mjs";
-import { grade, BUDGETS } from "../tools/daily/budgets.mjs";
+import { grade, BUDGETS, SPENDS } from "../tools/daily/budgets.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const words = loadWords();
@@ -66,6 +66,11 @@ test("a time is graded against its budget", () => {
   assert.equal(grade(1200, BUDGETS.load), "ok");
   assert.equal(grade(BUDGETS.load[0] + 1, BUDGETS.load), "warn");
   assert.equal(grade(BUDGETS.load[1] + 1, BUDGETS.load), "fail");
+});
+
+test("what costs money is known for what it is, and what is free is let through", () => {
+  for (const p of ["/api/rent", "/api/rent/start", "/api/rent/grow", "/api/rent/watch", "/api/run", "/api/feature-test", "/api/credit", "/api/credit/checkout"]) assert.ok(SPENDS.test(p), p);
+  for (const p of ["/api/rent/stop", "/api/rent/delete", "/api/rent/options", "/api/remove", "/api/search", "/api/model", "/api/auth/login", "/api/account/update", "/api/runs"]) assert.ok(!SPENDS.test(p), p);
 });
 
 test("a page is slower than usual only when it is well past the week's middle", () => {

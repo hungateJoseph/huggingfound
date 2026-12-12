@@ -37,6 +37,13 @@ all):
 - a search shows models, a model's window opens and closes, Browse lists
   models by kind, Settings and the sign-in windows open, swap and close,
   and the links at the foot lead somewhere;
+- Compare models, as far as it goes for nothing: two models are picked
+  from the results, the comparison is set up with its prompt, picture,
+  efforts and machine, and it is put away again without being started;
+- Test for feature is offered under a chat box and says what it sends to
+  Anthropic; signed in, the site says what the test will ask. No test is
+  started, since one needs a model on a machine and Claude to mark it;
+- nothing was spent: see below;
 - with the tester's account (in Chrome and on the iPhone): signing in,
   changing the name and seeing it changed in the bar and after a reload
   (then changed back), and signing out, which must end the session on the
@@ -62,7 +69,8 @@ it is deployed.
 - the headers that guard a page are there, and the server does not name
   what it runs on;
 - private files are not handed out, by their names or by `..` in a path;
-- what belongs to an account or to the owner turns a stranger away, and a
+- what belongs to an account or to the owner turns a stranger away
+  (renting, downloading and a test for a feature among them), and a
   made-up session cookie opens nothing;
 - another site cannot use the API through a visitor's browser;
 - odd input (a path as a model's name, a search far too long, JSON that is
@@ -84,7 +92,14 @@ Stripe, Google, RunPod, Hugging Face or the host: the unsigned payment
 notice goes to the site's own address, which refuses it before anything
 looks inside. If the site starts answering 429 or failing, the probes stop.
 
-The page checks make one search per browser, for the same two words every
+The checks cost nothing, and not by care alone. In every browser a request
+that would rent or start a machine, download onto one, start a test that
+Claude marks, or take a payment is answered by the check itself and never
+reaches the site (the list is `SPENDS` in `budgets.mjs`). A check that
+sends one fails as "nothing was spent". When a feature that costs money is
+added to the site, its path goes on that list before its check is written.
+
+The page checks make two searches per browser, for the same words every
 day. No account is made on the live site; the account checks use the
 tester's own, from `tools/tester/.env`, and are left out when it is not set.
 

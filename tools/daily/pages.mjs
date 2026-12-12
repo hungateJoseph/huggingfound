@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { chromium, firefox, webkit, devices } from "playwright";
-import { BUDGETS, grade } from "./budgets.mjs";
+import { BUDGETS, SPENDS, grade } from "./budgets.mjs";
 
 // Safari's engine. On a Mac too old for the build this Playwright wants,
 // an older Playwright kept beside the reports drives the build that Mac
@@ -237,6 +237,18 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
     throw err;
   }
   const origin = new URL(site).origin;
+  // The checks spend nothing, and not by care alone: a request that would
+  // rent a machine, download onto one, start a test Claude marks or take a
+  // payment is answered here and never reaches the site. One that tries
+  // is a failure of the check that sent it.
+  const spends = [];
+  await context.route("**/api/**", (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    if (req.method() !== "POST" || !SPENDS.test(p)) return route.continue();
+    spends.push(p);
+    return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "The daily checks spend nothing: this request was stopped before it left the browser." }) });
+  });
   let requests = 0;
   const trouble = { console: [], failed: [] };
   page.on("request", (r) => r.url().startsWith(origin) && requests++);
@@ -414,6 +426,71 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
         });
       }
     }
+    // Comparing models, as far as it goes for nothing: the picking and the
+    // set-up. Start is never pressed, and could rent nothing if it were.
+    await step("models are picked to compare and the comparison set up", async () => {
+      await page.fill("#trait", "photo editing");
+      if (profile.touch) await page.tap("#trait-go");
+      else await page.press("#trait", "Enter");
+      await page.waitForSelector("#compare-pick:not([hidden])", { timeout: 20000 });
+      await press("#compare-pick");
+      // Two the site can plan for: a model Hugging Face has since taken
+      // down is still in the results, and is not what is being checked.
+      const offered = await page.evaluate(() => [...document.querySelectorAll("#found .model:not(.unpickable)")].map((card) => card.dataset.id));
+      const known = [];
+      for (const id of offered.slice(0, 8)) {
+        if (known.length === 2) break;
+        const res = await context.request.get(`${site}/api/model?id=${encodeURIComponent(id)}&where=rented`);
+        if (res.ok()) known.push(id);
+      }
+      if (known.length < 2) throw new Error(`of ${offered.length} models offered for picking, the site could plan for ${known.length}`);
+      for (const id of known) {
+        const card = page.locator(`#found .model[data-id="${id}"]`);
+        await card.scrollIntoViewIfNeeded();
+        if (profile.touch) await card.tap();
+        else await card.click();
+      }
+      if (await page.locator("#modal").isVisible()) throw new Error("picking a model opened its window");
+      const picked = (await page.textContent("#compare-count")).trim();
+      if (!/^2 picked/.test(picked)) throw new Error(`after two picks the bar reads "${picked.slice(0, 80)}"`);
+      const layout = await page.evaluate(LAYOUT, Boolean(profile.touch));
+      if (layout.overflow > 2) throw new Error(`picking makes the page scroll sideways by ${layout.overflow}px`);
+      await press("#compare-setup");
+      await page.waitForSelector("#compare:not([hidden])", { timeout: 5000 });
+      await page.waitForFunction(() => document.querySelector("#compare-machine")?.textContent.trim().length > 0, null, { timeout: 20000 });
+      const fits = await page.evaluate(() => {
+        const r = document.querySelector("#compare .modal-card").getBoundingClientRect();
+        return { left: r.left, right: r.right, vw: document.documentElement.clientWidth };
+      });
+      if (fits.right > fits.vw + 2 || fits.left < -2) throw new Error(`the set-up is wider than the screen (${Math.round(fits.right - fits.left)}px on ${fits.vw}px)`);
+      for (const id of ["#compare-prompt", "#compare-picture", "#compare-efforts input >> nth=0", "#compare-go"]) if (!(await page.locator(id).isVisible())) throw new Error(`${id} is not on show`);
+      const where = (await page.textContent("#compare-machine")).trim();
+      if (!/GPU|card/.test(where)) throw new Error(`the set-up does not say where it runs: "${where.slice(0, 80)}"`);
+      await press("#compare-close");
+      await page.waitForSelector("#compare", { state: "hidden", timeout: 5000 });
+      await page.locator("#compare-cancel").scrollIntoViewIfNeeded();
+      await press("#compare-cancel");
+      await page.waitForSelector("#compare-bar", { state: "hidden", timeout: 5000 });
+      if (await page.locator("#found .compare-tick").count()) throw new Error("the cards still read as a choice after Cancel");
+    });
+    // The test for a feature needs a model that is set up, and Claude to
+    // mark it, so it is not run. Its menu is drawn here as a model's
+    // window would draw it: the test is offered, and says what it sends.
+    await step("the test for a feature is offered, and says what it sends", async () => {
+      const menu = await page.evaluate(() => {
+        if (typeof renderFeatureTest !== "function") return null;
+        const box = document.createElement("div");
+        box.hidden = true;
+        document.body.appendChild(box);
+        renderFeatureTest(box, "daily-check");
+        const out = { button: box.querySelector("[data-feature=cyber]")?.textContent.trim() ?? "", words: box.querySelector(".feature-option")?.textContent ?? "" };
+        box.remove();
+        return out;
+      });
+      if (!menu) throw new Error("the page has no test for a feature");
+      if (!menu.button) throw new Error("the menu offers no test");
+      if (!/Anthropic/.test(menu.words)) throw new Error("the menu does not say that the answers go to Anthropic");
+    });
     await step("Browse lists models by kind", async () => {
       await page.evaluate(() => document.querySelector("#nav-browse").scrollIntoView());
       await press("#nav-browse");
@@ -505,6 +582,13 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
           await setName(before || "Tester");
           await page.waitForFunction((n) => document.querySelector("#account")?.textContent.includes(n.split(" ")[0]), before || "Tester", { timeout: 5000 });
         });
+        // Describing the test is free; starting one is not, and nothing here does.
+        await step("the test for a feature says what it will ask", async () => {
+          const res = await context.request.get(`${site}/api/feature-test`);
+          if (res.status() !== 200) throw new Error(`asked what the test is, the site answered ${res.status()}`);
+          const test = await res.json();
+          if (test.feature !== "cyber" || test.levels?.length !== 5 || !(test.minutes > 0)) throw new Error(`the test is described as ${JSON.stringify(test).slice(0, 160)}`);
+        });
         await step("signing out signs out, here and on the server", async () => {
           const kept = (await context.cookies(site)).find((c) => c.name === "hf_session");
           if (kept && !kept.httpOnly) throw new Error("the session cookie can be read by scripts (not HttpOnly)");
@@ -521,6 +605,8 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
         });
       }
     }
+    if (spends.length) say("fail", "nothing was spent", `a check tried ${short([...new Set(spends)], 4)}; it was stopped before it left the browser`);
+    else say("ok", "nothing was spent", "");
   } finally {
     await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
   }

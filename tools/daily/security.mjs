@@ -156,7 +156,7 @@ export async function checkSecurity({ site, note, local = false, account = null,
     // ---- what only a signed-in person, or the owner, may reach ----------------------
     await check("the owner's and the account's pages turn away a stranger", async () => {
       const open = [];
-      for (const [method, p] of [["GET", "/api/admin/address"], ["GET", "/api/credit"], ["GET", "/api/rent"], ["GET", "/api/runs"], ["GET", "/api/storage"], ["POST", "/api/account/update"], ["POST", "/api/account/delete"], ["POST", "/api/settings"], ["POST", "/api/rent/start"], ["POST", "/api/credit"], ["POST", "/api/scan"], ["POST", "/api/run"], ["POST", "/api/remove"]]) {
+      for (const [method, p] of [["GET", "/api/admin/address"], ["GET", "/api/credit"], ["GET", "/api/rent"], ["GET", "/api/runs"], ["GET", "/api/storage"], ["POST", "/api/account/update"], ["POST", "/api/account/delete"], ["POST", "/api/settings"], ["POST", "/api/rent"], ["POST", "/api/rent/start"], ["POST", "/api/credit"], ["POST", "/api/scan"], ["POST", "/api/run"], ["POST", "/api/remove"], ["POST", "/api/feature-test"]]) {
         const res = await ask(p, method === "POST" ? json({}) : {});
         if (res.status >= 500) open.push(`${method} ${p} failed with ${res.status} where a refusal was due`);
         else if (res.status === 200 && p === "/api/admin/address") open.push(`${p} answered a stranger`);
