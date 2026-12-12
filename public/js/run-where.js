@@ -97,6 +97,8 @@ function rentAskHtml(choice, plan) {
       ${sizes}
       ${fasterHtml}
       ${creditHtml}
+      <p class="small warn-text" id="ask-over" hidden></p>
+      ${payChoiceHtml()}
       <div class="actions"><button class="primary" id="ask-rent" ${pick ? "" : "disabled"}>${pick ? `Rent it, ${money(pick.pricePerHour)} an hour` : "Rent it"}</button><button class="ghost" id="ask-sizes">Disk size and other settings</button>${back}</div>
       <p class="muted small" id="ask-rent-note"></p>
     </div>`;
@@ -124,6 +126,7 @@ function wireRentAsk(body, model, choice) {
   });
   body.querySelector("#ask-signin")?.addEventListener("click", openSignIn);
   wireCreditAdd(body, "ask-credit");
+  wirePayChoice(body);
   body.querySelector("#ask-start")?.addEventListener("click", () => rentAction("start", null));
   body.querySelector("#ask-replace")?.addEventListener("click", () => {
     state.rentFrom = model.id;
@@ -138,6 +141,11 @@ function wireRentAsk(body, model, choice) {
     // The button's price is the chosen size's, not the first one's.
     const btn = body.querySelector("#ask-rent");
     if (btn && offer && !btn.disabled) btn.textContent = `Rent it, ${money(offer.pricePerHour)} an hour`;
+    const over = body.querySelector("#ask-over");
+    if (over) {
+      over.textContent = creditOverText(offer);
+      over.hidden = !over.textContent;
+    }
   };
   sayPerQuery();
   body.querySelector("#ask-size")?.addEventListener("change", sayPerQuery);

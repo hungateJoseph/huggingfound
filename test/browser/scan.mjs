@@ -3006,6 +3006,60 @@ await step("hosted: keys an earlier password account saved are set aside when th
   await visitor.click("#close-account");
 });
 
+await step("hosted: with a key of their own and credit both, the offer says credit pays, and one press bills the person's own account instead", async () => {
+  // A site of its own that rents on credit, since the one above does not.
+  const creditHome = fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-browser-credit-"));
+  const ownKey = "rpa_someones_own_key_0123456789";
+  runpod.state.extraKeys = [ownKey];
+  runpod.state.balance = 500;
+  const site = createServer({ intentReader: null, envFile: path.join(creditHome, ".env"), scanFile: path.join(creditHome, "scan.json"), voicesFile: path.join(creditHome, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(creditHome, "accounts"), accountsSecret: "browser-credit-secret-0123456789", googleClientId: "", runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, adminEmails: ["owner@example.com"], credit: { runpodKey: RUNPOD_KEY, stripeKey: "sk_live_site", stripeWebhookSecret: "whsec_browser", stripeBase: dead, dir: path.join(creditHome, "credit") } });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const siteBase = `http://127.0.0.1:${site.address().port}`;
+  await site.refresh();
+  const ben = site.accounts.findOrCreate({ email: "ben@example.com", name: "Ben" });
+  const owner = site.accounts.findOrCreate({ email: "owner@example.com", name: "Owner" });
+  const as = (who, p, data) => fetch(siteBase + p, { method: "POST", headers: { "Content-Type": "application/json", Cookie: `hf_session=${site.accounts.issue(who.id)}` }, body: JSON.stringify(data) });
+  assert.equal((await as(owner, "/api/credit/admin", { email: "ben@example.com", action: "adjust", usd: 25, note: "a test" })).status, 200);
+  assert.equal((await as(ben, "/api/settings", { RUNPOD_API_KEY: ownKey })).status, 200);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.addCookies([{ name: "hf_session", value: site.accounts.issue(ben.id), url: siteBase }]);
+  const p = await context.newPage();
+  p.on("pageerror", (e) => errors.push(`credit: ${e.message}`));
+  try {
+    await p.goto(siteBase);
+    await p.waitForSelector("#account:not([hidden])");
+    await toBrowse(p);
+    await p.click("#home-categories [data-cat=chat]");
+    await p.locator("#models .model", { hasText: "Mistral-Small-24B-Instruct-2501-GGUF" }).first().locator(".name").click();
+    await p.waitForSelector(".where");
+    await p.click('.where-opt[data-where="rented"]');
+    await p.waitForSelector(".rent-offer #ask-size");
+    // The credit is there to be used: it pays, at the price with the fee, and the key is not forgotten.
+    let offer = await p.locator(".rent-offer").innerText();
+    assert.match(offer, /It is paid from your HuggingFound credit by the minute while it runs, at RunPod's price with a 10% fee/);
+    assert.match(offer, /You have \$25\.00 of credit/);
+    assert.match(offer, /Your credit pays for the next machine\. A RunPod key of your own is saved as well/);
+    assert.match(await p.locator("#ask-rent").innerText(), /\$0\.44 an hour/);
+    // A card dearer than credit rents is said before the button is pressed.
+    assert.equal(await p.locator("#ask-over").isHidden(), true);
+    assert.match(await p.evaluate(() => creditOverText({ managed: true, pricePerHour: 11.64 })), /This card is \$11\.64 an hour with the fee, and an account's first machines on credit go up to \$2\.00 an hour .* Bill your own account for it, below, or pick a smaller size\./);
+    // One press, and the person's own account is billed: no fee in the prices, and the credit is still said.
+    await p.click('.rent-offer [data-pay="own"]');
+    await p.waitForFunction(() => /RunPod bills your account by the hour/.test(document.querySelector(".rent-offer")?.textContent ?? "") && document.querySelector(".rent-offer #ask-size"));
+    offer = await p.locator(".rent-offer").innerText();
+    assert.match(offer, /The next machine is billed to your own RunPod account, with no fee and no credit used\. You have \$25\.00 of credit\./);
+    assert.match(await p.locator("#ask-rent").innerText(), /\$0\.40 an hour/);
+    // And back again, from Settings as well as from the offer.
+    await p.click('.rent-offer [data-pay="credit"]');
+    await p.waitForFunction(() => /paid from your HuggingFound credit/.test(document.querySelector(".rent-offer")?.textContent ?? ""));
+    await p.evaluate(() => document.querySelector("#credit-chip").click());
+    await p.waitForSelector('#credit-panel [data-pay="own"]');
+  } finally {
+    await context.close();
+    site.close();
+  }
+});
+
 await step("no errors reached the console", () => {
   assert.deepEqual(errors, [], errors.join(" | "));
 });

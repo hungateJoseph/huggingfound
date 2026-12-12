@@ -1083,6 +1083,8 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 .credit-ask { margin: 10px 0; }
 .credit-ask.short { background: var(--warn-soft); border-radius: 10px; padding: 10px 12px; }
 .credit-ask p { margin: 0 0 6px; }
+.pay-choice { margin: 10px 0; }
+.pay-choice p { margin: 0; }
 /* The credit left, beside the account in the bar at the top. */
 .credit-chip { display: inline-flex; align-items: baseline; gap: 6px; font: 600 13px/1 inherit; font-family: inherit; color: var(--dark-ink); background: var(--dark-2); border: 1px solid var(--dark-line); border-radius: 999px; padding: 7px 12px; cursor: pointer; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .credit-chip:hover { border-color: var(--dark-ink); }

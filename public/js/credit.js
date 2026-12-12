@@ -9,10 +9,12 @@
 // is paid.
 
 // Whether the site rents from this provider for this person, on credit:
-// offered, and no key of their own saved for it.
+// offered, and either no key of their own saved for it or credit chosen
+// over the key (`pay`, the site's word on which of the two pays).
 function onCredit(provider) {
   const c = state.credit;
-  return Boolean(c?.eligible && c.providers?.[provider] && !state.keys?.[provider]);
+  if (!c?.eligible || !c.providers?.[provider]) return false;
+  return !state.keys?.[provider] || c.pay?.pay === "credit";
 }
 // Whether anything would be rented on credit: for the words about who bills.
 function anyCredit() {
@@ -36,6 +38,48 @@ function creditHoursText(usd, pricePerHour) {
   if (!(pricePerHour > 0)) return "a good start";
   const hours = usd / pricePerHour;
   return `about ${hours >= 2 ? `${Math.round(hours)} hours` : `${Math.round(hours * 60)} minutes`} of this card`;
+}
+
+// With a key of one's own saved and credit as well, which pays for the
+// next machine, and the way to change it. Credit pays while there is any
+// unless the person has said otherwise.
+function payChoiceHtml() {
+  const p = state.credit?.pay;
+  if (!p) return "";
+  const places = p.providers.map((x) => (x === "vast" ? "Vast.ai" : "RunPod"));
+  const own = `your own ${places.join(" and ")} account${places.length > 1 ? "s" : ""}`;
+  if (p.pay === "credit") {
+    return `<div class="pay-choice"><p class="small">Your credit pays for the next machine. A ${places.join(" and a ")} key of your own is saved as well: billed there, a machine has no fee and no limit on its price.</p>
+      <p class="tools-row"><button class="ghost" data-pay="own">Bill ${own} instead</button></p></div>`;
+  }
+  const have = creditBalance() > 0 ? ` You have ${money(creditBalance())} of credit.` : "";
+  return `<div class="pay-choice"><p class="small">The next machine is billed to ${own}, with no fee and no credit used.${have}</p>
+    <p class="tools-row"><button class="ghost" data-pay="credit">Pay with credit instead</button></p></div>`;
+}
+function wirePayChoice(root) {
+  for (const btn of root.querySelectorAll("[data-pay]")) {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await api.post("/api/settings", { RENT_PAY: btn.dataset.pay });
+      } catch (err) {
+        btn.disabled = false;
+        return notice(err.message, "bad");
+      }
+      // The sizes, their prices and the other machines are the other account's now.
+      state.rentOptions = null;
+      state.others = null;
+      await load();
+      if (state.open) openModel(state.open);
+    });
+  }
+}
+// A card dearer than credit rents: said before the button is pressed.
+function creditOverText(offer) {
+  const c = state.credit;
+  if (!offer?.managed || !(offer.pricePerHour > c?.maxHourly)) return "";
+  const limit = c.trusted ? `machines rented with credit go up to ${money(c.maxHourly)} an hour` : `an account's first machines on credit go up to ${money(c.maxHourly)} an hour (${money(c.trustedAt.maxHourly)} once it has paid ${money(c.trustedAt.paid)} in all and is ${c.trustedAt.days} days from its first payment)`;
+  return `This card is ${money(offer.pricePerHour)} an hour with the fee, and ${limit}. ${c.pay ? "Bill your own account for it, below, or pick a smaller size." : "A key of your own in Settings rents any size."}`;
 }
 
 // The buttons that add credit, with the terms to agree to once.
@@ -134,17 +178,17 @@ function renderCredit() {
     box.querySelector("#credit-signin")?.addEventListener("click", openSignIn);
     return;
   }
-  const own = [state.keys?.runpod && c.providers?.runpod ? "RunPod" : "", state.keys?.vast && c.providers?.vast ? "Vast.ai" : ""].filter(Boolean);
   const limits = c.trusted ? `Machines up to ${money(c.maxHourly)} an hour, disks up to ${c.maxDiskGb} GB.` : `A new account rents machines up to ${money(c.maxHourly)} an hour with disks up to ${c.maxDiskGb} GB; that rises to ${money(c.trustedAt.maxHourly)} an hour once it has paid ${money(c.trustedAt.paid)} in all and is ${c.trustedAt.days} days from its first payment.`;
   box.innerHTML = `<div class="credit-card">
     <div class="rent-head"><span>HuggingFound credit</span><span class="credit-balance ${creditBalance() <= 0 ? "empty" : ""}">${creditBalance() < 0 ? `${money(-creditBalance())} owed` : money(creditBalance())}</span></div>
     <p class="muted small">${how}</p>
-    ${own.length ? `<p class="notice info small">A ${own.join(" and a ")} key of your own is saved below, so ${own.length > 1 ? "those are" : "that is"} rented from your own account, with no fee and no credit used. Remove the key to rent ${own.length > 1 ? "there" : "at " + own[0]} with credit.</p>` : ""}
+    ${payChoiceHtml()}
     ${creditAddHtml()}
     <p class="muted small">${limits} A machine stops when credit runs out (you are told at about ${c.lowMinutes} minutes left); its disk is kept until it has cost ${money(c.debtLimit)} unpaid or ${c.graceDays} days have passed, then deleted.${c.contact ? ` Unused credit is refunded to the card on request: ${esc(c.contact)}.` : ""}</p>
     <details class="spend" id="credit-history"><summary>Payments and use</summary><p class="muted small">Loading</p></details>
   </div>`;
   wireCreditAdd(box);
+  wirePayChoice(box);
   box.querySelector("#credit-history").addEventListener("toggle", async (e) => {
     if (!e.currentTarget.open) return;
     const into = e.currentTarget;

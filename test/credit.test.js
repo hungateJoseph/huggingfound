@@ -762,6 +762,40 @@ test("an account deleted while paused does not start clean with the same address
   assert.equal((await json("/api/state", await signIn("dee@example.com"))).credit.eligible, true);
 });
 
+test("with a key of their own and credit both, credit pays while there is any, and the person can say which it is to be", async () => {
+  // Ben has a key of his own and no credit: his own account is billed, and there is nothing to choose between.
+  assert.equal((await post("/api/settings", { RUNPOD_API_KEY: OWN_KEY }, ben)).status, 200);
+  assert.deepEqual((await json("/api/state", ben)).credit.pay, { pay: "own", said: false, providers: ["runpod"] });
+  assert.deepEqual((await json("/api/rent/options?fresh=1", ben)).providers.managed, { runpod: false, vast: false });
+  // Credit arrives: it was bought to be used, so it pays, at the price with the fee.
+  const owner = await signIn("owner@example.com");
+  assert.equal((await post("/api/credit/admin", { email: "ben@example.com", action: "adjust", usd: 25, note: "a test" }, owner)).status, 200);
+  assert.deepEqual((await json("/api/state", ben)).credit.pay, { pay: "credit", said: false, providers: ["runpod"] });
+  let options = await json("/api/rent/options", ben);
+  assert.deepEqual(options.providers.managed, { runpod: true, vast: false });
+  assert.equal(options.tiers.find((t) => t.gb === 24).pricePerHour, 0.484);
+  assert.deepEqual(options.balance, { usd: 25, prepaid: true, managed: true });
+  // He says his own account should be billed: no fee, and no credit used.
+  assert.equal((await post("/api/settings", { RENT_PAY: "sometimes" }, ben)).status, 400);
+  assert.equal((await post("/api/settings", { RENT_PAY: "own" }, ben)).status, 200);
+  assert.deepEqual((await json("/api/state", ben)).credit.pay, { pay: "own", said: true, providers: ["runpod"] });
+  options = await json("/api/rent/options", ben);
+  assert.deepEqual(options.providers.managed, { runpod: false, vast: false });
+  assert.equal(options.tiers.find((t) => t.gb === 24).pricePerHour, 0.44);
+  // And back: the machine is rented from the site's account under his account's name, and stays there whatever is said afterwards.
+  assert.equal((await post("/api/settings", { RENT_PAY: "credit" }, ben)).status, 200);
+  const rented = await (await post("/api/rent", { gb: 24, diskGb: 50 }, ben)).json();
+  assert.equal(rented.managed, true);
+  assert.equal(rented.costPerHour, 0.484);
+  assert.match(runpod.state.created.at(-1).name, /^hf-[a-f0-9]{24}$/);
+  assert.equal((await post("/api/settings", { RENT_PAY: "own" }, ben)).status, 200);
+  assert.equal((await json("/api/rent", ben)).managed, true);
+  assert.equal((await post("/api/rent/delete", {}, ben)).status, 200);
+  assert.equal(runpod.state.pods[rented.id].status, "TERMINATED");
+  assert.equal((await post("/api/settings", { RENT_PAY: "", RUNPOD_API_KEY: "" }, ben)).status, 200);
+  assert.equal((await json("/api/state", ben)).credit.pay, null);
+});
+
 test("a guest's machine record is never mixed into an account that has a machine of its own", () => {
   const accounts = server.accounts;
   const user = accounts.findOrCreate({ email: "eve@example.com" });

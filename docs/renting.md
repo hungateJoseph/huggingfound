@@ -8,8 +8,17 @@ Until now renting meant making an account at RunPod or Vast.ai, paying
 them, making an API key and pasting it in. On huggingfound.com a signed-in
 person can now pay the site instead: credit is bought on a Stripe page,
 and the site rents the machine from one account of its own at each
-provider. A key of one's own still works as before, with no fee; a
-provider with a saved key is always rented from that key.
+provider. A key of one's own still works as before, with no fee.
+
+A person with both, a key of their own and credit, has the next machine
+paid from the credit while there is any: it was bought to be used, and
+an offer that billed their RunPod account with $25 of credit showing
+looked broken. The offer and Settings say which pays, with one button to
+change it (`RENT_PAY`, "own" or "credit", in the account's settings;
+`payWith` in rent.js). Said once, it holds whatever credit is left. A
+machine stays with the account that rented it. A card dearer than credit
+rents is said under the size before the button is pressed, with the way
+to bill one's own account for it.
 
 How it is put together:
 
@@ -23,8 +32,8 @@ How it is put together:
 - **`src/managed.js`**: the rules and the meter. Who may rent on credit and
   how much, what each machine has cost, and what happens when credit runs
   out.
-- **`src/rent.js`** rents as before; with no key of the person's own it
-  uses the site's, names the machine `hf-<account id>` so one account's
+- **`src/rent.js`** rents as before; where credit pays it uses the
+  site's key, names the machine `hf-<account id>` so one account's
   machines are never listed or deleted for another, shows prices with the
   fee in them, and asks `managed` before every rent and start.
 

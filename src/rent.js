@@ -306,8 +306,17 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
   const managedPod = () => env().RUNPOD_POD_MANAGED === "1";
   // (`key` is the site's key, for a machine already rented with it;
   // `offers` says whether this account may rent a new one on credit.)
-  const runpodManaged = () => (podId() && !onVast() ? managedPod() && Boolean(managed?.key("runpod")) : !ownKey() && Boolean(managed?.offers("runpod")));
-  const vastManaged = () => (podId() && onVast() ? managedPod() && Boolean(managed?.key("vast")) : !ownVastKey() && Boolean(managed?.offers("vast")));
+  // With a key of their own and credit both, credit pays while there is
+  // any: it was bought to be used. The person can say which it is to be
+  // (`RENT_PAY`: "own" or "credit"), and that holds whatever is left.
+  const payWith = () => {
+    const said = env().RENT_PAY;
+    if (said === "own" || said === "credit") return said;
+    return (managed?.funds().usd ?? 0) > 0 ? "credit" : "own";
+  };
+  const creditAt = (provider, own) => Boolean(managed?.offers(provider)) && (!own || payWith() === "credit");
+  const runpodManaged = () => (podId() && !onVast() ? managedPod() && Boolean(managed?.key("runpod")) : creditAt("runpod", ownKey()));
+  const vastManaged = () => (podId() && onVast() ? managedPod() && Boolean(managed?.key("vast")) : creditAt("vast", ownVastKey()));
   const key = () => (runpodManaged() ? managed.key("runpod") : ownKey());
   const vastKey = () => (vastManaged() ? managed.key("vast") : ownVastKey());
   // What a person pays for something the provider prices: the same on their
@@ -1012,6 +1021,12 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
     configured: () => Boolean(key() || vastKey()),
     // Which places to rent from have a key saved.
     providers: () => ({ runpod: Boolean(key()), vast: Boolean(vastKey()), ...(managed ? { managed: { runpod: runpodManaged(), vast: vastManaged() } } : {}) }),
+    // Which pays for the next machine where the person has a key of their
+    // own and the site rents on credit as well; null where there is no choice.
+    payChoice() {
+      const both = ["runpod", "vast"].filter((p) => (p === "vast" ? ownVastKey() : ownKey()) && managed?.offers(p));
+      return both.length ? { pay: payWith(), said: ["own", "credit"].includes(env().RENT_PAY), providers: both } : null;
+    },
     watching: () => watchInfo(),
     // Rent this size as soon as one is free, at no more than this price an
     // hour, for so many hours; once rented, the machine is held running for

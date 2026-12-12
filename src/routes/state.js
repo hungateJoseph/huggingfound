@@ -12,7 +12,7 @@ import { summarizerModel } from "../summarize.js";
 import { readVoices } from "../voices.js";
 
 // The keys a hosted account may keep; everything else is for the local app.
-const ACCOUNT_KEYS = new Set(["RUNPOD_API_KEY", "VAST_API_KEY", "CIVITAI_TOKEN", "ANTHROPIC_API_KEY", "RUNPOD_IDLE_MINUTES", "RUNPOD_MAX_SPEND", "RUNPOD_PRESENCE_MINUTES", "HIDDEN_MODELS", "RUNPOD_REGISTRY_AUTH", "RUNPOD_SLOW_DCS", "RUNPOD_COMMUNITY", "HF_TOKEN"]);
+const ACCOUNT_KEYS = new Set(["RUNPOD_API_KEY", "VAST_API_KEY", "RENT_PAY", "CIVITAI_TOKEN", "ANTHROPIC_API_KEY", "RUNPOD_IDLE_MINUTES", "RUNPOD_MAX_SPEND", "RUNPOD_PRESENCE_MINUTES", "HIDDEN_MODELS", "RUNPOD_REGISTRY_AUTH", "RUNPOD_SLOW_DCS", "RUNPOD_COMMUNITY", "HF_TOKEN"]);
 
 // Models a person has hidden from search and Browse: ids, comma-separated.
 const hiddenList = (raw) => String(raw ?? "").split(",").map((x) => x.trim()).filter((x) => MODEL_ID_RE.test(x));
@@ -57,7 +57,8 @@ export function stateRoutes({ accounts, adultAccess, chatServer, claudeReady, cr
         runpodKey: saved.RUNPOD_API_KEY ? mask(saved.RUNPOD_API_KEY) : "",
         vastKey: saved.VAST_API_KEY ? mask(saved.VAST_API_KEY) : "",
         // Renting on credit, when the site offers it: what this person has and may do.
-        credit: managed ? { ...managed.summary(ctx.user), ...payments(ctx), contact: creditContact } : null,
+        // `pay` is set where the person has a key of their own as well: which of the two pays.
+        credit: managed ? { ...managed.summary(ctx.user), ...payments(ctx), contact: creditContact, pay: ctx.rental?.payChoice() ?? null } : null,
         civitaiToken: saved.CIVITAI_TOKEN ? mask(saved.CIVITAI_TOKEN) : "",
         registryAuth: saved.RUNPOD_REGISTRY_AUTH || "",
         rental: ctx.rental ? ctx.rental.cached() : hosted ? null : { rented: false },
@@ -121,6 +122,11 @@ export function stateRoutes({ accounts, adultAccess, chatServer, claudeReady, cr
         const gb = Number(body.OLLAMA_SERVER_GB);
         if (value && !(gb >= 1 && gb <= 2000)) return send(res, 400, { error: "Say how much GPU memory the server has, in GB" });
         updates.OLLAMA_SERVER_GB = value ? String(Math.round(gb)) : "";
+      }
+      // Which pays for a rented GPU where there is a key of one's own and credit both.
+      if ("RENT_PAY" in body) {
+        if (!["own", "credit", ""].includes(body.RENT_PAY)) return send(res, 400, { error: "RENT_PAY is \"own\", \"credit\" or empty" });
+        updates.RENT_PAY = body.RENT_PAY;
       }
       if ("RUNPOD_IDLE_MINUTES" in body) {
         const minutes = Number(body.RUNPOD_IDLE_MINUTES);
