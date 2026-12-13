@@ -265,6 +265,16 @@ export function tableOnly(head) {
   return head.readBigUInt64LE(8) === 1n && head.includes(TABLE_TENSOR);
 }
 
+// Marks the lookup tables among a chat model's files. Asked of the hub
+// once and kept with the model: a repository with no numbered parts has
+// none, and is not asked.
+export async function markTables(hub, model, token = "") {
+  if (model.tables !== undefined) return;
+  const files = model.files ?? [];
+  model.tables = files.some((f) => SPLIT_RE.test(f.name)) ? await hub.tables(model.id, files, { token }).catch(() => []) : [];
+  for (const f of files) if (model.tables.includes(f.name)) f.table = true;
+}
+
 // The whole sets among a repository's files, each as one choice named by
 // its first part: every part's path in order, and their size together. A
 // set with a part missing is left out, but for one: the last part of a

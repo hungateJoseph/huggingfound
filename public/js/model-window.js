@@ -174,6 +174,7 @@ function renderModel(model, plan, choice = null) {
     renderKept(body, model.id);
     body.querySelector("#open-settings-from-model")?.addEventListener("click", () => ($("#settings").hidden = false));
     body.querySelector("#open-twin")?.addEventListener("click", () => openModel(plan.twin.id));
+    wireInstead(body);
     body.querySelector("#replace-from-model")?.addEventListener("click", () => {
       state.rentFrom = model.id;
       replaceMachine();
@@ -275,7 +276,8 @@ npm start</code>
   if (hasTry && ready) setupPane.push(`<div class="actions pane-actions"><button class="primary" data-pane="use">Use it</button></div>`);
   parts.push(`<section class="pane" data-pane="setup">${setupPane.join("")}</section>`);
 
-  if (hasTry) parts.push(`<section class="pane" data-pane="use"><div class="try" id="try"></div></section>`);
+  // A model already on the machine opens on Use, so the page's warning is said there too.
+  if (hasTry) parts.push(`<section class="pane" data-pane="use">${cautionHtml(plan)}<div class="try" id="try"></div></section>`);
   parts.push(`<section class="pane" data-pane="say"><div class="voices" id="voices"><h3>What people say</h3><p class="muted small">Reading the model card and the community discussions</p></div></section>`);
   body.innerHTML = parts.join("");
   loadVoices(model).catch((err) => {
@@ -298,6 +300,7 @@ npm start</code>
   });
   for (const btn of body.querySelectorAll("[data-pane]:not(.pane)")) btn.addEventListener("click", () => showPane(model.id, btn.dataset.pane, true));
   wireRentAsk(body, model, choice);
+  wireInstead(body);
   renderTry(model, plan);
   // Which screen: a step running or just finished keeps Set up, a model
   // ready to use opens on Use, and a model opened for the first time on Fit.

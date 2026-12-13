@@ -252,6 +252,18 @@ sentence about how things used to be ("before b5000", "now supported")
 is left alone. A page that says nothing is not caught: the model fails
 at its first message as before.
 
+A model already on the machine opens on Use, not Fit, so the notice
+stands on both: the same build was tried a second time from Use, where
+nothing said it would fail. Beside the warning comes the way out, when
+there is one. The publisher has often put the same weights out again in
+files llama.cpp reads, under a name a word or two apart, and
+`otherBuild` (`src/other-build.js`) looks for it: the publisher's other
+repositories of the same base model, nearest in name first, the first
+that is a chat model with a whole set of files and no such sentence on
+its page. The plan carries it as `caution.instead` and the notice has a
+button that opens it. Looked up once per model, and only for a model
+with the warning.
+
 ## Coding with the rented model and Claude together
 
 With an Anthropic key, three separate things on a chat model:

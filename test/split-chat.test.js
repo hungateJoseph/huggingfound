@@ -28,6 +28,18 @@ CARDS[ELSEWHERE.id] = "---\nlicense: mit\n---\n# DeepSeek V4 Flash for Strata\n\
 const WITHIN = { ...SPLIT_MODEL, id: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF" };
 FILES[WITHIN.id] = FILES[ID];
 for (const f of FILES[ID]) if (/-00003-of-00003\.gguf$/.test(f.rfilename)) TABLES.add(`${WITHIN.id}/${f.rfilename}`);
+// One publisher's three builds of one model: the first made for another
+// runtime, as its page says; the second the same again; the third in
+// files llama.cpp reads, and named nearer the first than the fourth.
+const made = (name, card) => {
+  const m = { ...SPLIT_MODEL, id: `atomic-lab/${name}`, cardData: { base_model: ["ista-lab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF", "deepseek-ai/DeepSeek-V4.1-Flash-1017"] } };
+  FILES[m.id] = FILES[ID];
+  if (card) CARDS[m.id] = card;
+  return m;
+};
+const NOT_YET = "# For Strata\n\nAs of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp).\n";
+const OLD = made("DeepSeek-V4.1-Flash-1017-Uncensored-GSQ-RCO-GGUF", NOT_YET);
+const BUILDS = [OLD, made("DeepSeek-V4.1-Flash-1017-Uncensored-GSQ-RCO-v0-GGUF", NOT_YET), made("DeepSeek-V4.1-Flash-1017-Uncensored-GGUF", "# Uncensored\n\nRuns in llama.cpp.\n"), made("DeepSeek-V4.1-Flash-1017-Uncensored-DwarfStar-GGUF")];
 let stub;
 let ollama;
 let agent;
@@ -35,7 +47,7 @@ let server;
 let base;
 
 before(async () => {
-  stub = await startStubHub({ extraModels: [SPLIT_MODEL, ELSEWHERE, TABLE_MODEL, WITHIN] });
+  stub = await startStubHub({ extraModels: [SPLIT_MODEL, ELSEWHERE, TABLE_MODEL, WITHIN, ...BUILDS] });
   ollama = await startStubOllama();
   agent = await startStubAgent();
   server = createServer({ adult: true, envFile: path.join(home, ".env"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false });
@@ -65,6 +77,18 @@ test("a model whose own page says llama.cpp cannot load its files carries that s
   assert.deepEqual(plan.caution, { says: "As of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp)." });
   // A page that says no such thing leaves the plan as it was.
   assert.equal((await (await get(`/api/model?id=${ID}`)).json()).plan.caution, undefined);
+});
+
+test("beside the page's warning comes the same publisher's build that carries none, the one named most alike", async () => {
+  const { plan } = await (await get(`/api/model?id=${OLD.id}`)).json();
+  assert.deepEqual(plan.caution.instead, { id: "atomic-lab/DeepSeek-V4.1-Flash-1017-Uncensored-GGUF", name: "DeepSeek-V4.1-Flash-1017-Uncensored-GGUF" }, "not the one whose page says the same, though its name is nearer");
+  // Looked up once: a second opening asks the hub for no list.
+  const lists = () => stub.requests.filter((r) => r.path.startsWith("/api/models?author=atomic-lab")).length;
+  const before = lists();
+  assert.deepEqual((await (await get(`/api/model?id=${OLD.id}`)).json()).plan.caution.instead.id, plan.caution.instead.id);
+  assert.deepEqual([before, lists()], [1, 1]);
+  // A publisher with nothing else of the model leaves the warning as it was.
+  assert.equal((await (await get(`/api/model?id=${ELSEWHERE.id}`)).json()).plan.caution.instead, undefined);
 });
 
 test("a lookup table among the files takes room on the disk and none on the card, in a file of its own or inside the set", async () => {

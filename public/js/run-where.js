@@ -34,7 +34,13 @@ function cautionHtml(plan) {
   const says = plan?.caution?.says;
   if (!says) return "";
   const paid = plan.needsGpu || plan.remote ? " A machine rented for it and the download are paid for all the same." : "";
-  return `<div class="notice warn caution"><b>This model will most likely not load here.</b> Its own page says: “${esc(says)}” ${state.hosted ? "HuggingFound's machines load" : "HuggingFound loads"} these files with Ollama or llama.cpp, and nothing else.${paid}</div>`;
+  // The same publisher's build whose page says no such thing, a click away.
+  const other = plan.caution.instead;
+  const instead = other ? ` The same publisher's ${esc(other.name)} carries no such warning. <button class="primary open-instead" data-id="${esc(other.id)}">Open that one instead</button>` : "";
+  return `<div class="notice warn caution"><b>This model will most likely not load here.</b> Its own page says: “${esc(says)}” ${state.hosted ? "HuggingFound's machines load" : "HuggingFound loads"} these files with Ollama or llama.cpp, and nothing else.${paid}${instead}</div>`;
+}
+function wireInstead(body) {
+  for (const btn of body.querySelectorAll(".open-instead")) btn.addEventListener("click", () => openModel(btn.dataset.id));
 }
 // The rent button's words: "anyway" when the model's page says it will not load.
 function rentLabel(offer, doubted) {

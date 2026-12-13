@@ -1,9 +1,10 @@
 import { otherRuntime } from "../card-says.js";
-import { SPLIT_RE, chooseFile } from "../hf.js";
+import { chooseFile, markTables } from "../hf.js";
 import { send } from "../http.js";
 import { chatServerMachine } from "../machine.js";
 import { PICKS } from "../picks.js";
 import { buildPlan, diskFor } from "../plans.js";
+import { otherBuild } from "../other-build.js";
 import { isAddon } from "../quality.js";
 import { tierFor } from "../rent.js";
 import { agentTaskKey, attachAgentTask, describeImageServer, detect, listRuns, noRunners, readTimings, stepKey } from "../runners.js";
@@ -34,6 +35,23 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
     }
     twins.set(model.id, found);
     return found;
+  }
+
+  // For a model whose page says its files will not load: the same
+  // publisher's build that should, when there is one. Looked up once and
+  // kept with the details; a lookup that failed is tried again next time.
+  async function loadsInstead(model, token, ctx) {
+    if (model.other === undefined) {
+      try {
+        const found = await otherBuild(hub(), model, { token });
+        if (found && !details.has(found.id)) details.set(found.id, found);
+        model.other = found?.id ?? null;
+      } catch {
+        return {};
+      }
+    }
+    const other = model.other ? details.get(model.other) : null;
+    return other && visible(other, ctx) ? { instead: { id: other.id, name: other.name } } : {};
   }
 
   // The disk a machine rented for this model should have: what the plan
@@ -84,11 +102,7 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       // Among the files of a model in numbered parts there may be a lookup
       // table, which changes what counts as a whole set and what the card
       // has to hold: the big files are asked once what they are.
-      if (kind === "ollama" && !model.gatedBlocked && model.tables === undefined) {
-        const files = model.files ?? [];
-        model.tables = files.some((f) => SPLIT_RE.test(f.name)) ? await hub().tables(id, files, { token: own }).catch(() => []) : [];
-        for (const f of files) if (model.tables.includes(f.name)) f.table = true;
-      }
+      if (kind === "ollama" && !model.gatedBlocked) await markTables(hub(), model, own);
       const splitChat = kind === "ollama" && !model.gatedBlocked && Boolean(((pick?.file && (model.files ?? []).find((f) => f.name === pick.file)) || chooseFile(model.files ?? [], "ollama"))?.split);
       const gpuOnly = kind === "diffusers" || splitChat || (isAddon(model.name) && (kind === "sd" || kind === "diffusers"));
       const where = gpuOnly ? "rented" : ["ollama", "sd"].includes(kind) ? (url.searchParams.get("where") || (remote ? "rented" : "local")) : "local";
@@ -112,7 +126,7 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       // once and kept with the model's details.
       if (kind === "ollama" && !model.gatedBlocked && plan.file) {
         if (model.cardSays === undefined) model.cardSays = otherRuntime(await hub().card(id).catch(() => ""));
-        if (model.cardSays) plan.caution = { says: model.cardSays };
+        if (model.cardSays) plan.caution = { says: model.cardSays, ...(await loadsInstead(model, own, ctx)) };
       }
       // What the page needs to offer the other place: the size of GPU this
       // file wants, and whether a machine is rented already.

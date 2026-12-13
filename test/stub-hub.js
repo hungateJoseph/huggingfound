@@ -259,6 +259,8 @@ export function startStubHub({ extraModels = [] } = {}) {
       if (pipeline) items = items.filter((m) => m.pipeline_tag === pipeline);
       const filters = (url.searchParams.get("filter") ?? "").split(",").filter(Boolean);
       for (const f of filters) items = items.filter((m) => m.tags.includes(f));
+      const author = url.searchParams.get("author");
+      if (author) items = items.filter((m) => m.id.startsWith(`${author}/`));
       const search = (url.searchParams.get("search") ?? "").toLowerCase();
       if (search) items = items.filter((m) => search.split(/\s+/).every((t) => m.id.toLowerCase().includes(t)));
       return json(res, 200, items.slice(0, Number(url.searchParams.get("limit") || 100)));
@@ -286,7 +288,7 @@ export function startStubHub({ extraModels = [] } = {}) {
       const m = [...all, ...ADAPTERS].find((x) => x.id === detail[1]);
       if (!m) return json(res, 404, { error: "not found" });
       if (m.gated && !req.headers.authorization) return json(res, 401, { error: "gated" });
-      return json(res, 200, { ...m, siblings: FILES[m.id] ?? [], cardData: {} });
+      return json(res, 200, { ...m, siblings: FILES[m.id] ?? [], cardData: m.cardData ?? {} });
     }
     const dl = /^\/([^/]+\/[^/]+)\/resolve\/main\/(.+)$/.exec(url.pathname);
     if (dl) {

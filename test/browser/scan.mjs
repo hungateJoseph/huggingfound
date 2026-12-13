@@ -3088,6 +3088,19 @@ await step("hosted: with a key of their own and credit both, the offer says cred
     await p.waitForSelector(".rent-offer #ask-rent");
     assert.equal(await p.locator("#ask-rent").evaluate((b) => "anyway" in b.dataset), true);
     assert.equal(await p.evaluate(() => rentLabel({ pricePerHour: 5.2 }, true)), "Rent it anyway, $5.20 an hour");
+    // The same publisher's build whose page carries no warning is offered in the notice, and opens from it.
+    const apart = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-Apart-GGUF", cardData: { base_model: "deepseek-ai/DeepSeek-V4-Flash-0731" } };
+    const whole = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-GGUF" };
+    for (const m of [apart, whole]) FILES[m.id] = FILES[SPLIT_MODEL.id];
+    CARDS[apart.id] = CARDS[elsewhere.id];
+    laterModels.push(apart, whole);
+    await p.evaluate((id) => openModel(id), apart.id);
+    await p.waitForSelector(".caution .open-instead");
+    assert.match(await p.locator(".caution").innerText(), /paid for all the same\. The same publisher's DeepSeek-V4-Flash-0731-GGUF carries no such warning\. Open that one instead$/);
+    await p.click(".caution .open-instead");
+    await p.waitForFunction(() => document.querySelector("#modal-title")?.textContent === "DeepSeek-V4-Flash-0731-GGUF");
+    await p.waitForSelector(".rent-offer #ask-rent");
+    assert.equal(await p.locator(".caution").count(), 0);
     // One whose page says no such thing has no such notice, and the button reads as before.
     await p.evaluate(() => openModel("bartowski/Mistral-Small-24B-Instruct-2501-GGUF"));
     await p.waitForSelector(".where");
