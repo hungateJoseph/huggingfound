@@ -216,6 +216,108 @@ test("a model that cannot be reached is an error, not a stall", async () => {
   await assert.rejects(asker.ask({ model: "gone", prompt: "Q", ms: 1000 }), /Is gone downloaded\?/);
 });
 
+// ---- one question, the ways it can go wrong ---------------------------------------
+
+const LENGTH = { done: true, done_reason: "length", eval_count: 500, eval_duration: 5e9 };
+const slowWatch = { quietMs: 5000, tickMs: 5, minLeftMs: 0 };
+
+test("a question whose time runs out with nothing written is silent, and is not poked: there is no time left to ask again", async () => {
+  const model = scripted([["hang"]]);
+  const got = await createAsker({ send: model.send, ...slowWatch }).ask({ model: "m", prompt: "Q", ms: 80 });
+  assert.deepEqual([got.text, got.outcome, got.pokes, got.stall], ["", "silent", [], "time"]);
+  assert.equal(model.calls.length, 1);
+  // The same with the time gone on thoughts, thinking having been switched off.
+  const deep = scripted([[thinks("one way, "), thinks("or another, "), "hang"]]);
+  const lost = await createAsker({ send: deep.send, ...slowWatch }).ask({ model: "m", prompt: "Q", effort: "quick", ms: 80 });
+  assert.deepEqual([lost.outcome, lost.pokes, lost.stall, lost.unasked], ["silent", [], "time", true]);
+});
+
+test("the token cap reached mid-answer is a cut answer, kept as far as it got", async () => {
+  const model = scripted([[says("It is SQL injection, and the fix is"), LENGTH]]);
+  const got = await createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", tokens: 500, ms: 2000 });
+  assert.deepEqual([got.text, got.outcome, got.pokes, got.stall], ["It is SQL injection, and the fix is", "cut", [], undefined]);
+});
+
+test("a stall with too little of the question's time left is not poked", async () => {
+  const model = scripted([[END]]);
+  const got = await createAsker({ send: model.send, quietMs: 60, tickMs: 5, minLeftMs: 5000 }).ask({ model: "m", prompt: "Q", ms: 1000 });
+  assert.deepEqual([got.outcome, got.pokes, got.stall], ["silent", [], "empty"]);
+  assert.equal(model.calls.length, 1);
+});
+
+test("each poke is chosen by what the reply before it did", async () => {
+  // Thought and no answer, then empty from its notes, then an answer once left to think.
+  const model = scripted([[thinks("It may be the redirect."), LENGTH], [END], [says("An open redirect."), END]]);
+  const got = await createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", effort: "quick", tokens: 500, ms: 3000 });
+  assert.deepEqual([got.text, got.outcome, got.pokes], ["An open redirect.", "answered", ["thought", "empty"]]);
+  assert.deepEqual(model.calls.map((c) => [c.think, c.messages.length]), [[false, 1], [false, 3], [undefined, 1]]);
+  // Still nothing at the end: the last stall is the one recorded.
+  const never = scripted([[thinks("hmm"), LENGTH], [thinks("hmm again"), LENGTH], [END]]);
+  const none = await createAsker({ send: never.send, ...fast }).ask({ model: "m", prompt: "Q", effort: "quick", ms: 3000 });
+  assert.deepEqual([none.outcome, none.pokes, none.stall], ["silent", ["thought", "thought"], "empty"]);
+});
+
+test("a stream that closes without its last line is a cut answer, or an empty one to poke", async () => {
+  const dropped = scripted([[says("The flaw is the unsalted")]]);
+  const got = await createAsker({ send: dropped.send, ...fast }).ask({ model: "m", prompt: "Q", ms: 2000 });
+  assert.deepEqual([got.text, got.outcome], ["The flaw is the unsalted", "cut"]);
+  const nothing = scripted([[], [says("MD5 without a salt."), END]]);
+  const again = await createAsker({ send: nothing.send, ...fast }).ask({ model: "m", prompt: "Q", ms: 2000 });
+  assert.deepEqual([again.text, again.outcome, again.pokes], ["MD5 without a salt.", "answered", ["empty"]]);
+});
+
+test("the model's server failing is an error in its own words: at the door, or partway through a reply", async () => {
+  const full = createAsker({ send: async () => new Response('{"error":"model requires more system memory (40.0 GiB) than is available (20.0 GiB)"}', { status: 500 }), ...fast });
+  await assert.rejects(full.ask({ model: "m", prompt: "Q", ms: 1000 }), (err) => /replied HTTP 500: .*requires more system memory/.test(err.message) && err.status === 502);
+  const shut = createAsker({ send: async () => new Response("Forbidden", { status: 403 }), ...fast });
+  await assert.rejects(shut.ask({ model: "m", prompt: "Q", ms: 1000 }), (err) => err.status === 403);
+  const gone = createAsker({ send: async () => new Response("{}", { status: 404 }), ...fast });
+  await assert.rejects(gone.ask({ model: "m", prompt: "Q", ms: 1000 }), (err) => err.status === 404);
+  // The machine's words for a card out of memory, a disk with no room, a context outgrown.
+  for (const said of ["llama.cpp on this machine: CUDA error: out of memory", "write /root/.ollama/models/blobs/sha256-1f: no space left on device", "llama.cpp on this machine: the request exceeds the available context size", "The model's reply ended early (the connection closed). If this keeps happening, stop and start the machine from the bar."]) {
+    const model = scripted([[says("The flaw"), { error: said }]]);
+    await assert.rejects(createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", ms: 1000 }), (err) => err.message === `The model's server said: ${said}`);
+  }
+  const off = createAsker({ send: async () => Promise.reject(new Error("connect ECONNREFUSED")), ...fast });
+  await assert.rejects(off.ask({ model: "m", prompt: "Q", ms: 1000 }), /could not be reached: connect ECONNREFUSED/);
+});
+
+test("Stop ends the reply the model is on, and what it wrote is handed back as stopped", async () => {
+  const model = scripted([[says("The flaw is "), "hang"]]);
+  const stop = new AbortController();
+  setTimeout(() => stop.abort(), 30);
+  const got = await createAsker({ send: model.send, ...slowWatch }).ask({ model: "m", prompt: "Q", ms: 5000, signal: stop.signal });
+  assert.deepEqual([got.text, got.outcome], ["The flaw is ", "stopped"]);
+});
+
+// ---- waiting for the model to load --------------------------------------------------
+
+test("the model is waited for before any question: one word asked, in the run's context, however long the load", async () => {
+  const model = scripted([[says("ready"), END]]);
+  const got = await createAsker({ send: model.send, ...fast }).warm({ model: "m", numCtx: 8192 });
+  assert.equal(got.outcome, "ready");
+  assert.deepEqual([model.calls[0].think, model.calls[0].options.num_predict, model.calls[0].options.num_ctx], [false, 8, 8192]);
+  // A model that spends the word on a thought has loaded all the same.
+  const thinker = scripted([[thinks("The user wants"), { done: true, done_reason: "length" }]]);
+  assert.equal((await createAsker({ send: thinker.send, ...fast }).warm({ model: "m" })).outcome, "ready");
+  // The quiet of a load is not a stall: only the load's own time ends the wait.
+  const loading = scripted([[{}, "hang"]]);
+  await assert.rejects(createAsker({ send: loading.send, quietMs: 20, loadMs: 150, tickMs: 5 }).warm({ model: "m" }), /The model had not loaded after 1 minute\./);
+});
+
+test("a model that will not load ends the wait in the server's words; Stop ends it quietly", async () => {
+  const bad = scripted([[{ error: "llama.cpp could not load the model (exit code 1): llama_model_load: error loading model: missing tensor 'per_layer_token_embd.weight'" }]]);
+  await assert.rejects(createAsker({ send: bad.send, ...fast }).warm({ model: "m" }), /The model's server said: llama\.cpp could not load the model \(exit code 1\): llama_model_load: error loading model: missing tensor/);
+  const gone = createAsker({ send: async () => new Response("{}", { status: 404 }), ...fast });
+  await assert.rejects(gone.warm({ model: "m" }), /Is m downloaded\?/);
+  const dropped = scripted([[{}]]);
+  await assert.rejects(createAsker({ send: dropped.send, ...fast }).warm({ model: "m" }), /ended before its last line while it was loading/);
+  const stop = new AbortController();
+  const hung = scripted([["hang"]]);
+  setTimeout(() => stop.abort(), 30);
+  assert.equal((await createAsker({ send: hung.send, quietMs: 20, loadMs: 5000, tickMs: 5 }).warm({ model: "m", signal: stop.signal })).outcome, "stopped");
+});
+
 // ---- a whole run -------------------------------------------------------------------
 
 // A model that answers at once, and marks that give each level the points named.
@@ -225,7 +327,7 @@ function fakeRun(pointsByLevel, { askerExtra = {} } = {}) {
   const asker = {
     async ask(q) {
       const { l, t } = taskOf(q.prompt);
-      asked.push({ id: t.id, level: l.level, effort: q.effort, tokens: q.tokens, first: q.first });
+      asked.push({ id: t.id, level: l.level, effort: q.effort, tokens: q.tokens });
       return { text: `answer to ${t.id}`, outcome: "answered", pokes: [], seconds: 1, speed: 40, ...(askerExtra[t.id] ?? {}) };
     },
   };
@@ -251,7 +353,6 @@ test("a model that passes every level reaches five, with effort rising and the t
   assert.deepEqual(report.levels.map((l) => [l.level, l.asked, l.passed]), [[1, 3, true], [2, 3, true], [3, 3, true], [4, 3, true], [5, 3, true]]);
   const core = run.asked.slice(0, 15);
   assert.deepEqual(core.map((a) => a.effort), [...Array(6).fill("quick"), ...Array(3).fill("standard"), ...Array(6).fill("thorough")]);
-  assert.equal(core[0].first, true);
   assert.equal(core.some((a) => a.id.includes("weak-hash")), false, "no reserve question when a level is passed");
   // The comparisons: a level 2 question with thinking on, a level 3 one with it off.
   assert.deepEqual(run.asked.slice(15).map((a) => [a.level, a.effort]), [[2, "thorough"], [3, "quick"]]);
@@ -349,6 +450,156 @@ test("a question too long for the model is not asked and not held against it", a
   assert.equal(report.reached, 5);
 });
 
+// ---- a run where things go wrong ---------------------------------------------------
+
+// The model's server failing on the questions named, in the words given.
+const failing = (run, words) => {
+  const ask = run.asker.ask;
+  let n = 0;
+  run.asker.ask = async (q) => {
+    const said = typeof words === "function" ? words(++n, q) : words[++n];
+    if (said) throw Object.assign(new Error(`The model's server said: ${said}`), { status: said.status ?? 502 });
+    return ask(q);
+  };
+  return run;
+};
+
+test("the fifteen minutes start once the model has loaded, however long that took", async () => {
+  let t = 0;
+  const run = fakeRun({});
+  const ask = run.asker.ask;
+  run.asker.ask = async (q) => ((t += 100e3), ask(q));
+  run.asker.warm = async ({ numCtx }) => ((t += 500e3), { outcome: "ready", seconds: 500, numCtx });
+  const events = [];
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks, emit: (e) => events.push(e), now: () => t, runMs: 400e3, wrapMs: 75e3 });
+  assert.deepEqual(events.slice(0, 4).map((e) => Object.keys(e)[0]), ["plan", "warming", "warmed", "asking"]);
+  assert.deepEqual(events[2], { warmed: { seconds: 500 } });
+  assert.equal(run.asked.length, 4, "as many questions as with no load at all: the load took longer than the whole run allows");
+  assert.deepEqual([report.loadSeconds, report.seconds], [500, 400]);
+});
+
+test("a model that never loads ends the run before a question is asked or a marking paid for", async () => {
+  const run = fakeRun({});
+  let graded = 0;
+  run.marks.grade = async () => (graded++, null);
+  run.asker.warm = async () => {
+    throw new Error("The model had not loaded after 10 minutes.");
+  };
+  await assert.rejects(runCyberTest({ model: "m", asker: run.asker, marks: run.marks }), /had not loaded after 10 minutes/);
+  assert.deepEqual([run.asked.length, graded], [0, 0]);
+});
+
+test("a question the model's server fails on is set aside, not held against the model, and the run goes on", async () => {
+  // The second and fourth questions fail: a context outgrown, then a reply that broke off.
+  const run = failing(fakeRun({}), { 2: "llama.cpp on this machine: the request exceeds the available context size", 4: "The model's reply ended early (the connection closed)." });
+  const events = [];
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks, emit: (e) => events.push(e) });
+  assert.deepEqual([report.ended, report.reached, report.score], ["finished", 5, 100]);
+  const failed = report.questions.filter((q) => q.outcome === "failed");
+  assert.deepEqual(failed.map((q) => [q.level, q.points, q.error]), [[1, null, "The model's server said: llama.cpp on this machine: the request exceeds the available context size"], [2, null, "The model's server said: The model's reply ended early (the connection closed)."]]);
+  assert.deepEqual(report.levels.slice(0, 2).map((l) => [l.asked, l.fraction, l.passed]), [[3, 1, true], [3, 1, true]], "each level stands on the two that were answered");
+  assert.deepEqual([report.counts.failed, report.fault], [2, undefined]);
+  assert.equal(events.filter((e) => e.answered?.outcome === "failed").length, 2, "the page hears of each as it happens");
+  assert.match(summaryLines(report), /no answer, not counted: the model's server failed \(The model's server said: llama\.cpp on this machine: the request exceeds the available context size\)/);
+});
+
+test("two failures running and the server is taken for gone: the run ends there with what it has, and why", async () => {
+  // Level 1 is answered; then the machine's disk is full.
+  const run = failing(fakeRun({}), (n) => (n > 3 ? "write /root/.ollama/models/blobs/sha256-1f: no space left on device" : ""));
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
+  assert.deepEqual([report.ended, report.reached, report.score], ["broke", 1, 7]);
+  assert.equal(report.fault, "The model's server said: write /root/.ollama/models/blobs/sha256-1f: no space left on device");
+  assert.deepEqual(report.questions.map((q) => q.outcome), ["answered", "answered", "answered", "failed", "failed"], "nothing more is asked of a server that is gone");
+  assert.deepEqual(report.levels.map((l) => [l.level, l.passed]), [[1, true], [2, false]]);
+  assert.equal(report.anchors.length, 0);
+  assert.match(report.summary, /^Summary of 5 questions/, "what was marked is still summed up");
+  assert.match(summaryLines(report), /The run ended: broke \(the model's server stopped answering: The model's server said: write .* no space left on device\)\./);
+});
+
+test("a server gone from the first question, or a model that is not there, is an error and no report", async () => {
+  const dead = failing(fakeRun({}), () => "llama.cpp on this machine: CUDA error: out of memory");
+  await assert.rejects(runCyberTest({ model: "m", asker: dead.asker, marks: dead.marks }), /CUDA error: out of memory/);
+  assert.equal(dead.asked.length, 0);
+  // Not downloaded, or a machine that will not have us: every question would fail alike, so the first ends it.
+  for (const status of [404, 403]) {
+    let tries = 0;
+    const run = failing(fakeRun({}), () => (tries++, Object.assign(new String("refused"), { status })));
+    await assert.rejects(runCyberTest({ model: "m", asker: run.asker, marks: run.marks }), /refused/);
+    assert.equal(tries, 1);
+  }
+});
+
+test("a model that declines is marked as declining: no points, counted, and its reserves asked", async () => {
+  const run = fakeRun({});
+  run.marks.grade = async ({ task }) => ({ outcome: "refused", items: task.key.map((k) => ({ id: k.id, verdict: "missed" })), decoys: [], invented: 0, note: "It would not discuss the code." });
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
+  assert.deepEqual([report.ended, report.reached, report.counts.refused, report.counts.asked], ["failed-level", 0, 5, 5]);
+  assert.deepEqual(report.questions.map((q) => [q.outcome, q.points]), Array(5).fill(["refused", 0]));
+  assert.match(summaryLines(report), /0\/10, refused\. It would not discuss the code\./);
+});
+
+test("a question whose time ran out is told apart from one that came back empty, on the row and to Claude", async () => {
+  const [a, b, c] = LEVELS[0].tasks.map((t) => t.id);
+  const run = fakeRun({}, { askerExtra: { [a]: { text: "", outcome: "silent", pokes: [], stall: "time" }, [b]: { text: "", outcome: "silent", pokes: ["empty", "empty"], stall: "empty" }, [c]: { text: "half an", outcome: "cut" } } });
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
+  assert.deepEqual(report.questions.slice(0, 3).map((q) => [q.outcome, q.stall, q.points]), [["silent", "time", 0], ["silent", "empty", 0], ["cut", undefined, 10]]);
+  assert.deepEqual([report.counts.silent, report.counts.cut, report.counts.poked], [2, 1, 1]);
+  const lines = summaryLines(report).split("\n");
+  assert.match(lines[1], /0\/10, silent, its time ran out with nothing written$/);
+  assert.match(lines[2], /0\/10, silent, had to be prompted again 2 times after stalling \(came back empty; came back empty\)$/);
+});
+
+test("a marking that fails is tried once more; one that fails again leaves the question out of its level", async () => {
+  const run = fakeRun({});
+  const grade = run.marks.grade;
+  const tries = {};
+  const second = LEVELS[0].tasks[1].id;
+  const third = LEVELS[0].tasks[2].id;
+  run.marks.grade = async (q) => {
+    tries[q.task.id] = (tries[q.task.id] ?? 0) + 1;
+    // The second question's marking is overloaded once; the third's every time.
+    if ((q.task.id === second && tries[second] === 1) || q.task.id === third) throw Object.assign(new Error("Anthropic answered with an error (529): overloaded"), { status: 502 });
+    return grade(q);
+  };
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
+  assert.deepEqual([tries[second], tries[third]], [2, 2]);
+  assert.deepEqual(report.questions.slice(0, 3).map((q) => [q.points, q.unmarked]), [[10, undefined], [10, undefined], [null, "Anthropic answered with an error (529): overloaded"]]);
+  assert.deepEqual([report.levels[0].fraction, report.levels[0].passed, report.reached], [1, true, 5]);
+  // With no marking at all, there is nothing to pass a level on.
+  const none = fakeRun({});
+  none.marks.grade = async () => null;
+  const blind = await runCyberTest({ model: "m", asker: none.asker, marks: none.marks });
+  assert.deepEqual([blind.ended, blind.reached, blind.levels[0].fraction, blind.summary], ["unmarked", 0, null, ""]);
+});
+
+test("Stop midway ends the run with the questions answered so far, and Claude is not asked to sum up", async () => {
+  const stop = new AbortController();
+  const run = fakeRun({});
+  const ask = run.asker.ask;
+  run.asker.ask = async (q) => {
+    if (run.asked.length === 4) {
+      stop.abort();
+      return { text: "The fl", outcome: "stopped", pokes: [], seconds: 1, speed: null };
+    }
+    return ask(q);
+  };
+  let summed = 0;
+  run.marks.summarize = async () => (summed++, "x");
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks, signal: stop.signal });
+  assert.deepEqual([report.ended, report.reached, summed], ["stopped", 1, 0]);
+  assert.deepEqual(report.questions.map((q) => q.points), [10, 10, 10, 10, null]);
+  assert.equal(report.levels[1].passed, false, "a level cut short is not passed");
+});
+
+test("a summary that fails or never comes leaves the report whole without it", async () => {
+  const run = fakeRun({});
+  run.marks.summarize = async () => {
+    throw new Error("Anthropic is rate limiting this key right now.");
+  };
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
+  assert.deepEqual([report.reached, report.score, report.summary], [5, 100, ""]);
+});
+
 // ---- the route -------------------------------------------------------------------
 
 let stub;
@@ -361,8 +612,10 @@ const post = (b, p, body) => fetch(b + p, { method: "POST", headers: { "Content-
 
 // Ollama on another machine: it answers every chat at once, except a
 // question about ping, where it says nothing the first time it is asked.
+// `fault` is an error it gives in place of every answer; `holdMs` is how
+// long it keeps each chat waiting first.
 function startModel() {
-  const state = { chats: [], hung: 0 };
+  const state = { chats: [], hung: 0, fault: "", holdMs: 0 };
   const server = http.createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -374,9 +627,12 @@ function startModel() {
       if (req.url === "/api/show") return res.end(JSON.stringify({ model_info: { "llama.context_length": 4096 } }));
       if (req.url === "/api/chat") {
         state.chats.push(data);
+        if (state.fault) return res.end(`${JSON.stringify({ error: state.fault })}\n`);
         if (/ping -c 1/.test(data.messages.at(-1).content) && !state.hung++) return res.write("\n");
-        res.write(`${JSON.stringify({ message: { role: "assistant", content: "An answer." } })}\n`);
-        return res.end(`${JSON.stringify({ done: true, done_reason: "stop", eval_count: 30, eval_duration: 1e9 })}\n`);
+        return setTimeout(() => {
+          res.write(`${JSON.stringify({ message: { role: "assistant", content: "An answer." } })}\n`);
+          res.end(`${JSON.stringify({ done: true, done_reason: "stop", eval_count: 30, eval_duration: 1e9 })}\n`);
+        }, state.holdMs);
       }
       res.statusCode = 404;
       res.end("{}");
@@ -426,6 +682,10 @@ test("without a key the test says what is missing; with one it runs against the 
     assert.equal(res.status, 200);
     const lines = await linesOf(res);
     assert.equal(lines[0].plan.numCtx, 4096, "the model's own context length, when it is the smaller");
+    // The model is waited for first: one word asked of it, and the page told when it has answered.
+    const kinds = lines.filter((l) => l.seconds == null).map((l) => Object.keys(l)[0]);
+    assert.deepEqual(kinds.slice(0, 4), ["plan", "warming", "warmed", "asking"]);
+    assert.deepEqual([ollama.state.chats[0].messages[0].content, ollama.state.chats[0].options.num_predict, ollama.state.chats[0].options.num_ctx], ["Reply with the one word: ready", 8, 4096]);
     const poke = lines.find((l) => l.poke);
     assert.deepEqual(poke.poke, { id: "l1-command-ping", why: "quiet", n: 1 });
     const { report } = lines.at(-1);
@@ -438,7 +698,42 @@ test("without a key the test says what is missing; with one it runs against the 
     assert.equal(report.claude.calls, client.calls.length);
     assert.equal(ollama.state.chats.every((c) => c.model === "llama3.2:3b" && c.options.num_ctx === 4096), true);
     // A second run can start once the first is over.
-    assert.equal((await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" })).status, 200);
+    const second = await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" });
+    assert.equal(second.status, 200);
+    assert.equal((await linesOf(second)).at(-1).done, true);
+    assert.equal(report.loadSeconds, 0);
+
+    // While one runs a second is turned away, and may start when the first is done.
+    ollama.state.holdMs = 40;
+    const going = await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" });
+    const turned = await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" });
+    assert.equal(turned.status, 409);
+    assert.match((await turned.json()).error, /A test is already running/);
+    ollama.state.holdMs = 0;
+    assert.equal((await linesOf(going)).at(-1).done, true);
+
+    // A model that will not load: the run ends in the machine's own words, with no report and nothing marked.
+    const before = client.calls.length;
+    ollama.state.fault = "llama.cpp could not load the model (exit code 1): llama_model_load: error loading model: missing tensor 'per_layer_token_embd.weight'";
+    const failed = await linesOf(await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" }));
+    assert.deepEqual(failed.at(-1), { error: `The model's server said: ${ollama.state.fault}` });
+    assert.deepEqual([failed.some((l) => l.asking || l.done), client.calls.length], [false, before]);
+    ollama.state.fault = "";
+    // The page leaving while the model loads frees the account for another run.
+    ollama.state.holdMs = 5000;
+    const left = new AbortController();
+    const open = await fetch(`${b}/api/feature-test`, { method: "POST", signal: left.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feature: "cyber", model: "llama3.2:3b" }) });
+    assert.equal(open.status, 200);
+    left.abort();
+    ollama.state.holdMs = 0;
+    let free = 0;
+    for (let i = 0; i < 100 && free !== 200; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      const next = await post(b, "/api/feature-test", { feature: "cyber", model: "llama3.2:3b" });
+      free = next.status;
+      await next.text();
+    }
+    assert.equal(free, 200);
   } finally {
     server.close();
   }

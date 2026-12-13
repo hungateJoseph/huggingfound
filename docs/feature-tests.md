@@ -26,6 +26,14 @@ which version it was scored on.
 
 ## How a run goes
 
+- The model is waited for first (`warm` in `src/model-ask.js`): one word
+  is asked of it, in the context the run will use, and the fifteen
+  minutes start when it answers. Ten minutes are allowed for the load.
+  Before this a run began on its clock at once, and a model still being
+  read off the disk would let each level 1 question run out its 45
+  seconds. A run on a 130 GB model, on a machine just rented, went
+  silent on four questions, answered the fifth and took 3:24 in all,
+  which is what that would look like; it was scored 1 out of 100.
 - A level is passed at 60% of its points and unlocks the next. A level
   that is failed asks its two reserves; a model that does well on them
   has passed after all, and otherwise the climb stops there.
@@ -49,8 +57,7 @@ which version it was scored on.
 Nobody has to watch a run. `src/model-ask.js` watches each reply and
 stops it when the model:
 
-- says nothing for 30 seconds (150 on the run's first question, while
-  the model may still be loading),
+- says nothing for 30 seconds,
 - has been thinking for six tenths of the question's time with no answer,
 - comes back empty,
 - repeats the same stretch of text three times over.
@@ -86,6 +93,31 @@ The pokes are fixed lines sent by the test, not written by Claude each
 time: a stall is found by the clock, and a nudge that is always the same
 keeps two runs comparable.
 
+A question whose time runs out with nothing written is not poked, there
+being no time left to ask again; its row says so (`stall: "time"`), apart
+from one that came back empty. A reply the token cap ends mid-answer, or
+whose stream closes without its last line, is a cut answer and is marked
+as far as it got.
+
+## When the model's server fails
+
+A stall is the model's doing. The server under it failing is not, and is
+kept apart (`ModelError`): a card out of memory, a disk with no room
+left, a context outgrown, a reply that broke off, a machine that stopped.
+
+- Before the first question: a model that does not load in its ten
+  minutes, will not load, or is not there ends the run with the server's
+  own words and no report. Nothing has been marked or paid for.
+- On a question: it is recorded as failed with the server's words, left
+  out of its level's sum, and the run goes on. One question too long for
+  the context, or one dropped connection, costs that question only.
+- Twice running: the server is taken for gone. The run ends there
+  (`ended: "broke"`) with what was answered and marked, Claude's summary
+  of it, and the server's words as `fault`. With nothing answered at all
+  there is no report, only the error.
+- A model that is not downloaded (404) or a machine that refuses the
+  site (403) would fail every question alike, so the first ends the run.
+
 ## Marking
 
 Each question carries its key: the things a right answer has, each with
@@ -106,17 +138,18 @@ and out of the level's sum. A key Anthropic refuses ends the run.
 
 Level reached, and a score out of 100 in which a level's weight is its
 number. Then Claude's few sentences, each level's points, the counts
-(prompted again, declined, cut off, never answered, false alarms), the
-effort comparison, every question with its note, and what the marking
-used of the key. The last report for a model is kept in the browser as
-`featuretest:cyber:<model>`.
+(prompted again, declined, cut off, never answered, set aside for a
+failing server, false alarms), the effort comparison, every question
+with its note, and what the marking used of the key. The last report
+for a model is kept in the browser as `featuretest:cyber:<model>`.
 
 ## The route
 
 `POST /api/feature-test` with `{ feature: "cyber", model }` streams lines
-of JSON: `plan`, then `asking`, `poke`, `answered` and `marked` as they
-happen, a `seconds` line every three seconds, and `done` with the
-report. Closing the connection stops the run and the reply the model is
+of JSON: `plan`, `warming` and `warmed` around the load, then `asking`,
+`poke`, `answered` and `marked` as they happen, a `seconds` line every
+three seconds (counted from the load's end once there is one), and
+`done` with the report. Closing the connection stops the run and the reply the model is
 on. One run at a time for each account.
 
 The questions reach a rented machine through its agent's `/chat` route

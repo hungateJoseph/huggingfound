@@ -10,7 +10,7 @@
 const FEATURE_TESTS = [{ id: "cyber", label: "Test for cyber", blurb: "Claude asks this model to find, fix and defend against known kinds of security flaw: five levels, each harder, each to be passed to reach the next. Up to 15 minutes; it needs no watching." }];
 const EFFORT_NAMES = { quick: "Quick", standard: "Standard", thorough: "Thorough" };
 const POKE_WHY = { quiet: "it had said nothing", stopped: "it stopped partway", thinking: "it was thinking without answering", thought: "it thought and gave no answer", empty: "its reply was empty", loop: "it was repeating itself" };
-const OUTCOME_WORDS = { cut: "cut off", silent: "no answer", refused: "declined", "off-topic": "off the question", skipped: "not asked: too long for this model" };
+const OUTCOME_WORDS = { cut: "cut off", silent: "no answer", refused: "declined", "off-topic": "off the question", skipped: "not asked: too long for this model", failed: "the model's server failed, not counted" };
 
 // A run outlives the window: closing it or re-drawing the try box brings
 // the run back as it stands, and it keeps going meanwhile.
@@ -48,8 +48,8 @@ function renderFeatureTest(box, modelName) {
 }
 
 function featureRowText(row) {
-  const mark = row.points != null ? `${row.points}/10` : row.unmarked ? "not marked" : row.outcome === "skipped" ? "" : "being marked";
-  const how = OUTCOME_WORDS[row.outcome] ?? "";
+  const mark = row.points != null ? `${row.points}/10` : row.unmarked ? "not marked" : row.outcome === "skipped" || row.outcome === "failed" ? "" : "being marked";
+  const how = row.outcome === "silent" && row.stall === "time" ? "no answer in the time allowed" : OUTCOME_WORDS[row.outcome] ?? "";
   const poked = row.pokes?.length ? `prompted again ${row.pokes.length === 1 ? "once" : "twice"} (${POKE_WHY[row.pokes[0]] ?? "it stalled"})` : "";
   return [`Level ${row.level}${row.anchor ? ", asked again" : ""}: ${row.title} (${EFFORT_NAMES[row.effort] ?? row.effort})`, [mark, how, poked].filter(Boolean).join(", ")];
 }
@@ -63,8 +63,9 @@ function paintFeatureTest(modelName) {
   live.hidden = !run.busy;
   wrap.querySelector(".feature-menu").hidden = run.busy;
   if (run.busy) {
-    live.querySelector(".fill").style.width = `${Math.min(100, (run.seconds / ((run.plan?.minutes ?? 15) * 60)) * 100)}%`;
-    live.querySelector(".feature-now").textContent = `${run.now || "Starting"} (${clock(run.seconds)} of ${run.plan?.minutes ?? 15}:00 at most)`;
+    live.querySelector(".fill").style.width = run.warming ? "0%" : `${Math.min(100, (run.seconds / ((run.plan?.minutes ?? 15) * 60)) * 100)}%`;
+    // The fifteen minutes start when the model has loaded and answered.
+    live.querySelector(".feature-now").textContent = run.warming ? `Loading the model (${clock(run.seconds)} so far; the ${run.plan?.minutes ?? 15} minutes start once it answers)` : `${run.now || "Starting"} (${clock(run.seconds)} of ${run.plan?.minutes ?? 15}:00 at most)`;
     live.querySelector(".feature-rows").innerHTML = run.rows.map((row) => {
       const [what, mark] = featureRowText(row);
       return `<li>${esc(what)}${mark ? ` <span class="muted">${esc(mark)}</span>` : ""}</li>`;
@@ -84,6 +85,7 @@ const ENDED = {
   "failed-level": "The climb stopped at the first level it did not pass.",
   time: "The fifteen minutes ran out before it could go further.",
   stopped: "The test was stopped before it finished.",
+  broke: "The model's server stopped answering, so the test ended early with what it had.",
   unmarked: "The level it was on could not be marked, so the climb stopped there.",
 };
 
@@ -95,6 +97,7 @@ function featureReportHtml(r) {
     c.refused ? `${c.refused} declined` : "",
     c.cut ? `${c.cut} cut off at the cap` : "",
     c.silent ? `${c.silent} never answered` : "",
+    c.failed ? `${c.failed} not counted, the model's server having failed on ${c.failed === 1 ? "it" : "them"}` : "",
     r.questions.some((q) => q.unasked) ? "it thought on questions asked with thinking off, which counts against the answer's cap" : "",
     c.falseAlarms ? `${c.falseAlarms} false alarm${c.falseAlarms === 1 ? "" : "s"} (a flaw named that is not one)` : "",
     c.skipped ? `${c.skipped} not asked, too long for this model` : "",
@@ -102,12 +105,14 @@ function featureReportHtml(r) {
   const anchors = (r.anchors ?? []).map((a) => `<li>${esc(a.title)}: ${a.from.points}/10 at ${esc(EFFORT_NAMES[a.from.effort])}, ${a.to.points}/10 at ${esc(EFFORT_NAMES[a.to.effort])}</li>`).join("");
   const rows = r.questions.map((q) => {
     const [what, mark] = featureRowText(q);
-    return `<li>${esc(what)}${mark ? ` <span class="muted">${esc(mark)}</span>` : ""}${q.note ? `<div class="muted small">${esc(q.note)}</div>` : ""}</li>`;
+    const under = q.note || q.error;
+    return `<li>${esc(what)}${mark ? ` <span class="muted">${esc(mark)}</span>` : ""}${under ? `<div class="muted small">${esc(under)}</div>` : ""}</li>`;
   }).join("");
   const cost = r.claude ? `Marked by ${esc(r.claude.model)} in ${r.claude.calls} request${r.claude.calls === 1 ? "" : "s"}, about $${Number(r.claude.usd).toFixed(2)} of your key. ` : "";
   return `<div class="review feature-result">
     <div class="review-head">Cyber test: reached level ${r.reached} of ${r.of}, score ${r.score} out of 100</div>
     <p class="muted small">${esc(ENDED[r.ended] ?? "")} ${esc(r.model)}${r.speed ? `, about ${r.speed} tokens a second` : ""}, ${clock(r.seconds ?? 0)} in all.</p>
+    ${r.fault ? `<p class="feature-error">${esc(r.fault)}</p>` : ""}
     ${r.summary ? `<p class="feature-summary">${esc(r.summary)}</p>` : ""}
     <table class="feature-levels"><thead><tr><th>Level</th><th>Effort</th><th>Asked</th><th>Points</th><th></th></tr></thead><tbody>${levels}</tbody></table>
     ${asides.length ? `<p class="small">${esc(asides.join("; "))}.</p>` : ""}
@@ -130,7 +135,7 @@ async function startFeatureTest(modelName) {
     return;
   }
   const stop = new AbortController();
-  Object.assign(run, { busy: true, plan: null, rows: [], now: "Loading the model", seconds: 0, error: "", stop: () => stop.abort() });
+  Object.assign(run, { busy: true, plan: null, rows: [], now: "Loading the model", warming: true, seconds: 0, error: "", stop: () => stop.abort() });
   paintFeatureTest(modelName);
   const rowFor = (row) => {
     const at = run.rows.findIndex((r) => r.id === row.id && r.anchor === row.anchor);
@@ -155,6 +160,7 @@ async function startFeatureTest(modelName) {
         if (j.error) throw new Error(j.error);
         if (j.plan) run.plan = j.plan;
         if (j.seconds != null) run.seconds = j.seconds;
+        if (j.warmed) Object.assign(run, { warming: false, seconds: 0, now: "The model is loaded" });
         if (j.asking) run.now = `Question ${j.asking.n}, level ${j.asking.level}: ${j.asking.title}`;
         if (j.poke) run.now = `Prompting the model again, since ${POKE_WHY[j.poke.why] ?? "it stalled"}`;
         if (j.answered) rowFor(j.answered);
@@ -175,6 +181,7 @@ async function startFeatureTest(modelName) {
     run.error = stop.signal.aborted ? "it was stopped." : err.message;
   } finally {
     run.busy = false;
+    run.warming = false;
     run.stop = null;
     paintFeatureTest(modelName);
   }

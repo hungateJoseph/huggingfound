@@ -69,10 +69,10 @@ export function repeating(text) {
 }
 
 // `send(body, signal)` opens the chat and resolves with the response.
-// `quietMs` is how long a reply may say nothing before it is poked; the
-// run's first question gets `loadMs`, since the model may still be loading.
+// `quietMs` is how long a reply may say nothing before it is poked, and
+// `loadMs` how long the model may take to load before the first question.
 // A poke needs `minLeftMs` of the question's time left to be worth making.
-export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150e3, tickMs = 500, maxPokes = 2, minLeftMs = 5000 } = {}) {
+export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 10 * 60e3, tickMs = 500, maxPokes = 2, minLeftMs = 5000 } = {}) {
   // One reply, watched. Resolves with what was written and why it ended:
   // `stopped` is "quiet", "thinking", "loop" or "time" when the watch
   // ended it, null when the model did.
@@ -85,6 +85,7 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
     let thinking = "";
     let stats = null;
     let doneReason = "";
+    let finished = false;
     const end = (why) => {
       if (stopped) return;
       stopped = why;
@@ -105,7 +106,7 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
       const res = await send(JSON.stringify({ model, messages, stream: true, ...(typeof think === "boolean" ? { think } : {}), options }), stop.signal);
       if (!res.ok) {
         const why = (await res.text().catch(() => "")).trim().slice(0, 300);
-        throw new ModelError(res.status === 404 ? `The model did not answer (HTTP 404). Is ${model} downloaded?` : `The model's server replied HTTP ${res.status}${why ? `: ${why}` : ""}.`, res.status === 403 ? 403 : 502);
+        throw new ModelError(res.status === 404 ? `The model did not answer (HTTP 404). Is ${model} downloaded?` : `The model's server replied HTTP ${res.status}${why ? `: ${why}` : ""}.`, [403, 404].includes(res.status) ? res.status : 502);
       }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -129,6 +130,7 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
           text += j.message?.content ?? "";
           thinking += j.message?.thinking ?? "";
           if (j.done) {
+            finished = true;
             doneReason = j.done_reason ?? "";
             if (j.eval_count && j.eval_duration) stats = { tokens: j.eval_count, seconds: j.eval_duration / 1e9 };
           }
@@ -141,15 +143,33 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
       clearInterval(watch);
       signal?.removeEventListener("abort", onAbort);
     }
-    return { text, thinking, stopped, doneReason, stats, seconds: (now() - began) / 1000 };
+    return { text, thinking, stopped, doneReason, finished, stats, seconds: (now() - began) / 1000 };
   }
 
   return {
-    // Resolves with { text, outcome, pokes, seconds, speed, unasked }.
+    // Waits for the model to be loaded and answering, before any question
+    // is timed: a model of a hundred gigabytes is read off the disk for
+    // minutes, and a question asked meanwhile would only run out its
+    // clock. One word is asked for, in the context the run will use, so
+    // the questions do not load it again. Resolves with how long it took;
+    // a model not up within `loadMs` is an error, as one that fails to
+    // load is.
+    async warm({ model, numCtx = 0, signal = null, ms = loadMs }) {
+      const began = now();
+      const last = await reply({ model, messages: [{ role: "user", content: "Reply with the one word: ready" }], think: false, tokens: 8, numCtx, deadline: began + ms, quiet: ms, signal });
+      const seconds = (now() - began) / 1000;
+      if (last.stopped === "user") return { outcome: "stopped", seconds };
+      if (!last.finished) throw new ModelError(last.stopped ? `The model had not loaded after ${Math.round(ms / 60e3) || 1} minute${Math.round(ms / 60e3) > 1 ? "s" : ""}. Chat with it once to see it load, then run the test again.` : "The model's reply ended before its last line while it was loading.");
+      return { outcome: "ready", seconds };
+    },
+
+    // Resolves with { text, outcome, pokes, seconds, speed, unasked, stall }.
     // `outcome` is "answered", "cut" (the token or time cap ended it
     // mid-answer), "silent" (nothing came, pokes and all) or "stopped"
-    // (the run was). `unasked` says the model thought with thinking off.
-    async ask({ model, prompt, effort = "standard", tokens = 1000, ms = 60e3, numCtx = 0, first = false, signal = null, onPoke = () => {} }) {
+    // (the run was). `unasked` says the model thought with thinking off;
+    // `stall` is how a silent one ended: "time" when its time ran out,
+    // else the reason for the last poke.
+    async ask({ model, prompt, effort = "standard", tokens = 1000, ms = 60e3, numCtx = 0, signal = null, onPoke = () => {} }) {
       const set = EFFORTS[effort] ?? EFFORTS.standard;
       const began = now();
       const deadline = began + ms;
@@ -159,7 +179,8 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
       let speed = null;
       let last = null;
       let unasked = false;
-      let turn = { messages: [...system, { role: "user", content: prompt }], think: set.think, tokens, quiet: first ? Math.max(quietMs, loadMs) : quietMs };
+      let why = null;
+      let turn = { messages: [...system, { role: "user", content: prompt }], think: set.think, tokens, quiet: quietMs };
       for (;;) {
         last = await reply({ model, numCtx, deadline, signal, ...turn });
         if (last.stats?.seconds > 0) speed = last.stats.tokens / last.stats.seconds;
@@ -169,7 +190,7 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
         if (thought && turn.think === false) unasked = true;
         // A reply the model ended itself, or the token cap did, with
         // thoughts and no answer is not an empty one.
-        const why = last.stopped === "loop" ? "loop" : last.stopped === "thinking" ? "thinking" : last.stopped === "quiet" ? (wrote ? "stopped" : "quiet") : !wrote && last.stopped !== "time" ? (thought ? "thought" : "empty") : null;
+        why = last.stopped === "loop" ? "loop" : last.stopped === "thinking" ? "thinking" : last.stopped === "quiet" ? (wrote ? "stopped" : "quiet") : !wrote && last.stopped !== "time" ? (thought ? "thought" : "empty") : null;
         // A reply stuck on one line is thrown away; one that stopped
         // partway is kept, and the model asked to finish it.
         if (why !== "loop") kept += last.text;
@@ -180,8 +201,10 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
         turn = { ...pokeTurn({ why, nudge, system, prompt, last, think: turn.think, tokens }), quiet: quietMs };
       }
       const text = kept.trim();
-      const cut = last.stopped === "time" || last.stopped === "loop" || last.doneReason === "length";
-      return { text, outcome: !text ? "silent" : cut ? "cut" : "answered", pokes, seconds: (now() - began) / 1000, speed, unasked };
+      // A stream that closed without its last line was cut off, not finished.
+      const cut = last.stopped === "time" || last.stopped === "loop" || last.doneReason === "length" || (!last.stopped && !last.finished);
+      const stall = text ? null : last.stopped === "time" ? "time" : why ?? "empty";
+      return { text, outcome: !text ? "silent" : cut ? "cut" : "answered", pokes, seconds: (now() - began) / 1000, speed, unasked, ...(stall ? { stall } : {}) };
     },
   };
 }

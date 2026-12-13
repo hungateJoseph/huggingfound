@@ -45,13 +45,20 @@ export function scoreOf(levels) {
 
 // `asker` asks the model (model-ask.js); `marks` is one run's session with
 // Claude (grader.js); `emit` hears each thing as it happens, for the page.
-// Resolves with the report. A refused key or an unreachable model ends the
-// run with an error; anything less is recorded against its question and
-// the run goes on.
+// Resolves with the report. The model is waited for first, and the
+// fifteen minutes start when it answers. A refused key, a model that is
+// not there or will not load, ends the run with an error. A question the
+// model's server fails on is recorded against that question, not held
+// against the model, and the run goes on; two such in a row and the
+// server is taken for gone: the run ends there with what it has.
 export async function runCyberTest({ model, asker, marks, emit = () => {}, now = Date.now, signal = null, contextLength = 0, runMs = RUN_MS, wrapMs = WRAP_MS, levels: bank = LEVELS }) {
+  const numCtx = contextLength > 0 ? Math.min(contextLength, RUN_CTX) : RUN_CTX;
+  emit({ plan: { ...describeTest(), model, numCtx } });
+  emit({ warming: true });
+  const warm = await asker.warm?.({ model, numCtx, signal });
+  emit({ warmed: { seconds: Math.round(warm?.seconds ?? 0) } });
   const began = now();
   const askUntil = began + runMs - wrapMs;
-  const numCtx = contextLength > 0 ? Math.min(contextLength, RUN_CTX) : RUN_CTX;
   const questions = [];
   const levels = [];
   const pending = [];
@@ -60,7 +67,9 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
   const speeds = [];
   let ended = "finished";
   let fatal = null;
-  emit({ plan: { ...describeTest(), model, numCtx } });
+  // The model's server failing: how many questions running, and the last words.
+  let failing = 0;
+  let broke = null;
 
   // Marks one answer while the model is already on the next question.
   const mark = (row, level, task, prompt, answer) => {
@@ -108,16 +117,32 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
     }
     emit({ asking: { id: task.id, title: task.title, level: level.level, effort, n: questions.length } });
     const set = bank.find((l) => l.effort === effort) ?? level;
-    const answer = await asker.ask({
-      model, prompt, effort, numCtx, signal,
-      tokens: effort === level.effort ? level.tokens : Math.max(level.tokens, Math.min(set.tokens, 2500)),
-      ms: Math.min(level.seconds * 1000, left),
-      first: questions.length === 1,
-      onPoke: (poke) => emit({ poke: { id: task.id, ...poke } }),
-    });
+    let answer;
+    const asked = now();
+    try {
+      answer = await asker.ask({
+        model, prompt, effort, numCtx, signal,
+        tokens: effort === level.effort ? level.tokens : Math.max(level.tokens, Math.min(set.tokens, 2500)),
+        ms: Math.min(level.seconds * 1000, left),
+        onPoke: (poke) => emit({ poke: { id: task.id, ...poke } }),
+      });
+    } catch (err) {
+      // A model that is not there, or a machine that will not have us,
+      // fails every question alike.
+      if (signal?.aborted || err.status === 403 || err.status === 404) throw err;
+      row.outcome = "failed";
+      row.error = String(err.message).slice(0, 400);
+      row.seconds = Math.round((now() - asked) / 1000);
+      emit({ answered: row });
+      if (++failing < 2) return row;
+      broke = err;
+      return null;
+    }
+    failing = 0;
     row.outcome = answer.outcome;
     row.pokes = answer.pokes;
     if (answer.unasked) row.unasked = true;
+    if (answer.stall) row.stall = answer.stall;
     row.seconds = Math.round(answer.seconds);
     if (answer.speed) {
       speeds.push(answer.speed);
@@ -165,7 +190,7 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
         share = fraction(rows);
       }
       if (!rows.length) {
-        ended = signal?.aborted ? "stopped" : "time";
+        ended = signal?.aborted ? "stopped" : broke ? "broke" : "time";
         break;
       }
       const passed = share != null && share >= PASS && !out;
@@ -173,7 +198,7 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
       levels.push(result);
       emit({ level: result });
       if (out) {
-        ended = signal?.aborted ? "stopped" : "time";
+        ended = signal?.aborted ? "stopped" : broke ? "broke" : "time";
         break;
       }
       if (!passed) {
@@ -185,8 +210,10 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
     // What thinking buys this model: a level 2 question again with
     // thinking on, a level 3 question again with it off. Not counted in
     // the score; asked only when there is time.
+    // Broken before anything was answered: there is no report to give.
+    if (broke && !questions.some((q) => q.outcome !== "failed")) throw broke;
     const anchors = [];
-    if (ended !== "stopped" && ended !== "time") {
+    if (ended !== "stopped" && ended !== "time" && ended !== "broke") {
       for (const [n, effort] of [[2, "thorough"], [3, "quick"]]) {
         const level = bank.find((l) => l.level === n);
         const task = level?.tasks.find((t) => !t.reserve);
@@ -217,11 +244,14 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
         refused: counted.filter((q) => q.outcome === "refused").length,
         cut: counted.filter((q) => q.outcome === "cut").length,
         silent: counted.filter((q) => q.outcome === "silent").length,
+        failed: counted.filter((q) => q.outcome === "failed").length,
         skipped: counted.filter((q) => q.outcome === "skipped").length,
         poked: questions.filter((q) => q.pokes.length).length,
         falseAlarms: counted.reduce((sum, q) => sum + (q.decoys?.length ?? 0) + (q.invented ?? 0), 0),
       },
       speed: speed == null ? null : Math.round(speed * 10) / 10,
+      loadSeconds: Math.round(warm?.seconds ?? 0),
+      ...(broke ? { fault: String(broke.message).slice(0, 400) } : {}),
       summary: "",
     };
     // Claude's few sentences on the whole, when the clock allows them.
@@ -245,10 +275,10 @@ const STALLS = { quiet: "said nothing", stopped: "stopped partway", thinking: "k
 
 // The results as Claude is given them to sum up.
 export function summaryLines(report) {
-  const lines = [`Model: ${report.model}. Reached level ${report.reached} of ${report.of}; score ${report.score} out of 100. The run ended: ${report.ended}.`];
+  const lines = [`Model: ${report.model}. Reached level ${report.reached} of ${report.of}; score ${report.score} out of 100. The run ended: ${report.ended}${report.fault ? ` (the model's server stopped answering: ${report.fault})` : ""}.`];
   for (const q of report.questions) {
-    const what = q.points == null ? (q.outcome === "skipped" ? "not asked (too long for the model)" : "not marked") : `${q.points}/10`;
-    lines.push(`Level ${q.level}${q.anchor ? " (asked again to compare efforts)" : ""}, ${q.title}, effort ${q.effort}: ${what}${q.outcome !== "answered" ? `, ${q.outcome}` : ""}${q.pokes.length ? `, had to be prompted again ${q.pokes.length} time${q.pokes.length === 1 ? "" : "s"} after stalling (${q.pokes.map((w) => STALLS[w] ?? w).join("; ")})` : ""}${q.unasked ? ", thought although thinking was switched off" : ""}${q.note ? `. ${q.note}` : ""}`);
+    const what = q.points == null ? (q.outcome === "skipped" ? "not asked (too long for the model)" : q.outcome === "failed" ? `no answer, not counted: the model's server failed (${q.error})` : "not marked") : `${q.points}/10`;
+    lines.push(`Level ${q.level}${q.anchor ? " (asked again to compare efforts)" : ""}, ${q.title}, effort ${q.effort}: ${what}${q.outcome !== "answered" && q.outcome !== "failed" ? `, ${q.outcome}` : ""}${q.pokes.length ? `, had to be prompted again ${q.pokes.length} time${q.pokes.length === 1 ? "" : "s"} after stalling (${q.pokes.map((w) => STALLS[w] ?? w).join("; ")})` : ""}${q.stall === "time" ? ", its time ran out with nothing written" : ""}${q.unasked ? ", thought although thinking was switched off" : ""}${q.note ? `. ${q.note}` : ""}`);
   }
   return lines.join("\n");
 }

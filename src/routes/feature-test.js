@@ -54,7 +54,7 @@ export function featureTestRoutes({ chatServer, claudeReady, fetchImpl, grader, 
     const line = (obj) => res.write(`${JSON.stringify(obj)}\n`);
     // A line every few seconds, so nothing between gives up on a quiet
     // connection while the model writes a long answer.
-    const began = Date.now();
+    let began = Date.now();
     const beat = setInterval(() => line({ seconds: Math.round((Date.now() - began) / 1000) }), 3000);
     try {
       const marks = await grader.session(use);
@@ -67,7 +67,12 @@ export function featureTestRoutes({ chatServer, claudeReady, fetchImpl, grader, 
           return (await openChat(ctx, toOllama, signal)).upstream;
         },
       });
-      const report = await runCyberTest({ model, asker, marks, emit: line, signal: gone.signal, contextLength: await contextOf(ctx, model), ...(testPace.run ?? {}) });
+      // The clock the page shows starts over when the model has loaded.
+      const emit = (obj) => {
+        if (obj.warmed) began = Date.now();
+        line(obj);
+      };
+      const report = await runCyberTest({ model, asker, marks, emit, signal: gone.signal, contextLength: await contextOf(ctx, model), ...(testPace.run ?? {}) });
       line({ done: true, report });
     } catch (err) {
       line({ error: err instanceof ReviewError ? err.message : err.message || "The test failed." });
