@@ -40,6 +40,35 @@ function creditHoursText(usd, pricePerHour) {
   return `about ${hours >= 2 ? `${Math.round(hours)} hours` : `${Math.round(hours * 60)} minutes`} of this card`;
 }
 
+// Where some sizes are paid from credit and others are billed to the
+// person's own account, each size says which.
+function payTag(row, rows) {
+  if (!rows.some((r) => r.managed) || !rows.some((r) => !r.managed && r.gpu)) return "";
+  return row.managed ? ", paid from credit" : ", billed to your own account";
+}
+// Who is billed for a size, for the offer to rent: the person's credit,
+// or their own account where it was rented. With no size, whichever the
+// account rents with.
+function whoPaysText(row) {
+  const c = state.credit;
+  if (row ? row.managed : anyCredit()) return `It is paid from your HuggingFound credit by the minute while it runs, at ${row ? placeOf(row) : placesText().replace(" and ", " or ")}'s price with a ${c?.feePercent ?? 10}% fee`;
+  const bills = `${row ? placeOf(row) : placesText().replace(" and ", " or ")} bills your account by the hour while it runs`;
+  if (!row || !c?.eligible || !(creditBalance() > 0)) return bills;
+  // Credit showing and not used for this one: said, with why.
+  const here = ["runpod", "vast"].filter((p) => c.providers?.[p]).map((p) => (p === "vast" ? "Vast.ai" : "RunPod"));
+  return `${bills}, and your credit is not used${c.providers?.[row.provider] ? "" : `: HuggingFound rents on credit at ${here.join(" and ") || "neither"} only`}`;
+}
+// On credit: what there is, and the way to add some when it is short of an hour of the card.
+function creditAskHtml(row) {
+  if (!(row ? row.managed : anyCredit())) return "";
+  const c = state.credit;
+  const short = row ? creditBalance() < Math.max(c?.minStart ?? 1, row.pricePerHour) : creditBalance() <= 0;
+  const text = short
+    ? `<b>Your credit is ${money(Math.max(0, creditBalance()))}.</b> Renting takes at least an hour of the card paid for${row ? ` (${money(Math.max(c?.minStart ?? 1, row.pricePerHour))})` : ""}; ${money(10)} is ${row ? creditHoursText(10, row.pricePerHour) : "a good start"}.`
+    : `You have ${money(creditBalance())} of credit${row && creditLasts(row.pricePerHour) ? `, ${creditLasts(row.pricePerHour)} of this card` : ""}.`;
+  return `<div class="credit-ask ${short ? "short" : ""}"><p class="small">${text}</p>${short ? creditAddHtml("ask-credit") : ""}</div>`;
+}
+
 // With a key of one's own saved and credit as well, which pays for the
 // next machine, and the way to change it. Credit pays while there is any
 // unless the person has said otherwise.
@@ -48,8 +77,11 @@ function payChoiceHtml() {
   if (!p) return "";
   const places = p.providers.map((x) => (x === "vast" ? "Vast.ai" : "RunPod"));
   const own = `your own ${places.join(" and ")} account${places.length > 1 ? "s" : ""}`;
+  // A key saved for a place the site does not rent from: credit never pays there.
+  const apart = ["runpod", "vast"].filter((x) => state.keys?.[x] && !state.credit.providers?.[x]).map((x) => (x === "vast" ? "Vast.ai" : "RunPod"));
+  const apartText = apart.length ? ` Sizes at ${apart.join(" and ")} are billed to your own account there whichever is chosen: HuggingFound does not rent there on credit.` : "";
   if (p.pay === "credit") {
-    return `<div class="pay-choice"><p class="small">Your credit pays for the next machine. A ${places.join(" and a ")} key of your own is saved as well: billed there, a machine has no fee${state.credit.maxHourly == null ? "" : " and no limit on its price"}.</p>
+    return `<div class="pay-choice"><p class="small">Your credit pays for the next machine${apart.length ? ` at ${places.join(" and ")}` : ""}. A ${places.join(" and a ")} key of your own is saved as well: billed there, a machine has no fee${state.credit.maxHourly == null ? "" : " and no limit on its price"}.${apartText}</p>
       <p class="tools-row"><button class="ghost" data-pay="own">Bill ${own} instead</button></p></div>`;
   }
   const have = creditBalance() > 0 ? ` You have ${money(creditBalance())} of credit.` : "";

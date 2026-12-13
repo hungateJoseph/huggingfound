@@ -73,9 +73,11 @@ function rentAskHtml(choice, plan) {
     // Every free card, RunPod's and Vast.ai's, in one list.
     const options = state.rentOptions ?? [];
     const free = rentRows(options).filter((t) => t.available && t.pricePerHour != null);
-    const pick = free.find((t) => t.key === state.rentWantKey && t.gb === choice.tier) ?? free.find((t) => t.gb === choice.tier) ?? free.find((t) => t.gb > (choice.tier ?? 0)) ?? free[0] ?? null;
+    // With credit to spend, a size it pays for goes before the same size billed to the person's own account.
+    const credited = creditBalance() > 0 ? free.find((t) => t.gb === choice.tier && t.managed) : null;
+    const pick = free.find((t) => t.key === state.rentWantKey && t.gb === choice.tier) ?? credited ?? free.find((t) => t.gb === choice.tier) ?? free.find((t) => t.gb > (choice.tier ?? 0)) ?? free[0] ?? null;
     const sizes = free.length
-      ? `<label class="field"><span>Size</span><select id="ask-size">${free.map((t) => `<option value="${t.key}" ${pick && t.key === pick.key ? "selected" : ""}>${t.count > 1 ? `${t.count} × ${t.gb / t.count} GB` : `${t.gb} GB`}, ${esc(t.gpu.name)}, ${money(t.pricePerHour)} an hour${placeTag(t)}${t.gb === choice.tier ? " (recommended)" : ""}</option>`).join("")}</select></label>`
+      ? `<label class="field"><span>Size</span><select id="ask-size">${free.map((t) => `<option value="${t.key}" ${pick && t.key === pick.key ? "selected" : ""}>${t.count > 1 ? `${t.count} × ${t.gb / t.count} GB` : `${t.gb} GB`}, ${esc(t.gpu.name)}, ${money(t.pricePerHour)} an hour${placeTag(t)}${payTag(t, free)}${t.gb === choice.tier ? " (recommended)" : ""}</option>`).join("")}</select></label>`
       : state.rentOptionsError
         ? `<p class="muted small">${placesText()} ${state.runpodKey && state.vastKey ? "are" : "is"} not answering about sizes: ${esc(state.rentOptionsError)}</p>`
         : options.length ? `<p class="muted small">No card is free at ${placesText()} right now; it changes by the minute. Try again shortly.</p>` : `<p class="muted small">Asking ${placesText()} for sizes and prices</p>`;
@@ -86,21 +88,18 @@ function rentAskHtml(choice, plan) {
     // ones meaningfully faster than the pick, with what a clip costs there.
     const faster = pick ? fasterRows(pick, free) : [];
     const fasterHtml = faster.length ? `<p class="muted small rent-faster"><b>Faster cards.</b> ${faster.map((f) => `${esc(f.gpu.name)} (${f.count > 1 ? `${f.count} × ${f.gb / f.count} GB` : `${f.gb} GB`}${f.provider === "vast" ? ", Vast.ai" : ""}) makes clips about ${f.times} times faster for ${money(f.pricePerHour)} an hour${f.costRatio <= 1.05 ? ", about the same per clip" : f.costRatio < 1.3 ? ", a little more per clip" : `, about ${f.costRatio} times the cost per clip`}`).join("; ")}. Pick that size above if time matters more than price.</p>` : "";
-    // On credit: what there is, and the way to add some when it is short of an hour of the card.
-    const viaCredit = Boolean(pick?.managed) || (!pick && anyCredit());
-    const short = viaCredit && pick ? creditBalance() < Math.max(state.credit?.minStart ?? 1, pick.pricePerHour) : viaCredit && creditBalance() <= 0;
-    const creditHtml = viaCredit ? `<div class="credit-ask ${short ? "short" : ""}"><p class="small">${short ? `<b>Your credit is ${money(Math.max(0, creditBalance()))}.</b> Renting takes at least an hour of the card paid for${pick ? ` (${money(Math.max(state.credit?.minStart ?? 1, pick.pricePerHour))})` : ""}; ${money(10)} is ${pick ? creditHoursText(10, pick.pricePerHour) : "a good start"}.` : `You have ${money(creditBalance())} of credit${pick && creditLasts(pick.pricePerHour) ? `, ${creditLasts(pick.pricePerHour)} of this card` : ""}.`}</p>${short ? creditAddHtml("ask-credit") : ""}</div>` : "";
     return `<div class="rent-ask rent-offer">
       ${gaveUpLine()}
-      <p><b>Rent a GPU for this.</b> ${esc(size)} ${viaCredit ? `It is paid from your HuggingFound credit by the minute while it runs, at ${placesText().replace(" and ", " or ")}'s price with a ${state.credit?.feePercent ?? 10}% fee` : `${placesText().replace(" and ", " or ")} bills your account by the hour while it runs`}; it stops itself after sitting idle, and the bar at the top can stop or delete it any time.</p>
+      <p><b>Rent a GPU for this.</b> ${esc(size)} <span id="ask-who">${esc(whoPaysText(pick))}</span>; it stops itself after sitting idle, and the bar at the top can stop or delete it any time.</p>
       ${outHtml}
       ${sizes}
       ${fasterHtml}
-      ${creditHtml}
+      <div id="ask-credit-box">${creditAskHtml(pick)}</div>
       <p class="small warn-text" id="ask-over" hidden></p>
       ${payChoiceHtml()}
       <div class="actions"><button class="primary" id="ask-rent" ${pick ? "" : "disabled"}>${pick ? `Rent it, ${money(pick.pricePerHour)} an hour` : "Rent it"}</button><button class="ghost" id="ask-sizes">Disk size and other settings</button>${back}</div>
       <p class="muted small" id="ask-rent-note"></p>
+      ${state.rentFail?.id === state.open ? `<p class="small warn-text" id="ask-rent-fail">${esc(state.rentFail.text)}</p>` : ""}
     </div>`;
   }
   return `<div class="rent-ask">
@@ -148,7 +147,17 @@ function wireRentAsk(body, model, choice) {
     }
   };
   sayPerQuery();
-  body.querySelector("#ask-size")?.addEventListener("change", sayPerQuery);
+  body.querySelector("#ask-size")?.addEventListener("change", () => {
+    sayPerQuery();
+    // Who is billed goes with the size: credit for one, the person's own account for another.
+    const offer = rentRow(body.querySelector("#ask-size").value);
+    if (body.querySelector("#ask-who")) body.querySelector("#ask-who").textContent = whoPaysText(offer);
+    const box = body.querySelector("#ask-credit-box");
+    if (box) {
+      box.innerHTML = creditAskHtml(offer);
+      wireCreditAdd(box, "ask-credit");
+    }
+  });
   body.querySelector("#ask-sizes")?.addEventListener("click", () => {
     const row = rentRow(body.querySelector("#ask-size")?.value);
     state.rentWant = row?.gb || choice.tier;
@@ -173,10 +182,14 @@ function wireRentAsk(body, model, choice) {
     const note = body.querySelector("#ask-rent-note");
     btn.disabled = true;
     btn.textContent = "Renting";
+    state.rentFail = null;
+    body.querySelector("#ask-rent-fail")?.remove();
     try {
       state.rental = await api.post("/api/rent", { gb, diskGb, provider: offer.provider });
     } catch (err) {
       note.textContent = `Could not rent it: ${err.message}`;
+      // Kept for the window as it is drawn again with the sizes fetched afresh.
+      state.rentFail = { id: model.id, text: note.textContent };
       btn.disabled = false;
       btn.textContent = `Rent it, ${money(offer.pricePerHour)} an hour`;
       // Stock moved under the offer: the sizes are fetched again and the window redrawn.

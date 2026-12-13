@@ -3012,7 +3012,7 @@ await step("hosted: with a key of their own and credit both, the offer says cred
   const ownKey = "rpa_someones_own_key_0123456789";
   runpod.state.extraKeys = [ownKey];
   runpod.state.balance = 500;
-  const site = createServer({ intentReader: null, envFile: path.join(creditHome, ".env"), scanFile: path.join(creditHome, "scan.json"), voicesFile: path.join(creditHome, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(creditHome, "accounts"), accountsSecret: "browser-credit-secret-0123456789", googleClientId: "", runpodBase: runpod.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, adminEmails: ["owner@example.com"], credit: { runpodKey: RUNPOD_KEY, stripeKey: "sk_live_site", stripeWebhookSecret: "whsec_browser", stripeBase: dead, dir: path.join(creditHome, "credit") } });
+  const site = createServer({ intentReader: null, envFile: path.join(creditHome, ".env"), scanFile: path.join(creditHome, "scan.json"), voicesFile: path.join(creditHome, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, hosted: true, refreshHours: 0, accountsDir: path.join(creditHome, "accounts"), accountsSecret: "browser-credit-secret-0123456789", googleClientId: "", runpodBase: runpod.base, vastBase: vast.base, runpodProxy: () => rentedOllama.url, runpodAgent: () => rentedAgent.url, runpodImageCheck: async () => true, runpodStatusTtl: 0, idleWatch: false, adminEmails: ["owner@example.com"], credit: { runpodKey: RUNPOD_KEY, stripeKey: "sk_live_site", stripeWebhookSecret: "whsec_browser", stripeBase: dead, dir: path.join(creditHome, "credit") } });
   await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
   const siteBase = `http://127.0.0.1:${site.address().port}`;
   await site.refresh();
@@ -3025,7 +3025,8 @@ await step("hosted: with a key of their own and credit both, the offer says cred
   await context.addCookies([{ name: "hf_session", value: site.accounts.issue(ben.id), url: siteBase }]);
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(`credit: ${e.message}`));
-  try {
+  p.on("dialog", (d) => d.accept());
+  const openOffer = async () => {
     await p.goto(siteBase);
     await p.waitForSelector("#account:not([hidden])");
     await toBrowse(p);
@@ -3034,6 +3035,9 @@ await step("hosted: with a key of their own and credit both, the offer says cred
     await p.waitForSelector(".where");
     await p.click('.where-opt[data-where="rented"]');
     await p.waitForSelector(".rent-offer #ask-size");
+  };
+  try {
+    await openOffer();
     // The credit is there to be used: it pays, at the price with the fee, and the key is not forgotten.
     let offer = await p.locator(".rent-offer").innerText();
     assert.match(offer, /It is paid from your HuggingFound credit by the minute while it runs, at RunPod's price with a 10% fee/);
@@ -3054,6 +3058,24 @@ await step("hosted: with a key of their own and credit both, the offer says cred
     await p.waitForFunction(() => /paid from your HuggingFound credit/.test(document.querySelector(".rent-offer")?.textContent ?? ""));
     await p.evaluate(() => document.querySelector("#credit-chip").click());
     await p.waitForSelector('#credit-panel [data-pay="own"]');
+    // A key for Vast.ai as well, where this site does not rent on credit: each size says who is billed, and the one credit pays for is the one chosen.
+    assert.equal((await as(ben, "/api/settings", { VAST_API_KEY: VAST_KEY })).status, 200);
+    await openOffer();
+    const sizes = await p.$$eval("#ask-size option", (els) => els.map((e) => ({ text: e.textContent, value: e.value, chosen: e.selected })));
+    assert.equal(sizes.find((o) => o.chosen).text, "48 GB, A40, $0.44 an hour, paid from credit (recommended)");
+    const atVast = sizes.find((o) => /Vast\.ai, billed to your own account/.test(o.text));
+    assert.ok(atVast, "a size at Vast.ai says it is billed to the person's own account");
+    assert.match(await p.locator(".rent-offer .pay-choice").innerText(), /Your credit pays for the next machine at RunPod\..* Sizes at Vast\.ai are billed to your own account there whichever is chosen: HuggingFound does not rent there on credit\./);
+    // Chosen, a size at Vast.ai says the credit is not used for it, and why.
+    await p.selectOption("#ask-size", atVast.value);
+    assert.equal(await p.locator("#ask-who").innerText(), "Vast.ai bills your account by the hour while it runs, and your credit is not used: HuggingFound rents on credit at RunPod only");
+    assert.equal((await p.locator("#ask-credit-box").innerText()).trim(), "");
+    // Vast.ai turning the rent away for want of money in that account is said as that, and stays on show.
+    vast.state.noCredit = true;
+    await p.click("#ask-rent");
+    await p.waitForSelector("#ask-rent-fail");
+    vast.state.noCredit = false;
+    assert.match(await p.locator("#ask-rent-fail").innerText(), /Could not rent it: This size is billed to your own Vast\.ai account, and Vast\.ai says that account has no credit\./);
   } finally {
     await context.close();
     site.close();

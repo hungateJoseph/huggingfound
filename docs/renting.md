@@ -20,6 +20,15 @@ machine stays with the account that rented it. A card dearer than credit
 rents is said under the size before the button is pressed, with the way
 to bill one's own account for it.
 
+The site may rent on credit at one provider only (it does where a key
+of its own is set: `HF_CREDIT_RUNPOD_KEY`, `HF_CREDIT_VAST_KEY`), and a
+person may have a key of their own for the other. Then the list is
+mixed, and each size says who is billed ("paid from credit", "billed to
+your own account"). With credit to spend, the size it pays for is the
+one chosen; the sentence about who bills follows the size picked; and a
+rent that Vast.ai refuses because the person's own account there is
+empty says that, and stays on show when the sizes are fetched again.
+
 How it is put together:
 
 - **`src/ledger.js`**: one append-only file per account
