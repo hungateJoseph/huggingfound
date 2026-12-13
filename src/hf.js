@@ -261,7 +261,9 @@ export function chooseFile(files, runnerId) {
     // A draft module for speculative decoding (DeepSeek's DSpark) is a
     // GGUF beside the model, not a model: it answers nothing by itself.
     const draft = (f) => runnerId === "ollama" && /^dspark[-_.]/i.test(f.name.split("/").pop());
-    const all = files.filter((f) => /\.gguf$/i.test(f.name) && !/mmproj/i.test(f.name) && !draft(f) && (runnerId !== "sd" || (f.gb ?? 1) >= 0.8));
+    // Nor is a LoRA adapter published as a GGUF beside the model it edits.
+    const adapter = (f) => runnerId === "ollama" && /(^|[\/._-])lora([\/._-]|$)/i.test(f.name);
+    const all = files.filter((f) => /\.gguf$/i.test(f.name) && !/mmproj/i.test(f.name) && !draft(f) && !adapter(f) && (runnerId !== "sd" || (f.gb ?? 1) >= 0.8));
     // A chat model too big for one file comes as numbered parts that load
     // together: each whole set stands as one choice, after the single files.
     const ggufs = runnerId === "ollama" ? [...all.filter((f) => !SPLIT_RE.test(f.name)), ...splitSets(all)] : all;
