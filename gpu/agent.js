@@ -127,7 +127,7 @@ function tunnels() {
 const ADDONS_DIR = process.env.HF_ADDONS_DIR || path.join(MODELS_DIR, "..", "addons");
 const ORIGINS = (process.env.HF_ORIGINS || process.env.OLLAMA_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
 const TOKEN = process.env.HF_AGENT_TOKEN || "";
-const VERSION = "36";
+const VERSION = "37";
 
 const REPO_RE = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
 const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
@@ -716,9 +716,13 @@ function listModels() {
         continue;
       }
       const names = fs.readdirSync(repoDir);
+      // A lookup table stands in a set's last place by a link: neither the
+      // link nor the table it points at is a model.
+      const tables = new Set(names.map((n) => linkOf(path.join(repoDir, n))).filter(Boolean));
       for (const file of names) {
         if (file.endsWith(".part")) continue;
         const full = path.join(repoDir, file);
+        if (linkOf(full) || tables.has(full)) continue;
         // The parts of a folder-layout model are not models until merged.
         if (!fs.statSync(full).isFile()) continue;
         // A chat model in numbered parts is one model, listed by its first
@@ -735,6 +739,15 @@ function listModels() {
     }
   }
   return out;
+}
+
+// Where a link points, as a full path; null for anything that is no link.
+function linkOf(p) {
+  try {
+    return fs.lstatSync(p).isSymbolicLink() ? path.resolve(path.dirname(p), fs.readlinkSync(p)) : null;
+  } catch {
+    return null;
+  }
 }
 
 // Every part of a split GGUF, from the name of any one of them, in order;
@@ -1092,19 +1105,34 @@ async function downloadRepo(repo, files, token, write, gb = 0) {
 // A chat model published as a GGUF in numbered parts: every part is
 // fetched into the repository's folder under its own name, whatever
 // folder the repository keeps it in, so llama.cpp finds them side by side.
-async function downloadSplit(repo, files, token, write, gb = 0) {
+//
+// `table` is a lookup table the repository keeps in a file of its own,
+// shared by every build of the model, where the set's last part would be
+// (DeepSeek V4.1's Engram file). It is fetched under its own name, once,
+// and a link under the last part's name points at it. The link is made
+// first, so a set removed halfway takes its table along.
+async function downloadSplit(repo, files, token, write, gb = 0, table = "") {
   const dest = (f) => modelFile(repo, f.split("/").pop());
-  const have = files.filter((f) => fs.existsSync(dest(f)));
-  if (have.length === files.length) {
+  const all = table ? [...files, table] : files;
+  if (table) {
+    const last = dest(splitNames(files[0].split("/").pop()).at(-1));
+    if (linkOf(last) !== dest(table)) {
+      fs.mkdirSync(path.dirname(last), { recursive: true });
+      fs.rmSync(last, { force: true });
+      fs.symlinkSync(path.basename(dest(table)), last);
+    }
+  }
+  const have = all.filter((f) => fs.existsSync(dest(f)));
+  if (have.length === all.length) {
     write({ status: "already here" });
     write({ status: "success" });
     return;
   }
   const room = diskSpace();
-  if (gb && room && !have.length && room.freeGb < gb + 1) throw diskFull(gb, `the model's ${files.length} files`);
-  for (const [i, f] of files.entries()) {
+  if (gb && room && !have.length && room.freeGb < gb + 1) throw diskFull(gb, `the model's ${all.length} files`);
+  for (const [i, f] of all.entries()) {
     if (fs.existsSync(dest(f))) continue;
-    write({ status: `file ${i + 1} of ${files.length}: ${f.split("/").pop()}` });
+    write({ status: `file ${i + 1} of ${all.length}: ${f.split("/").pop()}` });
     await download(repo, f, token, (line) => (line.status === "success" ? null : write({ ...line, file: f.split("/").pop() })), f.split("/").pop());
   }
   write({ status: "success" });
@@ -1630,10 +1658,14 @@ const server = http.createServer(async (req, res) => {
       const repo = String(body.repo ?? "");
       const files = Array.isArray(body.files) ? body.files.map((f) => String(f ?? "")) : [];
       // One whole set and nothing else: every part of it, each named once.
+      // With a lookup table in a file of its own, every part but the last.
+      const table = typeof body.table === "string" ? body.table : "";
       const names = files.map((f) => f.split("/").pop());
-      const whole = files.length > 0 && files.length <= 200 && files.every((f) => SUBPATH_RE.test(f)) && names.every((n) => FILE_RE.test(n)) && JSON.stringify([...names].sort()) === JSON.stringify(splitNames(names[0]) ?? []);
-      if (!REPO_RE.test(repo) || !whole) return send(res, 400, { error: "Bad model name" });
-      return answerDownload(req, res, body, (write) => downloadSplit(repo, files, typeof body.token === "string" ? body.token : "", write, Number(body.gb) || 0), `/download-split|${repo}|${[...names].sort()[0]}`);
+      const set = splitNames(names[0]) ?? [];
+      const whole = files.length > 0 && files.length <= 200 && files.every((f) => SUBPATH_RE.test(f)) && names.every((n) => FILE_RE.test(n)) && JSON.stringify([...names].sort()) === JSON.stringify(table ? set.slice(0, -1) : set);
+      const tableOk = !table || (SUBPATH_RE.test(table) && FILE_RE.test(table.split("/").pop()) && /\.gguf$/i.test(table) && !SPLIT_RE.test(table));
+      if (!REPO_RE.test(repo) || !whole || !tableOk) return send(res, 400, { error: "Bad model name" });
+      return answerDownload(req, res, body, (write) => downloadSplit(repo, files, typeof body.token === "string" ? body.token : "", write, Number(body.gb) || 0, table), `/download-split|${repo}|${[...names].sort()[0]}`);
     }
     if (req.method === "POST" && url.pathname === "/download-folder") {
       touchActivity();
@@ -1679,9 +1711,16 @@ const server = http.createServer(async (req, res) => {
         const paths = set.map((n) => path.join(path.dirname(file), n));
         if (!paths.some((p) => fs.existsSync(p) || fs.existsSync(`${p}.part`))) return send(res, 404, { error: "Not on this machine" });
         if (llama.file && paths.includes(llama.file)) stopLlama();
+        const tables = paths.map(linkOf).filter(Boolean);
         for (const p of paths) {
           fs.rmSync(p, { force: true });
           fs.rmSync(`${p}.part`, { force: true });
+        }
+        // A lookup table goes with the last set in the folder that used it.
+        const used = new Set(fs.readdirSync(path.dirname(file)).map((n) => linkOf(path.join(path.dirname(file), n))));
+        for (const t of tables.filter((t) => !used.has(t) && path.dirname(t) === path.dirname(file))) {
+          fs.rmSync(t, { force: true });
+          fs.rmSync(`${t}.part`, { force: true });
         }
         let dir = path.dirname(file);
         while (dir.startsWith(MODELS_DIR) && dir !== MODELS_DIR && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {

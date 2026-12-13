@@ -1,5 +1,5 @@
 import { otherRuntime } from "../card-says.js";
-import { chooseFile } from "../hf.js";
+import { SPLIT_RE, chooseFile } from "../hf.js";
 import { send } from "../http.js";
 import { chatServerMachine } from "../machine.js";
 import { PICKS } from "../picks.js";
@@ -81,6 +81,14 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       // The diffusers families run nowhere but a rented GPU.
       // So does a chat model published as a GGUF in numbered parts, which
       // the machine's agent fetches and llama.cpp loads there.
+      // Among the files of a model in numbered parts there may be a lookup
+      // table, which changes what counts as a whole set and what the card
+      // has to hold: the big files are asked once what they are.
+      if (kind === "ollama" && !model.gatedBlocked && model.tables === undefined) {
+        const files = model.files ?? [];
+        model.tables = files.some((f) => SPLIT_RE.test(f.name)) ? await hub().tables(id, files, { token: own }).catch(() => []) : [];
+        for (const f of files) if (model.tables.includes(f.name)) f.table = true;
+      }
       const splitChat = kind === "ollama" && !model.gatedBlocked && Boolean(((pick?.file && (model.files ?? []).find((f) => f.name === pick.file)) || chooseFile(model.files ?? [], "ollama"))?.split);
       const gpuOnly = kind === "diffusers" || splitChat || (isAddon(model.name) && (kind === "sd" || kind === "diffusers"));
       const where = gpuOnly ? "rented" : ["ollama", "sd"].includes(kind) ? (url.searchParams.get("where") || (remote ? "rented" : "local")) : "local";

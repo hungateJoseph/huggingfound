@@ -194,6 +194,44 @@ Not yet verified on hardware: none of this has run on a rented machine.
 The image with llama-server has not been built, and DeepSeek V4 Flash
 has not been loaded or answered there. See the list below.
 
+### A lookup table among the files: DeepSeek V4.1 Flash
+
+DeepSeek V4.1 Flash carries a lookup table (its Engram table, llama.cpp's
+per-layer token embedding) of over a hundred gigabytes beside some 110 to
+280 GB of weights. llama.cpp has read the model since release b11870 and
+does not load the table: it stays on the disk and is read a few rows a
+token. So the table wants room on the machine's disk and none on its
+cards, and a set sized by its files alone was asked four 141 GB cards
+where two hold it, or two where one does.
+
+The table is told by what it is, not by its name: the first kilobyte of
+each GGUF of 40 GB or more is asked of Hugging Face (`tables` in
+`src/hf.js`, one request a file, kept with the model's details), and a
+file with one tensor of that name is marked. `splitSets` then gives the
+set `tableGb`, the plan sizes the card for the rest (`tierGb`) and the
+disk for everything, and the window says how much of the download is
+table.
+
+Builds publish the table two ways:
+
+- Inside the numbered set, as one of its parts (Unsloth's builds). Nothing
+  else changes: the machine fetches the set and llama.cpp opens it.
+- In a file of its own, shared by every build in the repository, where
+  each set's last part would be (ISTA-DASLab's GSQ-RCO builds, which are
+  parts 1 to 5 of 6 and `DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf`). Such a
+  set counts as whole, the download step names the table (`table`), and
+  the agent fetches it once under its own name and makes the last part's
+  name a link to it, as the publisher's instructions do by hand. A second
+  build in the same folder links the same file; the table is deleted with
+  the last set that used it. This needs image 37; a machine on an older
+  one is asked to be replaced, for these models only.
+
+Not covered: the four-part builds from before 27 October 2026, written
+for an earlier llama.cpp branch, with the table in another repository
+altogether. Current llama.cpp does not read them, and their own pages
+say so (below). Strata, the runtime they were made with, stopped running
+the model after its version 0.2.13.
+
 ### Files made for another runtime
 
 A GGUF is not always one llama.cpp can load. A 112 GB build of DeepSeek

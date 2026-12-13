@@ -39,7 +39,36 @@ export const ADAPTERS = [
 // wants it passes it as an extra model.
 export const SPLIT_MODEL = { id: "unsloth/DeepSeek-V4-Flash-0731-GGUF", pipeline_tag: "text-generation", library_name: "gguf", tags: ["gguf", "deepseek", "conversational"], downloads: 116000, likes: 800, createdAt: "2026-07-31T00:00:00.000Z" };
 
+// A model whose lookup table is a file of its own where each set's last
+// part would be, as DeepSeek V4.1's Engram file is published.
+export const TABLE_MODEL = { id: "ista-lab/DeepSeek-V4.1-Flash-1017-Coder-GGUF", pipeline_tag: "text-generation", library_name: "gguf", tags: ["gguf", "deepseek", "conversational"], downloads: 336000, likes: 900, createdAt: "2026-11-02T00:00:00.000Z" };
+const TABLE_FILE = "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf";
+// The files the stand-in serves as a GGUF holding a lookup table alone, by repository and path.
+export const TABLES = new Set([`${TABLE_MODEL.id}/${TABLE_FILE}`]);
+// The start of such a file: one tensor, llama.cpp's per-layer token embedding.
+function tableHead() {
+  const name = Buffer.from("per_layer_token_embd.weight");
+  const head = Buffer.alloc(24 + 8 + name.length + 4 + 16 + 4 + 8);
+  head.write("GGUF", 0, "latin1");
+  head.writeUInt32LE(3, 4);
+  head.writeBigUInt64LE(1n, 8);
+  head.writeBigUInt64LE(BigInt(name.length), 24);
+  name.copy(head, 32);
+  head.writeUInt32LE(2, 32 + name.length);
+  return Buffer.concat([head, Buffer.alloc(64)]);
+}
+
 export const FILES = {
+  [TABLE_MODEL.id]: [
+    { rfilename: "README.md", size: 4000 },
+    { rfilename: TABLE_FILE, size: 103 * 1024 ** 3 },
+    { rfilename: "mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf", size: 0.9 * 1024 ** 3 },
+    { rfilename: "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00001-of-00006.gguf", size: 0.01 * 1024 ** 3 },
+    { rfilename: "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00002-of-00006.gguf", size: 19.8 * 1024 ** 3 },
+    { rfilename: "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00003-of-00006.gguf", size: 19.9 * 1024 ** 3 },
+    { rfilename: "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00004-of-00006.gguf", size: 19.7 * 1024 ** 3 },
+    { rfilename: "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00005-of-00006.gguf", size: 12.7 * 1024 ** 3 },
+  ],
   "unsloth/DeepSeek-V4-Flash-0731-GGUF": [
     { rfilename: "README.md", size: 4000 },
     { rfilename: "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf", size: 10.2 * 1024 ** 3 },
@@ -292,7 +321,7 @@ export function startStubHub({ extraModels = [] } = {}) {
         res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": 64 * 1024 });
         return res.end(Buffer.alloc(16 * 1024, 1));
       }
-      const body = dl[2] === "model_index.json" ? Buffer.from(JSON.stringify({ _class_name: /wan|video/i.test(dl[1]) ? "WanPipeline" : "QwenImagePipeline", _diffusers_version: "0.33.0" })) : TINY_PARTS[dl[2]] ? tinySafetensors(TINY_PARTS[dl[2]]) : Buffer.alloc(64 * 1024, dl[2]);
+      const body = dl[2] === "model_index.json" ? Buffer.from(JSON.stringify({ _class_name: /wan|video/i.test(dl[1]) ? "WanPipeline" : "QwenImagePipeline", _diffusers_version: "0.33.0" })) : TABLES.has(`${dl[1]}/${dl[2]}`) ? tableHead() : TINY_PARTS[dl[2]] ? tinySafetensors(TINY_PARTS[dl[2]]) : Buffer.alloc(64 * 1024, dl[2]);
       // A piece of the file, as the Hub's content network serves them.
       const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
       if (range) {

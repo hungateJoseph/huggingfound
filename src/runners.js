@@ -863,11 +863,15 @@ export function pullImageFolderOnAgent(repo, files, into, fetchImpl = fetch, age
 
 // A chat model published as a GGUF in numbered parts: the agent fetches
 // every part into the repository's folder, where llama.cpp's server loads
-// them from the first.
-export function pullChatSplitOnAgent(repo, files, fetchImpl = fetch, agent = "", { owner = null, token = "", gb = 0, machine = null, restarted = false } = {}) {
+// them from the first. `table` is a lookup table the repository keeps in a
+// file of its own, which the agent puts in the last part's place.
+export function pullChatSplitOnAgent(repo, files, fetchImpl = fetch, agent = "", { owner = null, token = "", gb = 0, machine = null, restarted = false, table = "" } = {}) {
   const list = Array.isArray(files) ? files.map((f) => String(f ?? "")) : [];
-  if (!REPO_RE.test(String(repo)) || !list.length || list.length > 200 || !list.every((f) => SUBPATH_RE.test(f) && /-\d{5}-of-\d{5}\.gguf$/i.test(f))) throw new Error("Bad model arguments");
-  return agentDownload(`Downloading ${list.length} files of ${repo} on the rented GPU`, "/download-split", { repo, files: list, token: token || undefined, gb: Number(gb) > 0 ? Number(gb) : undefined }, fetchImpl, agent, owner, { machine, restarted });
+  const numbered = (f) => /-\d{5}-of-\d{5}\.gguf$/i.test(f);
+  if (!REPO_RE.test(String(repo)) || !list.length || list.length > 200 || !list.every((f) => SUBPATH_RE.test(f) && numbered(f))) throw new Error("Bad model arguments");
+  if (table && !(SUBPATH_RE.test(table) && /\.gguf$/i.test(table) && !numbered(table))) throw new Error("Bad model arguments");
+  const count = list.length + (table ? 1 : 0);
+  return agentDownload(`Downloading ${count} files of ${repo} on the rented GPU`, "/download-split", { repo, files: list, table: table || undefined, token: token || undefined, gb: Number(gb) > 0 ? Number(gb) : undefined }, fetchImpl, agent, owner, { machine, restarted });
 }
 
 // A model only the diffusers library loads: the agent fetches every file

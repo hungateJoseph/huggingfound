@@ -197,7 +197,26 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
     return { num: data.num, title: data.title, status: data.status, comments };
   }
 
-  return { scan, search, model, list, card, discussions, discussion };
+  // Which of a repository's GGUF files hold a lookup table and nothing
+  // else, by name: the first kilobyte of each file big enough to be one
+  // says so. Asked biggest first, since a table dwarfs the parts beside it.
+  async function tables(id, files, { token: own = "" } = {}) {
+    const h = { ...headers(), ...(own ? { Authorization: `Bearer ${own}` } : {}), Range: "bytes=0-1023" };
+    const big = files.filter((f) => /\.gguf$/i.test(f.name) && (f.gb ?? 0) >= TABLE_MIN_GB).sort((a, b) => b.gb - a.gb).slice(0, 24);
+    const found = await Promise.all(big.map(async (f) => {
+      try {
+        const res = await fetchImpl(new URL(`/${id}/resolve/main/${f.name}`, base), { headers: h });
+        // Only a piece is wanted: a server sending the whole file is hung up on.
+        if (res.status !== 206) return void res.body?.cancel().catch(() => {});
+        return tableOnly(Buffer.from(await res.arrayBuffer())) ? f.name : null;
+      } catch {
+        return null;
+      }
+    }));
+    return found.filter(Boolean);
+  }
+
+  return { scan, search, model, list, card, discussions, discussion, tables };
 }
 
 // The slice of a Hub model record the app shows and reasons about.
@@ -232,9 +251,27 @@ export function summarize(m) {
 // model from the first; Ollama cannot fetch them from Hugging Face.
 export const SPLIT_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
 
+// A lookup table published as a GGUF of its own: llama.cpp's per-layer
+// token embedding, which DeepSeek V4.1 calls its Engram table. It is over
+// a hundred gigabytes, and llama.cpp reads it from the disk a few rows a
+// token, so it takes room on the disk and none on the card.
+const TABLE_TENSOR = "per_layer_token_embd.weight";
+const TABLE_MIN_GB = 40;
+
+// Whether the start of a GGUF file is that of one holding the table and
+// nothing else: one tensor, of that name.
+export function tableOnly(head) {
+  if (head.length < 24 || head.toString("latin1", 0, 4) !== "GGUF") return false;
+  return head.readBigUInt64LE(8) === 1n && head.includes(TABLE_TENSOR);
+}
+
 // The whole sets among a repository's files, each as one choice named by
 // its first part: every part's path in order, and their size together. A
-// set with a part missing is left out.
+// set with a part missing is left out, but for one: the last part of a
+// set may be a lookup table the repository keeps under a name of its own,
+// shared by every build (`table`, a file marked as one), which the
+// machine puts in that part's place. `tableGb` is how much of the set is
+// table, wherever it lies.
 export function splitSets(files) {
   const sets = new Map();
   for (const f of files) {
@@ -242,13 +279,18 @@ export function splitSets(files) {
     if (!m) continue;
     const key = `${f.name.slice(0, m.index)}|${m[2]}`;
     if (!sets.has(key)) sets.set(key, { total: Number(m[2]), parts: [] });
-    sets.get(key).parts.push({ n: Number(m[1]), name: f.name, gb: f.gb ?? 0 });
+    sets.get(key).parts.push({ n: Number(m[1]), name: f.name, gb: f.gb ?? 0, table: Boolean(f.table) });
   }
+  const apart = files.filter((f) => f.table && !SPLIT_RE.test(f.name));
+  const dir = (name) => name.slice(0, name.lastIndexOf("/") + 1);
   const out = [];
   for (const set of sets.values()) {
     const parts = set.parts.sort((a, b) => a.n - b.n);
-    if (parts.length !== set.total || parts.some((p, i) => p.n !== i + 1)) continue;
-    out.push({ name: parts[0].name, split: true, parts: parts.map((p) => p.name), gb: parts.reduce((t, p) => t + p.gb, 0) || null });
+    if (parts.some((p, i) => p.n !== i + 1)) continue;
+    const table = parts.length === set.total - 1 ? apart.find((f) => dir(f.name) === dir(parts[0].name)) ?? apart[0] : null;
+    if (parts.length !== set.total && !table) continue;
+    const tableGb = (table?.gb ?? 0) + parts.reduce((t, p) => t + (p.table ? p.gb : 0), 0);
+    out.push({ name: parts[0].name, split: true, parts: parts.map((p) => p.name), ...(table ? { table: table.name } : {}), ...(tableGb ? { tableGb } : {}), gb: parts.reduce((t, p) => t + p.gb, 0) + (table?.gb ?? 0) || null });
   }
   return out;
 }
@@ -266,7 +308,8 @@ export function chooseFile(files, runnerId) {
     const all = files.filter((f) => /\.gguf$/i.test(f.name) && !/mmproj/i.test(f.name) && !draft(f) && !adapter(f) && (runnerId !== "sd" || (f.gb ?? 1) >= 0.8));
     // A chat model too big for one file comes as numbered parts that load
     // together: each whole set stands as one choice, after the single files.
-    const ggufs = runnerId === "ollama" ? [...all.filter((f) => !SPLIT_RE.test(f.name)), ...splitSets(all)] : all;
+    // A lookup table in a file of its own is the last part of such a set, never a model.
+    const ggufs = runnerId === "ollama" ? [...all.filter((f) => !SPLIT_RE.test(f.name) && !f.table), ...splitSets(all)] : all;
     // Chat models are fine around 4 bits. Image models lose detail below 8.
     const preferred = runnerId === "sd" ? ["Q8_0", "F16", "f16", "Q5_0", "Q4_0"] : ["Q4_K_M", "Q4_K_S", "Q4_0", "Q4_K_XL", "Q5_K_M", "IQ4_XS", "Q8_0", "F16", "f16"];
     for (const q of preferred) {

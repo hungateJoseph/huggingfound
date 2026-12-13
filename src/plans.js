@@ -65,8 +65,11 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
     };
   }
 
-  const fit = fitFor(file.gb, machine);
-  const speed = estimate({ runnerId: runner.id, sizeGb: file.gb, fileName: file.name, machine, xl: file.xl });
+  // A lookup table among a model's files is read from the disk as the
+  // model runs: what has to fit in memory is the rest.
+  const loadGb = file.gb && file.tableGb ? file.gb - file.tableGb : file.gb;
+  const fit = fitFor(loadGb, machine);
+  const speed = estimate({ runnerId: runner.id, sizeGb: loadGb, fileName: file.name, machine, xl: file.xl });
   // A diffusers folder ends up merged into one checkpoint named after the model.
   const mergedName = file.folder ? `${model.name.replace(/[^\w.-]/g, "-")}.safetensors` : null;
   const downloaded = detected.models.includes(`${model.id}/${mergedName ?? file.name}`);
@@ -82,7 +85,7 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
     // such model, so the rented machine's agent fetches the parts and
     // llama.cpp's own server there loads them as one. It is asked for
     // under the name Ollama would have used, and the agent tells them apart.
-    if (file.split) return splitChatPlan({ model, file, fit, speed, quant, detected, hasToken });
+    if (file.split) return splitChatPlan({ model, file, loadGb, fit, speed, quant, detected, hasToken });
     // On a chat server the only step is the download, done by the server.
     if (detected.ollama.remote) {
       if (!viaPull) {
@@ -276,7 +279,7 @@ export function buildPlan({ model, files, machine, detected, hasToken, preferred
 // The agent on a rented machine grows with the app; a machine rented
 // before a feature runs an older image. Each feature names the version it
 // needs, and a plan for an older machine says to replace it.
-export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull-addon": 4, "pull-lora": 19, "pull-chat-split": 35 };
+export const AGENT_NEEDS = { "pull-image-folder": 2, "pull-image-repo": 3, "pull-addon": 4, "pull-lora": 19, "pull-chat-split": 35, "pull-chat-table": 37 };
 // The version a machine needs to be current: the newest image whose
 // change a machine on an older one cannot do without (30: fp8 weights
 // kept off a model that takes turns on the card, where they failed every
@@ -296,20 +299,23 @@ export const AGENT_VERSION = 36;
 // A chat model in numbered parts runs only on a machine HuggingFound
 // rents: its agent fetches every part onto the disk, and llama.cpp's
 // server (in the image from version 35) loads them from the first.
-function splitChatPlan({ model, file, fit, speed, quant, detected, hasToken }) {
+function splitChatPlan({ model, file, loadGb, fit, speed, quant, detected, hasToken }) {
   const size = file.gb ? `${file.gb.toFixed(1)} GB` : "size unknown";
-  const count = file.parts.length;
-  const base = { file, fit, speed, link: model.url };
+  // The numbered parts, and the lookup table where it is a file of its own.
+  const count = file.parts.length + (file.table ? 1 : 0);
+  // The card is sized for what loads onto it, the disk for every file.
+  const base = { file, fit, speed, link: model.url, ...(file.tableGb ? { tierGb: loadGb } : {}) };
+  const table = file.tableGb ? ` Of that, ${file.tableGb.toFixed(1)} GB is a lookup table the model reads from the machine's disk as it runs, so the GPU has to hold only the other ${loadGb.toFixed(1)} GB.` : "";
   if (!quant) return { ...base, runnable: false, reason: `${model.name} comes as ${count} files whose names say no quantization HuggingFound knows, so it cannot tell which set to fetch.`, steps: [] };
   if (model.gated && !hasToken) return { ...base, runnable: false, gated: true, reason: `${model.name} is gated: accept its licence on Hugging Face and add a read token in Settings, and the rented GPU fetches it with that token.`, steps: [] };
   if (!detected.ollama.remote) {
-    return { ...base, runnable: false, needsGpu: true, diskGb: diskFor(file.gb), reason: `${model.name} comes as ${count} files that load together (${size}), which Ollama cannot fetch from Hugging Face. A GPU rented through HuggingFound runs it: the machine downloads the files and llama.cpp loads them as one model.`, steps: [] };
+    return { ...base, runnable: false, needsGpu: true, diskGb: diskFor(file.gb), reason: `${model.name} comes as ${count} files that load together (${size}), which Ollama cannot fetch from Hugging Face. A GPU rented through HuggingFound runs it: the machine downloads the files and llama.cpp loads them as one model.${table}`, steps: [] };
   }
   const gpu = detected.gpu;
   if (!gpu?.url) {
     return { ...base, runnable: false, reason: `${model.name} comes as ${count} files that load together (${size}). The chat server in Settings is Ollama, which cannot fetch a model published that way; a GPU rented through HuggingFound can.`, steps: [] };
   }
-  const stale = staleMachine(model, gpu, "pull-chat-split", "chat models published in several files could run there");
+  const stale = staleMachine(model, gpu, "pull-chat-split", "chat models published in several files could run there") ?? (file.table ? staleMachine(model, gpu, "pull-chat-table", "a model whose lookup table is a file of its own could run there") : null);
   if (stale) return stale;
   const first = file.name.split("/").pop();
   const done = gpu.files.includes(`${model.id}/${first}`);
@@ -318,13 +324,13 @@ function splitChatPlan({ model, file, fit, speed, quant, detected, hasToken }) {
   const name = `hf.co/${model.id}:${quant}`;
   const steps = [{
     kind: "pull-chat-split",
-    args: { repo: model.id, file: first, files: file.parts, gb: file.gb || 0 },
+    args: { repo: model.id, file: first, files: file.parts, ...(file.table ? { table: file.table } : {}), gb: file.gb || 0 },
     title: `Download the model's ${count} files on the rented GPU (${size})`,
-    text: `The machine fetches the ${quant} version of ${model.name} straight from Hugging Face onto its own disk, ${count} files that load as one model; nothing comes to this computer. llama.cpp runs it there, and the first message waits while the model loads into the GPU. ${fit.text}.${gpu.running ? "" : ` ${serverDownNote(gpu.rented)}`}`,
+    text: `The machine fetches the ${quant} version of ${model.name} straight from Hugging Face onto its own disk, ${count} files that load as one model; nothing comes to this computer. llama.cpp runs it there, and the first message waits while the model loads into the GPU.${table} ${fit.text}.${gpu.running ? "" : ` ${serverDownNote(gpu.rented)}`}`,
     done,
     command: `download ${count} files of ${model.id} (${quant}) onto the rented GPU`,
   }];
-  return { runnable: true, runner: "ollama", engine: "llama", file, fit, speed, measured: "", steps, remote: detected.ollama.remote, tryWith: { kind: "chat", model: name }, remove: [{ kind: "gpu-file", repo: model.id, file: first }] };
+  return { runnable: true, runner: "ollama", engine: "llama", file, fit, ...(file.tableGb ? { tierGb: loadGb } : {}), speed, measured: "", steps, remote: detected.ollama.remote, tryWith: { kind: "chat", model: name }, remove: [{ kind: "gpu-file", repo: model.id, file: first }] };
 }
 
 function staleMachine(model, gpu, kind, what) {

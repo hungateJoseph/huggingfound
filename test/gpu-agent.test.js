@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
-import { SPLIT_MODEL, startStubHub } from "./stub-hub.js";
+import { SPLIT_MODEL, TABLE_MODEL, startStubHub } from "./stub-hub.js";
 
 // The agent that runs on a rented GPU: it downloads image models onto the
 // machine, loads one into sd-server (a fake here) and makes pictures for
@@ -35,7 +35,7 @@ const ollamaPort = 20000 + Math.floor(Math.random() * 20000);
 const FILE = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf";
 
 before(async () => {
-  stub = await startStubHub({ extraModels: [SPLIT_MODEL] });
+  stub = await startStubHub({ extraModels: [SPLIT_MODEL, TABLE_MODEL] });
   // llama.cpp's server is played by a script that takes the same flags.
   fs.writeFileSync(fakeLlama, `#!/bin/sh\nexec "${process.execPath}" "${path.join(here, "fake-llama-server.js")}" "$@"\n`);
   fs.chmodSync(fakeLlama, 0o755);
@@ -135,7 +135,7 @@ test("it answers health, and only the allowed origins may call it from a page", 
   delete h.diskFreeGb;
   delete h.diskTotalGb;
   delete h.diskUsedGb;
-  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "36", llamaOk: true, llama: null, sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
+  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "37", llamaOk: true, llama: null, sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
   // On Vast.ai the Cloudflare tunnels' addresses are read from their logs
   // and said on /health: the latest each, since a dropped tunnel comes back
   // with a new one.
@@ -610,16 +610,16 @@ test("removing a model unloads it and frees the disk", async () => {
 
 test("the machine reports on itself: what it runs, holds, has loaded and how its failures went, with a journal on its disk", async () => {
   const d = await (await get("/diagnostics")).json();
-  assert.equal(d.version, "36");
+  assert.equal(d.version, "37");
   assert.ok(d.agentUptimeSeconds >= 0);
   assert.deepEqual([d.env.HF_DISK_GB, typeof d.disk.totalGb, Array.isArray(d.models), Array.isArray(d.failures), typeof d.journal], ["50", "number", true, true, "string"]);
-  assert.match(d.journal, /agent 36 started: disk 50 GB/);
+  assert.match(d.journal, /agent 37 started: disk 50 GB/);
   assert.match(d.journal, /job .* done|failed/, "jobs from the tests before are in it");
   assert.ok(d.failures.length > 0, "the failed jobs of the tests before are remembered");
   for (const k of ["at", "error", "jobId", "kind", "trace", "what"]) assert.ok(k in d.failures[0], `a failure carries ${k}`);
   assert.equal(typeof d.ollamaLog, "string", "Ollama's log is in the report");
   const text = await (await get("/journal?lines=50")).text();
-  assert.match(text, /agent 36 started/);
+  assert.match(text, /agent 37 started/);
   assert.ok(fs.existsSync(path.join(modelsDir, "..", "journal.log")), "the journal lives on the disk beside the models");
 });
 
@@ -745,4 +745,40 @@ test("a chat model in numbered parts is fetched whole, listed as one model, and 
   // With the parts gone the name is Ollama's again.
   const gone = await chat({ model: name, messages: [{ role: "user", content: "hi" }] });
   assert.equal(gone[0].got?.model, name, "carried to Ollama as any other model");
+});
+
+test("a lookup table in a file of its own is fetched under its name and linked in as the set's last part; it goes with the set", async () => {
+  const repo = TABLE_MODEL.id;
+  const stem = "DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS";
+  const parts = [1, 2, 3, 4, 5].map((n) => `${stem}-0000${n}-of-00006.gguf`);
+  const last = `${stem}-00006-of-00006.gguf`;
+  const table = "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf";
+  const dir = path.join(modelsDir, ...repo.split("/"));
+  // Five parts of six are a set only with a table, and a table is one plain file of the repository.
+  assert.equal((await post("/download-split", { repo, files: parts })).status, 400, "a part short and no table");
+  assert.equal((await post("/download-split", { repo, files: [...parts, last], table })).status, 400, "a whole set and a table too");
+  assert.equal((await post("/download-split", { repo, files: parts, table: last })).status, 400, "a numbered part as the table");
+  assert.equal((await post("/download-split", { repo, files: parts, table: "../Engram.gguf" })).status, 400, "a path out of the folder");
+  assert.equal((await post("/download-split", { repo, files: parts, table: "notes.txt" })).status, 400, "no GGUF");
+  const res = await post("/download-split", { repo, files: parts, table });
+  const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.at(-1).status, "success", JSON.stringify(lines.at(-1)));
+  assert.ok(lines.some((l) => l.status === `file 6 of 6: ${table}`), "the table comes after the parts, as one more file");
+  // The table lies under its own name, and the last part's name is a link to it.
+  assert.deepEqual(fs.readdirSync(dir).sort(), [...parts, last, table].sort());
+  assert.deepEqual([fs.lstatSync(path.join(dir, last)).isSymbolicLink(), fs.readlinkSync(path.join(dir, last))], [true, table]);
+  assert.equal(fs.readFileSync(path.join(dir, last)).toString("latin1", 0, 4), "GGUF", "llama.cpp opens the table through the link");
+  // One model in the list, six parts: neither the link nor the table is a model of its own.
+  const listed = (await (await get("/models")).json()).models.filter((m) => m.repo === repo);
+  assert.deepEqual(listed.map((m) => [m.file, m.engine, m.parts]), [[parts[0], "llama", 6]]);
+  // Asked for again, nothing is fetched twice.
+  const again = (await (await post("/download-split", { repo, files: parts, table })).text()).trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(again.map((l) => l.status), ["already here", "success"]);
+  // A second build's link keeps the table when the first set goes; the last set takes it along.
+  fs.symlinkSync(table, path.join(dir, "Other-IQ1_M-00006-of-00006.gguf"));
+  assert.equal((await del("/models", { repo, file: parts[0] })).status, 200);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["Other-IQ1_M-00006-of-00006.gguf", table].sort());
+  assert.deepEqual((await (await get("/models")).json()).models.filter((m) => m.repo === repo), [], "a table and a link alone are no model");
+  assert.equal((await del("/models", { repo, file: "Other-IQ1_M-00001-of-00006.gguf" })).status, 200);
+  assert.equal(fs.existsSync(dir), false);
 });

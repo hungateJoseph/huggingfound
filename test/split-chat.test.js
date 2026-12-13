@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { CARDS, FILES, SPLIT_MODEL, startStubHub } from "./stub-hub.js";
+import { CARDS, FILES, SPLIT_MODEL, TABLES, TABLE_MODEL, startStubHub } from "./stub-hub.js";
 import { startStubAgent } from "./stub-agent.js";
 import { startStubOllama } from "./stub-ollama.js";
 
@@ -24,6 +24,10 @@ const FIRST = "DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf";
 const ELSEWHERE = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-Strata-GGUF" };
 FILES[ELSEWHERE.id] = FILES[ID];
 CARDS[ELSEWHERE.id] = "---\nlicense: mit\n---\n# DeepSeek V4 Flash for Strata\n\nQuantized shards with the lookup table in a file of its own.\n\n## Usage\n\nAs of this writing these files run in **Strata** (a separate lookup file is not yet in llama.cpp).\n";
+// The same files again, with the last part of each set a lookup table inside the set.
+const WITHIN = { ...SPLIT_MODEL, id: "unsloth/DeepSeek-V4.1-Flash-1017-GGUF" };
+FILES[WITHIN.id] = FILES[ID];
+for (const f of FILES[ID]) if (/-00003-of-00003\.gguf$/.test(f.rfilename)) TABLES.add(`${WITHIN.id}/${f.rfilename}`);
 let stub;
 let ollama;
 let agent;
@@ -31,7 +35,7 @@ let server;
 let base;
 
 before(async () => {
-  stub = await startStubHub({ extraModels: [SPLIT_MODEL, ELSEWHERE] });
+  stub = await startStubHub({ extraModels: [SPLIT_MODEL, ELSEWHERE, TABLE_MODEL, WITHIN] });
   ollama = await startStubOllama();
   agent = await startStubAgent();
   server = createServer({ adult: true, envFile: path.join(home, ".env"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false });
@@ -61,6 +65,24 @@ test("a model whose own page says llama.cpp cannot load its files carries that s
   assert.deepEqual(plan.caution, { says: "As of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp)." });
   // A page that says no such thing leaves the plan as it was.
   assert.equal((await (await get(`/api/model?id=${ID}`)).json()).plan.caution, undefined);
+});
+
+test("a lookup table among the files takes room on the disk and none on the card, in a file of its own or inside the set", async () => {
+  // Five numbered parts of six, and the table where the sixth would be: one whole set.
+  const { plan, choice } = await (await get(`/api/model?id=${TABLE_MODEL.id}`)).json();
+  assert.deepEqual([plan.runnable, plan.needsGpu, plan.file.split, plan.file.parts.length], [false, true, true, 5]);
+  assert.equal(plan.file.table, "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf");
+  assert.deepEqual([Math.round(plan.file.gb), Math.round(plan.file.tableGb), Math.round(plan.tierGb)], [175, 103, 72]);
+  assert.match(plan.reason, /comes as 6 files that load together \(175\.1 GB\)/);
+  assert.match(plan.reason, /103\.0 GB is a lookup table the model reads from the machine's disk as it runs, so the GPU has to hold only the other 72\.1 GB/);
+  assert.deepEqual([choice.tier, choice.diskGb], [141, 210], "one 141 GB card for 72 GB of weights, a disk for all 175 GB");
+  // Only the big files were asked what they are, each for its first kilobyte.
+  const asked = stub.requests.filter((r) => r.path.startsWith(`/${TABLE_MODEL.id}/resolve/`));
+  assert.deepEqual(asked.map((r) => [r.path.split("/").pop(), r.range]), [["DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf", "bytes=0-1023"]]);
+  // A table that is a numbered part of the set is counted out of the card's share the same way.
+  const within = await (await get(`/api/model?id=${WITHIN.id}`)).json();
+  assert.deepEqual([within.plan.file.parts.length, within.plan.file.table, Math.round(within.plan.file.tableGb), Math.round(within.plan.tierGb)], [3, undefined, 72, 72]);
+  assert.equal(within.choice.tier, 141, "the same files with no table among them want two cards");
 });
 
 test("on a rented machine its one step is the agent's download of every part, and it is removed as the agent's file", async () => {
@@ -93,4 +115,27 @@ test("on a rented machine its one step is the agent's download of every part, an
   assert.equal((await post("/api/remove", after.remove[0])).status, 200);
   assert.deepEqual(agent.state.deleted.at(-1), `${ID}/${FIRST}`);
   assert.equal((await (await get(`/api/model?id=${ID}`)).json()).plan.steps[0].done, false);
+});
+
+test("the machine is handed the table with the parts, and one from before it could link a table is replaced first", async () => {
+  agent.state.version = 36;
+  const old = (await (await get(`/api/model?id=${TABLE_MODEL.id}`)).json()).plan;
+  assert.deepEqual([old.runnable, old.staleMachine], [false, true]);
+  assert.match(old.reason, /lookup table is a file of its own/);
+  // A set with its table inside needs nothing new of the machine.
+  assert.equal((await (await get(`/api/model?id=${WITHIN.id}`)).json()).plan.runnable, true);
+  agent.state.version = 37;
+  const { plan } = await (await get(`/api/model?id=${TABLE_MODEL.id}`)).json();
+  assert.equal(plan.runnable, true, plan.reason);
+  const step = plan.steps[0];
+  assert.match(step.title, /^Download the model's 6 files on the rented GPU \(175\.1 GB\)$/);
+  assert.deepEqual([step.args.files.length, step.args.table], [5, "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf"]);
+  const { id } = await (await post("/api/run", { kind: step.kind, args: step.args, model: TABLE_MODEL.id, title: step.title })).json();
+  assert.match(await (await get(`/api/runs/${id}`)).text(), /file 1 of 6: /);
+  assert.deepEqual([agent.state.downloads.at(-1).files.length, agent.state.downloads.at(-1).table], [5, step.args.table]);
+  // A numbered part or a path out of the folder is no table.
+  for (const table of ["DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-00006-of-00006.gguf", "../Engram.gguf", "notes.txt"]) {
+    assert.equal((await post("/api/run", { kind: step.kind, args: { ...step.args, table } })).status, 400, table);
+  }
+  assert.deepEqual((await (await get(`/api/model?id=${TABLE_MODEL.id}`)).json()).plan.tryWith, { kind: "chat", model: `hf.co/${TABLE_MODEL.id}:IQ2_XXS` });
 });

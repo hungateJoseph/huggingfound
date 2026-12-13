@@ -144,7 +144,7 @@ export function runRoutes({ chatServer, civitaiTokenFor, env, fetchImpl, hosted,
             : body.kind === "pull-image-repo"
               ? pullImageRepoOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, gb: Number(args.gb) || 0, machine, restarted })
             : body.kind === "pull-chat-split"
-              ? pullChatSplitOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, gb: Number(args.gb) || 0, machine, restarted })
+              ? pullChatSplitOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, gb: Number(args.gb) || 0, machine, restarted, table: typeof args.table === "string" ? args.table : "" })
             : body.kind === "pull-addon"
               ? pullAddonOnAgent(String(args.repo ?? ""), args.files, fetchImpl, agent, { owner, token, machine, restarted, sources: args.sources ?? null, civitaiToken: civitaiTokenFor(ctx) })
               : pullImageOnAgent(String(args.repo ?? ""), String(args.file ?? ""), fetchImpl, agent, { owner, token, machine, restarted });

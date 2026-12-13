@@ -44,7 +44,9 @@ function rentLabel(offer, doubted) {
 function rentAskHtml(choice, plan) {
   const back = choice.gpuOnly ? "" : `<button class="ghost" data-where="local">Run it on my computer instead</button>`;
   const wanted = (state.rentTiers ?? []).find((t) => t.gb === choice.tier);
-  const size = choice.tier ? `This ${plan.file?.gb ? `${plan.file.gb.toFixed(1)} GB ` : ""}${plan.file?.repo ? "model" : "file"} wants ${wanted?.count > 1 ? `${wanted.count} cards of ${wanted.gb / wanted.count} GB in one machine` : `a ${choice.tier} GB card`}.` : "This file is bigger than any size on offer.";
+  // A lookup table among the files stays on the disk: the card is sized for the rest.
+  const onCard = plan.file?.tableGb && plan.tierGb ? `The ${plan.tierGb.toFixed(1)} GB of this model that loads onto the GPU` : `This ${plan.file?.gb ? `${plan.file.gb.toFixed(1)} GB ` : ""}${plan.file?.repo ? "model" : "file"}`;
+  const size = choice.tier ? `${onCard} wants ${wanted?.count > 1 ? `${wanted.count} cards of ${wanted.gb / wanted.count} GB in one machine` : `a ${choice.tier} GB card`}.` : "This file is bigger than any size on offer.";
   // A machine that exists but is stopped (it stops itself when idle) is
   // started again, not replaced.
   const r = state.rental;

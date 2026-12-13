@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { chooseFile, createHub, diffusersFolder, quantTag, repoFiles, splitSets, summarize } from "../src/hf.js";
+import { chooseFile, createHub, diffusersFolder, quantTag, repoFiles, splitSets, summarize, tableOnly } from "../src/hf.js";
 import { FILES, MODELS, startStubHub } from "./stub-hub.js";
 
 let stub;
@@ -78,6 +78,42 @@ test("a chat model in numbered parts is one choice: the whole 4-bit set, never o
   assert.equal(chooseFile([...files, { name: "DeepSeek-V4-Flash-0731-Q4_K_M.gguf", gb: 150 }], "ollama").split, undefined);
   // The draft module alone is not a chat model.
   assert.equal(chooseFile([{ name: "dspark-DeepSeek-V4-Flash-0731-Q8_0.gguf", gb: 10 }], "ollama"), null);
+});
+
+test("a lookup table in a file of its own stands for a set's last part, and is never a model by itself", () => {
+  const part = (n, gb) => ({ name: `DeepSeek-V4.1-Flash-1017-Coder-IQ2_XXS-0000${n}-of-00006.gguf`, gb });
+  const table = { name: "DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf", gb: 103, table: true };
+  const files = [part(1, 0.01), part(2, 19.8), part(3, 19.9), part(4, 19.7), part(5, 12.7), table, { name: "mmproj-BF16.gguf", gb: 0.9 }, { name: "lora/Coder-LoRA.gguf", gb: 0.4 }];
+  const pick = chooseFile(files, "ollama");
+  assert.deepEqual([pick.split, pick.parts.length, pick.table, pick.tableGb, Math.round(pick.gb)], [true, 5, table.name, 103, 175]);
+  // Unmarked, the big file is no part of anything and the set stays a part short.
+  const plain = files.map((f) => ({ name: f.name, gb: f.gb }));
+  assert.deepEqual(splitSets(plain), []);
+  // Nor does a table fill a hole anywhere but at the end.
+  assert.deepEqual(splitSets(files.filter((f) => f !== files[2])), []);
+  // A table inside the numbered set is counted, and nothing else changes.
+  const within = [part(1, 0.01), part(2, 19.8), part(3, 19.9), part(4, 19.7), part(5, 12.7), { ...part(6, 103), table: true }];
+  assert.deepEqual(splitSets(within).map((s) => [s.parts.length, s.table, s.tableGb]), [[6, undefined, 103]]);
+  // A LoRA adapter beside the model is not the model.
+  assert.equal(chooseFile([{ name: "lora/Model-LoRA.gguf", gb: 0.4 }], "ollama"), null);
+  assert.equal(chooseFile([{ name: "Florabella-7B-Q4_K_M.gguf", gb: 4 }], "ollama").name, "Florabella-7B-Q4_K_M.gguf");
+});
+
+test("a GGUF is known for a lookup table by its start: one tensor, llama.cpp's per-layer token embedding", () => {
+  const head = (tensors, name) => {
+    const b = Buffer.alloc(64 + name.length);
+    b.write("GGUF", 0, "latin1");
+    b.writeUInt32LE(3, 4);
+    b.writeBigUInt64LE(BigInt(tensors), 8);
+    b.writeBigUInt64LE(BigInt(name.length), 24);
+    b.write(name, 32, "latin1");
+    return b;
+  };
+  assert.equal(tableOnly(head(1, "per_layer_token_embd.weight")), true);
+  assert.equal(tableOnly(head(46, "per_layer_token_embd.weight")), false, "a model with the table among its tensors");
+  assert.equal(tableOnly(head(1, "token_embd.weight")), false);
+  assert.equal(tableOnly(Buffer.from("<html>not found</html>")), false);
+  assert.equal(tableOnly(Buffer.alloc(0)), false);
 });
 
 test("chooseFile keeps image models at 8 bits and accepts a single safetensors", () => {

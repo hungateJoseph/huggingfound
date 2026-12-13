@@ -24,9 +24,10 @@ function downloadSteps(route, data) {
   }
   if (route === "/download-split") {
     const total = 72 * 1024 ** 3;
-    const names = data.files.map((f) => f.split("/").pop());
+    // A lookup table in a file of its own comes after the parts, as one more file.
+    const names = [...data.files, ...(data.table ? [data.table] : [])].map((f) => f.split("/").pop());
     // As the real agent lists it: one model, by its first part, run by llama.cpp.
-    return { lines: [{ status: `file 1 of ${names.length}: ${names[0]}` }, { status: `downloading ${names[0]}`, total, completed: total, file: names[0] }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: [...names].sort()[0], gb: 144.4, engine: "llama", parts: names.length }) };
+    return { lines: [{ status: `file 1 of ${names.length}: ${names[0]}` }, { status: `downloading ${names[0]}`, total, completed: total, file: names[0] }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: data.files.map((f) => f.split("/").pop()).sort()[0], gb: 144.4, engine: "llama", parts: names.length }) };
   }
   const total = 1.3 * 1024 ** 3;
   return { lines: [{ status: `file 1 of ${data.files.length}: ${data.files[0].from}` }, { status: `downloading ${data.files[0].from}`, total, completed: total, file: data.files[0].from }, { status: "merging the parts into one checkpoint" }, { status: "success" }], done: () => data.__state.files.push({ repo: data.repo, file: data.into, gb: 6.5 }) };
@@ -74,7 +75,7 @@ export function startStubAgent() {
         return res.end(JSON.stringify({ error: "Bad model name" }));
       }
       if (["/download", "/download-addon", "/download-repo", "/download-folder", "/download-split"].includes(req.url)) {
-        state.downloads.push(req.url === "/download-split" ? { repo: data.repo, files: data.files, split: true, gb: data.gb ?? null, token: data.token ?? null } : req.url === "/download" ? { repo: data.repo, file: data.file, token: data.token ?? null } : req.url === "/download-addon" ? { repo: data.repo, files: data.files, addon: true, token: data.token ?? null } : req.url === "/download-repo" ? { repo: data.repo, files: data.files, token: data.token ?? null } : { repo: data.repo, files: data.files, into: data.into, token: data.token ?? null });
+        state.downloads.push(req.url === "/download-split" ? { repo: data.repo, files: data.files, split: true, table: data.table ?? null, gb: data.gb ?? null, token: data.token ?? null } : req.url === "/download" ? { repo: data.repo, file: data.file, token: data.token ?? null } : req.url === "/download-addon" ? { repo: data.repo, files: data.files, addon: true, token: data.token ?? null } : req.url === "/download-repo" ? { repo: data.repo, files: data.files, token: data.token ?? null } : { repo: data.repo, files: data.files, into: data.into, token: data.token ?? null });
         Object.defineProperty(data, "__state", { value: state, enumerable: false });
       }
       res.setHeader("Content-Type", "application/json");
