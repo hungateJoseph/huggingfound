@@ -250,7 +250,8 @@ test("renting on credit is for a signed-in, verified person with an hour of the 
 test("the site's owner rents any card and disk on credit from the first day, with the credit to pay for it", async () => {
   const dir = tmp("owner");
   const ledger = createLedger({ dir });
-  const fetchImpl = async () => new Response(JSON.stringify({ balanceAmount: 500, billingMode: "PREPAID" }));
+  const site = { balance: 500, asked: 0 };
+  const fetchImpl = async () => new Response(JSON.stringify({ balanceAmount: (site.asked++, site.balance), billingMode: "PREPAID" }));
   const managed = createManaged({ ledger, file: path.join(dir, "machines.json"), keys: { runpod: "rpa_site_key_0123456789abcdef" }, fetchImpl, runpodBase: "http://runpod.test", log: () => {}, owner: (user) => user?.id === B });
   const ask = (id, args) => managed.for(id, () => verified(id)).guard({ provider: "runpod", diskGb: 50, ...args });
   ledger.add(A, { kind: "topup", micros: toMicros(25), key: "a1" });
@@ -265,6 +266,14 @@ test("the site's owner rents any card and disk on credit from the first day, wit
   managed.checkTopup(verified(B), 10000);
   // An hour of the card is still to be paid for, as for anyone.
   await assert.rejects(ask(B, { basePricePerHour: 30 }), (err) => err.status === 402 && err.credit.need === 33);
+  // The site's own account short of two hours of the card: anyone else is told it is paused, the owner what is there and what it takes.
+  site.balance = 8;
+  managed.for(B, () => verified(B)).drop("runpod:float");
+  await assert.rejects(ask(A, { basePricePerHour: 0.44 }), /paused for the moment, on HuggingFound's side/);
+  await assert.rejects(ask(B, { basePricePerHour: 10.58 }), (err) => err.status === 503 && /The site's own RunPod account \(the one HF_CREDIT_RUNPOD_KEY belongs to\) holds \$8\.00\. A machine is rented on credit only with two hours of its card there, \$21\.16 for this one\./.test(err.message));
+  // Topped up, the owner's next press finds it: RunPod is asked again, not answered from a few minutes ago.
+  site.balance = 40;
+  await ask(B, { basePricePerHour: 10.58 });
 });
 
 test("a payment becomes credit once; a refund takes it back, and a dispute takes it back, freezes the account and stops its machine", async () => {

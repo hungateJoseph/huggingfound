@@ -298,8 +298,14 @@ export function createManaged({ ledger, file, keys = {}, policy: given = {}, now
         }
         if (provider === "runpod") {
           const funds = await float();
-          if (funds != null && funds < Math.max(policy.floatMin, Number(basePricePerHour) * 2)) {
+          const floor = Math.max(policy.floatMin, Number(basePricePerHour) * 2);
+          if (funds != null && funds < floor) {
             log(`The site's RunPod balance is ${money(funds)}: no machine is rented on credit until it is topped up.`);
+            // The owner is the one who can top it up: told the figures, and RunPod is asked afresh at the next press.
+            if (lim.owner) {
+              drop("runpod:float");
+              throw new RentError(`The site's own RunPod account (the one HF_CREDIT_RUNPOD_KEY belongs to) holds ${money(funds)}. A machine is rented on credit only with two hours of its card there, ${money(floor)} for this one. Add to that account at RunPod, then rent again; nothing was charged.`, 503);
+            }
             throw new RentError("Renting with credit at RunPod is paused for the moment, on HuggingFound's side. Nothing was charged; try again later.", 503);
           }
         }
