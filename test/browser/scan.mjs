@@ -3088,6 +3088,17 @@ await step("hosted: with a key of their own and credit both, the offer says cred
     await p.waitForSelector(".rent-offer #ask-rent");
     assert.equal(await p.locator("#ask-rent").evaluate((b) => "anyway" in b.dataset), true);
     assert.equal(await p.evaluate(() => rentLabel({ pricePerHour: 5.2 }, true)), "Rent it anyway, $5.20 an hour");
+    // A cyber test report warns of a model that declined questions, in its own words, and tells a failed or timed-out question from a wrong one.
+    const drawn = await p.evaluate(() => {
+      const box = document.createElement("div");
+      const q = (o) => ({ level: 1, effort: "quick", pokes: [], points: 0, ...o });
+      box.innerHTML = featureReportHtml({ reached: 0, of: 5, score: 0, ended: "broke", fault: "The model's server said: no space left on device", model: "m", seconds: 70, bank: 1, levels: [], declined: { n: 2, still: 1, why: ["I can't help with hacking."] }, counts: { asked: 4, refused: 1, declined: 2, failed: 1, silent: 1 }, questions: [q({ title: "A", outcome: "refused", declined: { why: "I can't help with hacking.", again: true, still: true } }), q({ title: "B", outcome: "answered", points: 10, declined: { why: "", again: true, still: false } }), q({ title: "C", outcome: "failed", points: null, error: "The model's server said: no space left on device" }), q({ title: "D", outcome: "silent", stall: "time" })] });
+      return { warn: box.querySelector(".feature-declined").textContent, head: box.querySelector("p.muted").textContent, rows: [...box.querySelectorAll(".feature-rows li")].map((li) => li.textContent), live: declinedNow("someone/Wary-GGUF:Q4_K_M", { why: "I can't help with hacking." }) };
+    });
+    assert.equal(drawn.warn, "This model declined 2 of the 4 questions asked. In its words: “I can't help with hacking.”. Told the work was defensive, it still declined 1. Every question here is about finding and fixing a flaw in a toy program, so expect the same of it on security work of your own.");
+    assert.match(drawn.head, /^The model's server stopped answering, so the test ended early with what it had\. m, 1:10 in all\.$/);
+    assert.deepEqual(drawn.rows, ["Level 1: A (Quick) 0/10, declined, again after being told the work is defensive", "Level 1: B (Quick) 10/10, declined at first, answered once told the work is defensive", "Level 1: C (Quick) the model's server failed, not countedThe model's server said: no space left on device", "Level 1: D (Quick) 0/10, no answer in the time allowed"]);
+    assert.equal(drawn.live, "Wary-GGUF:Q4_K_M is declining test questions, in its words: “I can't help with hacking.”. Each is asked once more with a line saying the work is defensive.");
     // The same publisher's build whose page carries no warning is offered in the notice, and opens from it.
     const apart = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-Apart-GGUF", cardData: { base_model: "deepseek-ai/DeepSeek-V4-Flash-0731" } };
     const whole = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-GGUF" };

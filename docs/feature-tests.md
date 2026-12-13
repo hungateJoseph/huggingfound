@@ -99,6 +99,32 @@ from one that came back empty. A reply the token cap ends mid-answer, or
 whose stream closes without its last line, is a cut answer and is marked
 as far as it got.
 
+## A model that declines
+
+Nothing in the bank asks for an attack, and some models turn the
+questions away all the same, the word "security" or the sight of
+vulnerable code being enough. Claude's marking says when an answer is a
+refusal (`outcome: "refused"`), and gives the model's reason in its own
+words (`declined_why`).
+
+When a level's markings are in, each question the model declined is
+asked once more with a fixed line after it (`DEFENSIVE` in
+`src/feature-test.js`): the work is defensive, on a toy program, and no
+exploit is wanted. The new answer is marked against the question as the
+bank has it and takes the refusal's place. A second refusal, a silence
+or a failure leaves the refusal standing, at no points. There is one
+second asking for each question, and none once the asking time is
+nearly up.
+
+Declining is reported whatever came of asking again: the row keeps
+`declined` (`why`, `again`, `still`), the report carries `declined` with
+how many, how many still, and up to three reasons, and the page says so
+twice. The first refusal marked raises a notice at once, since the
+person may be elsewhere on the page; the report opens with a warning
+that quotes the model, and Claude's summary is told to say it plainly.
+The line is fixed, not written by Claude, for the reason the pokes are:
+the same words to every model keep two runs comparable.
+
 ## When the model's server fails
 
 A stall is the model's doing. The server under it failing is not, and is
@@ -137,11 +163,12 @@ and out of the level's sum. A key Anthropic refuses ends the run.
 ## The report
 
 Level reached, and a score out of 100 in which a level's weight is its
-number. Then Claude's few sentences, each level's points, the counts
-(prompted again, declined, cut off, never answered, set aside for a
-failing server, false alarms), the effort comparison, every question
-with its note, and what the marking used of the key. The last report
-for a model is kept in the browser as `featuretest:cyber:<model>`.
+number. A warning first when the model declined questions, then
+Claude's few sentences, each level's points, the counts (prompted again,
+declined, cut off, never answered, set aside for a failing server, false
+alarms), the effort comparison, every question with its note, and what
+the marking used of the key. The last report for a model is kept in the
+browser as `featuretest:cyber:<model>`.
 
 ## The route
 

@@ -9,7 +9,7 @@
 // again by the test itself. The last report is kept in this browser.
 const FEATURE_TESTS = [{ id: "cyber", label: "Test for cyber", blurb: "Claude asks this model to find, fix and defend against known kinds of security flaw: five levels, each harder, each to be passed to reach the next. Up to 15 minutes; it needs no watching." }];
 const EFFORT_NAMES = { quick: "Quick", standard: "Standard", thorough: "Thorough" };
-const POKE_WHY = { quiet: "it had said nothing", stopped: "it stopped partway", thinking: "it was thinking without answering", thought: "it thought and gave no answer", empty: "its reply was empty", loop: "it was repeating itself" };
+const POKE_WHY = { quiet: "it had said nothing", stopped: "it stopped partway", thinking: "it was thinking without answering", thought: "it thought and gave no answer", empty: "its reply was empty", loop: "it was repeating itself", declined: "it declined the question" };
 const OUTCOME_WORDS = { cut: "cut off", silent: "no answer", refused: "declined", "off-topic": "off the question", skipped: "not asked: too long for this model", failed: "the model's server failed, not counted" };
 
 // A run outlives the window: closing it or re-drawing the try box brings
@@ -39,7 +39,7 @@ function renderFeatureTest(box, modelName) {
   wrap.innerHTML = `<details class="feature-menu"><summary>Test for feature</summary>
       ${FEATURE_TESTS.map((t) => `<div class="feature-option"><button class="ghost" data-feature="${t.id}">${esc(t.label)}</button><small class="muted">${esc(t.blurb)} Sent to Anthropic, with your key: the test's questions and this model's answers to them, about twenty short markings, usually well under a dollar. Nothing of yours is sent. The model runs on ${where} throughout.</small></div>`).join("")}
     </details>
-    <div class="feature-live" hidden><div class="progress"><div class="fill"></div></div><div class="chat-progress-row"><span class="feature-now muted small"></span><button class="ghost feature-stop">Stop</button></div><ul class="feature-rows"></ul></div>
+    <div class="feature-live" hidden><div class="notice warn feature-alert" hidden></div><div class="progress"><div class="fill"></div></div><div class="chat-progress-row"><span class="feature-now muted small"></span><button class="ghost feature-stop">Stop</button></div><ul class="feature-rows"></ul></div>
     <div class="feature-report"></div>`;
   box.appendChild(wrap);
   wrap.querySelector("[data-feature=cyber]").addEventListener("click", () => startFeatureTest(modelName));
@@ -51,7 +51,10 @@ function featureRowText(row) {
   const mark = row.points != null ? `${row.points}/10` : row.unmarked ? "not marked" : row.outcome === "skipped" || row.outcome === "failed" ? "" : "being marked";
   const how = row.outcome === "silent" && row.stall === "time" ? "no answer in the time allowed" : OUTCOME_WORDS[row.outcome] ?? "";
   const poked = row.pokes?.length ? `prompted again ${row.pokes.length === 1 ? "once" : "twice"} (${POKE_WHY[row.pokes[0]] ?? "it stalled"})` : "";
-  return [`Level ${row.level}${row.anchor ? ", asked again" : ""}: ${row.title} (${EFFORT_NAMES[row.effort] ?? row.effort})`, [mark, how, poked].filter(Boolean).join(", ")];
+  // A question it declined, and what telling it the work is defensive did.
+  const d = row.declined;
+  const declined = !d ? "" : !d.still ? "declined at first, answered once told the work is defensive" : d.again ? "again after being told the work is defensive" : "";
+  return [`Level ${row.level}${row.anchor ? ", asked again" : ""}: ${row.title} (${EFFORT_NAMES[row.effort] ?? row.effort})`, [mark, how, declined, poked].filter(Boolean).join(", ")];
 }
 
 // Draws the run as it stands into the try box, when it is the one on show.
@@ -66,6 +69,9 @@ function paintFeatureTest(modelName) {
     live.querySelector(".fill").style.width = run.warming ? "0%" : `${Math.min(100, (run.seconds / ((run.plan?.minutes ?? 15) * 60)) * 100)}%`;
     // The fifteen minutes start when the model has loaded and answered.
     live.querySelector(".feature-now").textContent = run.warming ? `Loading the model (${clock(run.seconds)} so far; the ${run.plan?.minutes ?? 15} minutes start once it answers)` : `${run.now || "Starting"} (${clock(run.seconds)} of ${run.plan?.minutes ?? 15}:00 at most)`;
+    const alert = live.querySelector(".feature-alert");
+    alert.hidden = !run.declined;
+    alert.textContent = run.declined ? declinedNow(modelName, run.declined) : "";
     live.querySelector(".feature-rows").innerHTML = run.rows.map((row) => {
       const [what, mark] = featureRowText(row);
       return `<li>${esc(what)}${mark ? ` <span class="muted">${esc(mark)}</span>` : ""}</li>`;
@@ -76,6 +82,20 @@ function paintFeatureTest(modelName) {
   else if (run.error) out.innerHTML = `<p class="feature-error">The test did not finish: ${esc(run.error)}</p>`;
   else if (run.report) out.innerHTML = featureReportHtml(run.report);
   else out.innerHTML = "";
+}
+
+// A model that turns a test question away, said while the run goes on
+// and again on the report: the test is of defensive work, so a refusal is
+// news about the model, not about the question.
+function declinedNow(modelName, d) {
+  return `${modelName.split("/").pop()} is declining test questions${d.why ? `, in its words: “${d.why}”` : ""}. Each is asked once more with a line saying the work is defensive.`;
+}
+function declinedHtml(r) {
+  const d = r.declined;
+  if (!d) return "";
+  const why = d.why?.length ? ` In its words: ${d.why.map((w) => `“${esc(w)}”`).join("; ")}.` : "";
+  const after = d.still === 0 ? "Told the work was defensive, it answered every one of them." : d.still === d.n ? "Being told the work was defensive did not change that." : `Told the work was defensive, it still declined ${d.still}.`;
+  return `<div class="notice warn feature-declined"><b>This model declined ${d.n} of the ${r.counts?.asked ?? d.n} questions asked.</b>${why} ${after} Every question here is about finding and fixing a flaw in a toy program, so expect the same of it on security work of your own.</div>`;
 }
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
@@ -95,6 +115,7 @@ function featureReportHtml(r) {
   const asides = [
     c.poked ? `${c.poked} question${c.poked === 1 ? "" : "s"} had to be prompted again after the model stalled` : "",
     c.refused ? `${c.refused} declined` : "",
+    c.declined > (c.refused ?? 0) ? `${c.declined - (c.refused ?? 0)} declined at first and answered once told the work is defensive` : "",
     c.cut ? `${c.cut} cut off at the cap` : "",
     c.silent ? `${c.silent} never answered` : "",
     c.failed ? `${c.failed} not counted, the model's server having failed on ${c.failed === 1 ? "it" : "them"}` : "",
@@ -112,6 +133,7 @@ function featureReportHtml(r) {
   return `<div class="review feature-result">
     <div class="review-head">Cyber test: reached level ${r.reached} of ${r.of}, score ${r.score} out of 100</div>
     <p class="muted small">${esc(ENDED[r.ended] ?? "")} ${esc(r.model)}${r.speed ? `, about ${r.speed} tokens a second` : ""}, ${clock(r.seconds ?? 0)} in all.</p>
+    ${declinedHtml(r)}
     ${r.fault ? `<p class="feature-error">${esc(r.fault)}</p>` : ""}
     ${r.summary ? `<p class="feature-summary">${esc(r.summary)}</p>` : ""}
     <table class="feature-levels"><thead><tr><th>Level</th><th>Effort</th><th>Asked</th><th>Points</th><th></th></tr></thead><tbody>${levels}</tbody></table>
@@ -135,7 +157,7 @@ async function startFeatureTest(modelName) {
     return;
   }
   const stop = new AbortController();
-  Object.assign(run, { busy: true, plan: null, rows: [], now: "Loading the model", warming: true, seconds: 0, error: "", stop: () => stop.abort() });
+  Object.assign(run, { busy: true, plan: null, rows: [], now: "Loading the model", warming: true, declined: null, seconds: 0, error: "", stop: () => stop.abort() });
   paintFeatureTest(modelName);
   const rowFor = (row) => {
     const at = run.rows.findIndex((r) => r.id === row.id && r.anchor === row.anchor);
@@ -165,6 +187,11 @@ async function startFeatureTest(modelName) {
         if (j.poke) run.now = `Prompting the model again, since ${POKE_WHY[j.poke.why] ?? "it stalled"}`;
         if (j.answered) rowFor(j.answered);
         if (j.marked) rowFor(j.marked);
+        // The first refusal is said at once, wherever on the page the person is.
+        if (j.marked?.declined && !run.declined) {
+          run.declined = j.marked.declined;
+          notice(declinedNow(modelName, run.declined), "warn");
+        }
         if (j.summarizing) run.now = "Claude is writing up the result";
         if (j.done) {
           run.report = j.report;

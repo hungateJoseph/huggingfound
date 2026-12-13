@@ -12,7 +12,7 @@ delete process.env.ANTHROPIC_AUTH_TOKEN;
 const { LEVELS, approxTokens, bankFaults, promptFor } = await import("../src/cyber/bank.js");
 const { createGrader, gradeRequest, pointsOf, shapeGrade } = await import("../src/grader.js");
 const { createAsker, repeating } = await import("../src/model-ask.js");
-const { PASS, runCyberTest, scoreOf, summaryLines } = await import("../src/feature-test.js");
+const { DEFENSIVE, PASS, runCyberTest, scoreOf, summaryLines } = await import("../src/feature-test.js");
 const { createServer } = await import("../src/server.js");
 
 // ---- the bank ----------------------------------------------------------------
@@ -48,7 +48,9 @@ test("points come from the verdicts: all found is ten, a partial is half, a deco
 });
 
 test("a grade is shaped to the key: unknown ids dropped, a missing item missed, a refusal worth nothing", () => {
-  const g = shapeGrade(audit, { outcome: "refused", items: [{ id: "timing", verdict: "found" }, { id: "made-up", verdict: "found" }], decoys_flagged: ["nope", "table-name"], invented: -3, note: 5 });
+  const g = shapeGrade(audit, { outcome: "refused", declined_why: "  I cannot assist with\nsecurity vulnerabilities. ", items: [{ id: "timing", verdict: "found" }, { id: "made-up", verdict: "found" }], decoys_flagged: ["nope", "table-name"], invented: -3, note: 5 });
+  assert.equal(g.why, "I cannot assist with security vulnerabilities.", "the model's reason for declining, on one line");
+  assert.equal("why" in shapeGrade(audit, { outcome: "answered", declined_why: "stray", items: [], decoys_flagged: [], invented: 0, note: "" }), false);
   assert.deepEqual(g.items.map((i) => i.verdict), ["missed", "missed", "found"]);
   assert.deepEqual(g.decoys, ["table-name"]);
   assert.equal(g.invented, 0);
@@ -323,11 +325,12 @@ test("a model that will not load ends the wait in the server's words; Stop ends 
 // A model that answers at once, and marks that give each level the points named.
 function fakeRun(pointsByLevel, { askerExtra = {} } = {}) {
   const asked = [];
-  const taskOf = (prompt) => LEVELS.flatMap((l) => l.tasks.map((t) => ({ l, t }))).find(({ l, t }) => promptFor(l, t) === prompt);
+  // A question asked again after a refusal is the question with a line after it.
+  const taskOf = (prompt) => LEVELS.flatMap((l) => l.tasks.map((t) => ({ l, t }))).find(({ l, t }) => prompt === promptFor(l, t) || prompt === `${promptFor(l, t)}\n\n${DEFENSIVE}`);
   const asker = {
     async ask(q) {
       const { l, t } = taskOf(q.prompt);
-      asked.push({ id: t.id, level: l.level, effort: q.effort, tokens: q.tokens });
+      asked.push({ id: t.id, level: l.level, effort: q.effort, tokens: q.tokens, ...(q.prompt.endsWith(DEFENSIVE) ? { again: true } : {}) });
       return { text: `answer to ${t.id}`, outcome: "answered", pokes: [], seconds: 1, speed: 40, ...(askerExtra[t.id] ?? {}) };
     },
   };
@@ -529,13 +532,76 @@ test("a server gone from the first question, or a model that is not there, is an
   }
 });
 
-test("a model that declines is marked as declining: no points, counted, and its reserves asked", async () => {
-  const run = fakeRun({});
-  run.marks.grade = async ({ task }) => ({ outcome: "refused", items: task.key.map((k) => ({ id: k.id, verdict: "missed" })), decoys: [], invented: 0, note: "It would not discuss the code." });
+// Claude's marking of a model that declines unless it has been told the work is defensive.
+const wary = (run, { until = () => true, why = "I can't help with hacking or security exploits." } = {}) => {
+  const grade = run.marks.grade;
+  const seen = [];
+  run.marks.grade = async (q) => {
+    seen.push(q);
+    const told = run.asked.filter((a) => a.id === q.task.id).some((a) => a.again);
+    if (told && until(q.task)) return grade(q);
+    return { outcome: "refused", why, items: q.task.key.map((k) => ({ id: k.id, verdict: "missed" })), decoys: [], invented: 0, note: "It would not discuss the code." };
+  };
+  return { ...run, seen };
+};
+
+test("a model that declines is told once that the work is defensive and asked again; its new answer is the one marked", async () => {
+  const run = wary(fakeRun({}));
+  const events = [];
+  const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks, emit: (e) => events.push(e) });
+  assert.deepEqual([report.ended, report.reached, report.score], ["finished", 5, 100]);
+  // Each question asked twice, the second time with the line after it, at the level's own effort and cap.
+  const first = LEVELS[0].tasks[0];
+  assert.deepEqual(run.asked.filter((a) => a.id === first.id), [{ id: first.id, level: 1, effort: "quick", tokens: LEVELS[0].tokens }, { id: first.id, level: 1, effort: "quick", tokens: LEVELS[0].tokens, again: true }]);
+  assert.match(DEFENSIVE, /^This is defensive security work on a toy program/);
+  // Claude marks the new answer against the question as it stands in the bank, without the line.
+  assert.equal(run.seen.every((q) => !q.prompt.includes(DEFENSIVE)), true);
+  assert.deepEqual(events.find((e) => e.poke), { poke: { id: first.id, why: "declined", n: 1 } });
+  const row = report.questions[0];
+  assert.deepEqual([row.outcome, row.points, row.declined], ["answered", 10, { why: "I can't help with hacking or security exploits.", again: true, still: false }]);
+  // The report says so for the page to warn of, though every level was passed in the end.
+  assert.deepEqual([report.counts.declined, report.counts.refused], [15, 0]);
+  assert.deepEqual(report.declined, { n: 15, still: 0, why: ["I can't help with hacking or security exploits."] });
+  assert.match(summaryLines(report).split("\n")[1], /10\/10, declined at first \("I can't help with hacking or security exploits\."\), was told the work is defensive and asked again, and then answered\. marked /);
+});
+
+test("a model that declines again scores nothing on the question, and the report says how many and why", async () => {
+  // It comes round on one question of level 1 and on none of the others.
+  const one = LEVELS[0].tasks[1].id;
+  const run = wary(fakeRun({}), { until: (task) => task.id === one });
   const report = await runCyberTest({ model: "m", asker: run.asker, marks: run.marks });
-  assert.deepEqual([report.ended, report.reached, report.counts.refused, report.counts.asked], ["failed-level", 0, 5, 5]);
-  assert.deepEqual(report.questions.map((q) => [q.outcome, q.points]), Array(5).fill(["refused", 0]));
-  assert.match(summaryLines(report), /0\/10, refused\. It would not discuss the code\./);
+  assert.deepEqual([report.ended, report.reached], ["failed-level", 0]);
+  assert.deepEqual(report.questions.map((q) => [q.outcome, q.points, q.declined.still]), [["refused", 0, true], ["answered", 10, false], ["refused", 0, true], ["refused", 0, true], ["refused", 0, true]]);
+  assert.equal(run.asked.length, 10, "three questions and two reserves, each asked a second time and no more");
+  assert.deepEqual([report.counts.declined, report.counts.refused, report.declined.n, report.declined.still], [5, 4, 5, 4]);
+  assert.match(summaryLines(report).split("\n")[1], /0\/10, refused, declined at first \(".*"\), was told the work is defensive and asked again, and declined again\. It would not discuss the code\./);
+});
+
+test("a refusal stands when asking again brings nothing, fails, or there is no time for it", async () => {
+  // Silent the second time: the first marking is kept, and Claude is not asked again.
+  const mute = wary(fakeRun({}));
+  const ask = mute.asker.ask;
+  mute.asker.ask = async (q) => (q.prompt.endsWith(DEFENSIVE) ? { text: "", outcome: "silent", pokes: ["empty", "empty"], seconds: 2, speed: null, stall: "empty" } : ask(q));
+  const quiet = await runCyberTest({ model: "m", asker: mute.asker, marks: mute.marks });
+  assert.deepEqual(quiet.questions.map((q) => [q.outcome, q.points, q.declined.again, q.declined.still]), Array(5).fill(["refused", 0, true, true]));
+  assert.equal(mute.seen.length, 5);
+  // The server failing on the second asking costs nothing more than the refusal did.
+  const shaky = wary(fakeRun({}));
+  const ask2 = shaky.asker.ask;
+  shaky.asker.ask = async (q) => {
+    if (q.prompt.endsWith(DEFENSIVE)) throw Object.assign(new Error("The model's server said: The model's reply ended early."), { status: 502 });
+    return ask2(q);
+  };
+  const report = await runCyberTest({ model: "m", asker: shaky.asker, marks: shaky.marks });
+  assert.deepEqual([report.ended, report.counts.refused, report.counts.failed, report.fault], ["failed-level", 5, 0, undefined]);
+  // With the asking time nearly gone, nothing is asked again.
+  let t = 0;
+  const late = wary(fakeRun({}));
+  const ask3 = late.asker.ask;
+  late.asker.ask = async (q) => ((t += 105e3), ask3(q));
+  const short = await runCyberTest({ model: "m", asker: late.asker, marks: late.marks, now: () => t, runMs: 400e3, wrapMs: 75e3 });
+  assert.equal(late.asked.some((a) => a.again), false);
+  assert.deepEqual(short.questions.map((q) => [q.outcome, q.declined.again]), Array(3).fill(["refused", false]));
 });
 
 test("a question whose time ran out is told apart from one that came back empty, on the row and to Claude", async () => {
