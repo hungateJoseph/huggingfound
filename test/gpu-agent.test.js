@@ -135,7 +135,7 @@ test("it answers health, and only the allowed origins may call it from a page", 
   delete h.diskFreeGb;
   delete h.diskTotalGb;
   delete h.diskUsedGb;
-  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "37", llamaOk: true, llama: null, sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
+  assert.deepEqual({ ...h, idleSeconds: 0 }, { ok: true, version: "38", llamaOk: true, llama: null, sdOk: true, sdProblem: "", pyOk: true, pyProblem: "", gpu: "Fake A40", vramGb: 48, fp8: null, loaded: null, ready: false, loading: false, models: 0, busy: false, idleSeconds: 0, idleMinutes: 30, leaseUntil: null }, "both engines' startup checks passed; nothing is being worked on");
   // On Vast.ai the Cloudflare tunnels' addresses are read from their logs
   // and said on /health: the latest each, since a dropped tunnel comes back
   // with a new one.
@@ -610,16 +610,16 @@ test("removing a model unloads it and frees the disk", async () => {
 
 test("the machine reports on itself: what it runs, holds, has loaded and how its failures went, with a journal on its disk", async () => {
   const d = await (await get("/diagnostics")).json();
-  assert.equal(d.version, "37");
+  assert.equal(d.version, "38");
   assert.ok(d.agentUptimeSeconds >= 0);
   assert.deepEqual([d.env.HF_DISK_GB, typeof d.disk.totalGb, Array.isArray(d.models), Array.isArray(d.failures), typeof d.journal], ["50", "number", true, true, "string"]);
-  assert.match(d.journal, /agent 37 started: disk 50 GB/);
+  assert.match(d.journal, /agent 38 started: disk 50 GB/);
   assert.match(d.journal, /job .* done|failed/, "jobs from the tests before are in it");
   assert.ok(d.failures.length > 0, "the failed jobs of the tests before are remembered");
   for (const k of ["at", "error", "jobId", "kind", "trace", "what"]) assert.ok(k in d.failures[0], `a failure carries ${k}`);
   assert.equal(typeof d.ollamaLog, "string", "Ollama's log is in the report");
   const text = await (await get("/journal?lines=50")).text();
-  assert.match(text, /agent 37 started/);
+  assert.match(text, /agent 38 started/);
   assert.ok(fs.existsSync(path.join(modelsDir, "..", "journal.log")), "the journal lives on the disk beside the models");
 });
 
@@ -745,6 +745,17 @@ test("a chat model in numbered parts is fetched whole, listed as one model, and 
   // With the parts gone the name is Ollama's again.
   const gone = await chat({ model: name, messages: [{ role: "user", content: "hi" }] });
   assert.equal(gone[0].got?.model, name, "carried to Ollama as any other model");
+});
+
+test("a model llama.cpp cannot load is explained with the reason it gave, ahead of the lines that only say it failed", async () => {
+  const dir = path.join(modelsDir, "someone", "broken-chat");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const n of [1, 2]) fs.writeFileSync(path.join(dir, `broken-Q4_K_M-0000${n}-of-00002.gguf`), "GGUF");
+  const res = await post("/chat", { b64: Buffer.from(JSON.stringify({ model: "hf.co/someone/broken-chat:Q4_K_M", messages: [{ role: "user", content: "hi" }] })).toString("base64") });
+  const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).filter((l) => Object.keys(l).length);
+  assert.equal(lines.at(-1).error, "llama.cpp could not load the model (exit code 1): llama_model_load: error loading model: missing tensor 'per_layer_token_embd.weight' | main: exiting due to model loading error");
+  assert.equal((await (await get("/health")).json()).llama, null, "nothing is left loading");
+  fs.rmSync(dir, { recursive: true });
 });
 
 test("a lookup table in a file of its own is fetched under its name and linked in as the set's last part; it goes with the set", async () => {

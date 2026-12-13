@@ -264,6 +264,12 @@ its page. The plan carries it as `caution.instead` and the notice has a
 button that opens it. Looked up once per model, and only for a model
 with the warning.
 
+When a load does fail, the machine now passes on the reason llama.cpp
+gave ("error loading model: missing tensor ...") ahead of its closing
+lines, which only say that it failed (`llamaWhy` in `gpu/agent.js`,
+image 38). Before, the last three lines were sent and the reason was
+never among them.
+
 ## Coding with the rented model and Claude together
 
 With an Anthropic key, three separate things on a chat model:

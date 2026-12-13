@@ -14,7 +14,12 @@ const log = (o) => (process.env.FAKE_LLAMA_LOG ? fs.appendFileSync(process.env.F
 log({ started: args });
 // A model named broken cannot be loaded, the way the real server says it.
 if (/broken/.test(model)) {
-  console.error("llama_model_load: error loading model: unknown model architecture: 'nonesuch'");
+  console.error(`0.01.716.700 E llama_model_load: error loading model: missing tensor 'per_layer_token_embd.weight'`);
+  console.error("0.01.716.720 E llama_model_load_from_file_impl: failed to load model");
+  console.error(`0.01.716.764 E cmn common_init_: failed to load model '${model}'`);
+  console.error(`0.01.716.783 E srv    load_model: failed to load model, '${model}'`);
+  console.error("0.01.716.790 I srv    operator(): operator(): cleaning up before exit...");
+  console.error("0.01.716.801 E main: exiting due to model loading error");
   process.exit(1);
 }
 const readyAt = Date.now() + 300;

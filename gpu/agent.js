@@ -127,7 +127,7 @@ function tunnels() {
 const ADDONS_DIR = process.env.HF_ADDONS_DIR || path.join(MODELS_DIR, "..", "addons");
 const ORIGINS = (process.env.HF_ORIGINS || process.env.OLLAMA_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean);
 const TOKEN = process.env.HF_AGENT_TOKEN || "";
-const VERSION = "37";
+const VERSION = "38";
 
 const REPO_RE = /^(?!\.)[\w.-]+\/(?!\.)[\w.-]+$/;
 const FILE_RE = /^(?!\.+$)[\w.+-]+$/;
@@ -1272,6 +1272,17 @@ async function freeCardsForLlama() {
   }
 }
 
+// Why llama-server stopped, from what it printed. The line that names the
+// reason ("error loading model: ...") comes first when there is one: the
+// lines after it only say, three times over, that the load failed.
+function llamaWhy(tail) {
+  const lines = tail.trim().split("\n").map((l) => l.replace(/^\d+(?:\.\d+){2,3}\s+[A-Z]\s+/, "").trim()).filter(Boolean);
+  const said = lines.filter((l) => /error|failed|unable|out of memory|unknown/i.test(l));
+  const cause = said.find((l) => /error loading model/i.test(l));
+  const rest = said.filter((l) => l !== cause).slice(cause ? -1 : -3);
+  return [cause, ...rest].filter(Boolean).join(" | ") || lines.pop() || "no output";
+}
+
 // Loads a split model into llama-server from its first part, every layer
 // on the cards, with one conversation at a time. Waiting callers share
 // one load; a wider window than the one loaded reloads the model once.
@@ -1307,7 +1318,7 @@ function ensureLlama(file, ctx = LLAMA_CTX) {
     // minutes; the server says 503 until it is in the cards.
     for (;;) {
       if (exited) {
-        const why = llama.tail.trim().split("\n").filter((l) => /error|failed|unable|out of memory|unknown/i.test(l)).slice(-3).join(" | ") || llama.tail.trim().split("\n").pop() || "no output";
+        const why = llamaWhy(llama.tail);
         journal(`llama: the server stopped while loading (${exited})`, llama.tail.slice(-2000));
         if (llama.proc === null && llama.file === file) stopLlama();
         throw new Error(`llama.cpp could not load the model (${exited}): ${why.slice(0, 500)}`);
