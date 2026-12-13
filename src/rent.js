@@ -1312,6 +1312,11 @@ export function createRental({ env, save, fetchImpl = fetch, base = RUNPOD_BASE,
         }
       } catch (err) {
         if (err.status === 401 || err.status === 429) throw new RentError(err.message, err.status);
+        // No money in the account at Vast.ai: no other host will take the rent either.
+        if (/lacks credit|insufficient (credit|funds|balance)/i.test(err.message)) {
+          if (site) console.error("Vast.ai says the site's own account lacks credit: no machine is rented there on credit until it is topped up.");
+          throw new RentError(site ? "Renting with credit at Vast.ai is paused for the moment, on HuggingFound's side. Nothing was charged; try again later, or pick another size." : "This size is billed to your own Vast.ai account, and Vast.ai says that account has no credit. Add some at cloud.vast.ai, or pick a size that is not billed there.", site ? 503 : 400);
+        }
         // Taken by someone else meanwhile, most likely: the offers are asked again.
         lastErr = err;
         offer = (disk > 50 ? await roomy().catch(() => null) : (await tiers({ fresh: true }).catch(() => null))?.find((t) => t.gb === tier.gb)?.vast) ?? offer;

@@ -47,6 +47,8 @@ export function startStubVast({ agentPort = () => 1, ollamaPort = () => 1 } = {}
       let m = /^\/asks\/(\d+)\/$/.exec(p);
       if (req.method === "PUT" && m) {
         const offer = state.offers.find((o) => o.id === Number(m[1]));
+        // An account with nothing paid in, as Vast.ai answers it.
+        if (state.noCredit) return reply(400, { success: false, error: "insufficient_credit", msg: "Your account lacks credit; see the billing page." });
         if (!offer || state.taken.has(offer.id)) return reply(400, { success: false, error: "no_such_ask", msg: `Instance type by id ${m[1]} is not available.` });
         state.taken.add(offer.id);
         const id = state.nextId++;

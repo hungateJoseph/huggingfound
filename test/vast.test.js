@@ -250,6 +250,18 @@ test("a Vast.ai machine is rented on a host with room for the disk asked for, an
   assert.equal((await post("/api/rent/delete", {})).status, 200);
 });
 
+test("an account at Vast.ai with nothing paid in is told so, not that the offers went", async () => {
+  vast.state.noCredit = true;
+  const made = vast.state.created.length;
+  const res = await post("/api/rent", { gb: 24, diskGb: 50, provider: "vast" });
+  vast.state.noCredit = false;
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /billed to your own Vast\.ai account, and Vast\.ai says that account has no credit\. Add some at cloud\.vast\.ai/);
+  // One refusal is enough: the other hosts are not tried for it.
+  assert.equal(vast.state.created.length, made);
+  assert.equal((await json("/api/rent")).rented, false);
+});
+
 test("with both keys, each size lists RunPod's card and Vast.ai's, and a rent goes to the place asked for", async () => {
   const { KEY } = await import("./stub-runpod.js");
   assert.equal((await post("/api/settings", { RUNPOD_API_KEY: KEY })).status, 200);
