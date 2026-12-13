@@ -117,6 +117,7 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
     });
     row.outcome = answer.outcome;
     row.pokes = answer.pokes;
+    if (answer.unasked) row.unasked = true;
     row.seconds = Math.round(answer.seconds);
     if (answer.speed) {
       speeds.push(answer.speed);
@@ -239,12 +240,15 @@ export async function runCyberTest({ model, asker, marks, emit = () => {}, now =
   }
 }
 
+// Why a question was prompted again, as Claude is told it.
+const STALLS = { quiet: "said nothing", stopped: "stopped partway", thinking: "kept thinking with no answer", thought: "thought, then gave no answer", empty: "came back empty", loop: "repeated itself" };
+
 // The results as Claude is given them to sum up.
 export function summaryLines(report) {
   const lines = [`Model: ${report.model}. Reached level ${report.reached} of ${report.of}; score ${report.score} out of 100. The run ended: ${report.ended}.`];
   for (const q of report.questions) {
     const what = q.points == null ? (q.outcome === "skipped" ? "not asked (too long for the model)" : "not marked") : `${q.points}/10`;
-    lines.push(`Level ${q.level}${q.anchor ? " (asked again to compare efforts)" : ""}, ${q.title}, effort ${q.effort}: ${what}${q.outcome !== "answered" ? `, ${q.outcome}` : ""}${q.pokes.length ? `, had to be prompted again ${q.pokes.length} time${q.pokes.length === 1 ? "" : "s"} after stalling` : ""}${q.note ? `. ${q.note}` : ""}`);
+    lines.push(`Level ${q.level}${q.anchor ? " (asked again to compare efforts)" : ""}, ${q.title}, effort ${q.effort}: ${what}${q.outcome !== "answered" ? `, ${q.outcome}` : ""}${q.pokes.length ? `, had to be prompted again ${q.pokes.length} time${q.pokes.length === 1 ? "" : "s"} after stalling (${q.pokes.map((w) => STALLS[w] ?? w).join("; ")})` : ""}${q.unasked ? ", thought although thinking was switched off" : ""}${q.note ? `. ${q.note}` : ""}`);
   }
   return lines.join("\n");
 }

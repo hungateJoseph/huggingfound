@@ -55,12 +55,32 @@ stops it when the model:
 - comes back empty,
 - repeats the same stretch of text three times over.
 
-The model is then asked again with thinking off, half the token cap, and
-a line saying what went wrong ("You have been thinking for a while
-without answering..."). A reply that stopped partway is kept and the
-model asked to finish it. Two pokes at most; after that the question is
-recorded as unanswered, scores nothing, and the run moves on. The report
-counts the questions that needed a poke.
+The model is then asked again with a line saying what went wrong ("You
+have been thinking for a while without answering..."), and not the same
+way twice (`pokeTurn`):
+
+- Thought, then no answer, whether the model ended there or the token
+  cap did: it is handed its own thinking back as notes and told to
+  answer from them, thinking off, with twice the cap (1,000 tokens at
+  least, 4,000 at most).
+- Empty with thinking off: asked with thinking left to the model, and
+  the same room. Empty otherwise, or silent: thinking off, half the cap.
+- Stopped partway: what it wrote is kept and it is asked to finish.
+
+Two pokes at most; after that the question is recorded as unanswered,
+scores nothing, and the run moves on. The report counts the questions
+that needed a poke.
+
+The first pokes all asked again with thinking off and half the cap,
+whatever had gone wrong. A DeepSeek V4.1 Flash build on llama.cpp then
+came back silent on four of five level 1 questions, poked twice each: a
+question at Quick is asked with thinking off, and each poke asked the
+same way with less room. Some models think with thinking switched off,
+and the cap counts thoughts and answer together, so a model can spend
+all of it before its first word. A reply with thoughts and no answer is
+now told apart from an empty one (`thought`), the report says when a
+model thought on a question asked with thinking off, and Claude's
+summary is given the kind of each stall, not only that there was one.
 
 The pokes are fixed lines sent by the test, not written by Claude each
 time: a stall is found by the clock, and a nudge that is always the same

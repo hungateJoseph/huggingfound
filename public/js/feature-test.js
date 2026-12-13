@@ -9,7 +9,7 @@
 // again by the test itself. The last report is kept in this browser.
 const FEATURE_TESTS = [{ id: "cyber", label: "Test for cyber", blurb: "Claude asks this model to find, fix and defend against known kinds of security flaw: five levels, each harder, each to be passed to reach the next. Up to 15 minutes; it needs no watching." }];
 const EFFORT_NAMES = { quick: "Quick", standard: "Standard", thorough: "Thorough" };
-const POKE_WHY = { quiet: "it had said nothing", stopped: "it stopped partway", thinking: "it was thinking without answering", empty: "its reply was empty", loop: "it was repeating itself" };
+const POKE_WHY = { quiet: "it had said nothing", stopped: "it stopped partway", thinking: "it was thinking without answering", thought: "it thought and gave no answer", empty: "its reply was empty", loop: "it was repeating itself" };
 const OUTCOME_WORDS = { cut: "cut off", silent: "no answer", refused: "declined", "off-topic": "off the question", skipped: "not asked: too long for this model" };
 
 // A run outlives the window: closing it or re-drawing the try box brings
@@ -95,6 +95,7 @@ function featureReportHtml(r) {
     c.refused ? `${c.refused} declined` : "",
     c.cut ? `${c.cut} cut off at the cap` : "",
     c.silent ? `${c.silent} never answered` : "",
+    r.questions.some((q) => q.unasked) ? "it thought on questions asked with thinking off, which counts against the answer's cap" : "",
     c.falseAlarms ? `${c.falseAlarms} false alarm${c.falseAlarms === 1 ? "" : "s"} (a flaw named that is not one)` : "",
     c.skipped ? `${c.skipped} not asked, too long for this model` : "",
   ].filter(Boolean);

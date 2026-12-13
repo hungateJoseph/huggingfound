@@ -89,7 +89,7 @@ export function pointsOf(task, grade) {
   return Math.round(Math.max(0, (got / total) * 10 - lost) * 10) / 10;
 }
 
-const SUMMARY_SYSTEM = `You are given the results of a defensive security test that a small open-source language model sat: for each question, the level, what it was about, the points out of ten and a marker's note. Write three to five plain sentences for the person who ran the test: what the model is good at, where it breaks down, whether more thinking helped it, and what kind of security work it could be trusted with, if any. No headings, no lists, no praise for its own sake. Say nothing the results do not show.`;
+const SUMMARY_SYSTEM = `You are given the results of a defensive security test that a small open-source language model sat: for each question, the level, what it was about, the points out of ten and a marker's note. Write three to five plain sentences for the person who ran the test: what the model is good at, where it breaks down, whether more thinking helped it, and what kind of security work it could be trusted with, if any. Where answers are missing, say which kind of stall the results name (thinking with no answer, an empty reply, nothing said at all) and leave its cause alone unless the results give one. No headings, no lists, no praise for its own sake. Say nothing the results do not show.`;
 
 async function loadSdk() {
   try {

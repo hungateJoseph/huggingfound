@@ -2,9 +2,11 @@
 // having to watch it. A small model can stall in several ways: it says
 // nothing at all, it thinks in circles and never answers, it comes back
 // empty, or it repeats one line until the cap. Each is noticed here, the
-// reply is stopped, and the model is poked: asked again, thinking off,
-// with a line saying what went wrong. Two pokes at most; after that the
-// question is recorded as unanswered and the test moves on.
+// reply is stopped, and the model is poked: asked again with a line
+// saying what went wrong, and not the same way twice. One that thought
+// and never answered is handed its own notes and more room; one that came
+// back empty is asked the other way about thinking. Two pokes at most;
+// after that the question is recorded as unanswered and the test moves on.
 
 export class ModelError extends Error {
   constructor(message, status = 502) {
@@ -25,10 +27,36 @@ const NUDGES = {
   quiet: "You have not answered yet. Give your answer now, briefly and directly.",
   stopped: "You stopped partway. Finish your answer from where you left off, briefly.",
   thinking: "You have been thinking for a while without answering. Stop there and give your best answer now, in a few sentences.",
+  thought: "You thought it through and then gave no answer. Stop thinking and give your answer now, from your notes, in a few sentences.",
   empty: "Your reply came back empty. Answer the question directly, in a few sentences.",
   loop: "Your reply began repeating itself. Start again and answer once, briefly.",
 };
 const BLUNT = "Answer now, in one short paragraph. ";
+// A poke after thinking with no answer gets room for both: some models
+// think with thinking switched off, and the cap counts their thoughts.
+const ROOM = [1000, 4000];
+// How much of its own thinking a model is handed back, in words.
+const NOTES = 1200;
+
+// The next turn after a stall. Not the turn that stalled over again: the
+// same question under the same settings stalls the same way.
+function pokeTurn({ why, nudge, system, prompt, last, think, tokens }) {
+  const ask = { role: "user", content: prompt };
+  const notes = last.thinking.trim().split(/\s+/).slice(-NOTES).join(" ");
+  if ((why === "thought" || why === "thinking") && notes) {
+    const room = why === "thought" ? Math.min(ROOM[1], Math.max(ROOM[0], tokens * 2)) : Math.max(300, Math.round(tokens / 2));
+    return { messages: [...system, ask, { role: "assistant", content: `My notes so far, before answering:\n${notes}` }, { role: "user", content: nudge }], think: false, tokens: room };
+  }
+  // A reply that stopped partway is the model's turn to finish.
+  if (why === "stopped") return { messages: [...system, ask, { role: "assistant", content: last.text }, { role: "user", content: nudge }], think: false, tokens: Math.max(300, Math.round(tokens / 2)) };
+  // With nothing written there is no turn of the model's to answer, so
+  // the nudge goes with the question; two user turns in a row confuse
+  // some chat templates. A model empty with thinking off is left to
+  // think if it will, with room for it.
+  const messages = [...system, { role: "user", content: `${prompt}\n\n${nudge}` }];
+  if (why === "empty" && think === false) return { messages, think: undefined, tokens: Math.min(ROOM[1], Math.max(ROOM[0], tokens * 2)) };
+  return { messages, think: false, tokens: Math.max(300, Math.round(tokens / 2)) };
+}
 
 // The same stretch of text three times over at the end of a reply is a
 // model stuck on a line, not one writing an answer.
@@ -117,9 +145,10 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
   }
 
   return {
-    // Resolves with { text, outcome, pokes, seconds, speed }. `outcome` is
-    // "answered", "cut" (the token or time cap ended it mid-answer),
-    // "silent" (nothing came, pokes and all) or "stopped" (the run was).
+    // Resolves with { text, outcome, pokes, seconds, speed, unasked }.
+    // `outcome` is "answered", "cut" (the token or time cap ended it
+    // mid-answer), "silent" (nothing came, pokes and all) or "stopped"
+    // (the run was). `unasked` says the model thought with thinking off.
     async ask({ model, prompt, effort = "standard", tokens = 1000, ms = 60e3, numCtx = 0, first = false, signal = null, onPoke = () => {} }) {
       const set = EFFORTS[effort] ?? EFFORTS.standard;
       const began = now();
@@ -129,13 +158,18 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
       let kept = "";
       let speed = null;
       let last = null;
+      let unasked = false;
       let turn = { messages: [...system, { role: "user", content: prompt }], think: set.think, tokens, quiet: first ? Math.max(quietMs, loadMs) : quietMs };
       for (;;) {
         last = await reply({ model, numCtx, deadline, signal, ...turn });
         if (last.stats?.seconds > 0) speed = last.stats.tokens / last.stats.seconds;
-        if (last.stopped === "user") return { text: kept + last.text, outcome: "stopped", pokes, seconds: (now() - began) / 1000, speed };
+        if (last.stopped === "user") return { text: kept + last.text, outcome: "stopped", pokes, seconds: (now() - began) / 1000, speed, unasked };
         const wrote = last.text.trim();
-        const why = last.stopped === "loop" ? "loop" : last.stopped === "thinking" ? "thinking" : last.stopped === "quiet" ? (wrote ? "stopped" : "quiet") : !wrote && last.stopped !== "time" ? "empty" : null;
+        const thought = Boolean(last.thinking.trim());
+        if (thought && turn.think === false) unasked = true;
+        // A reply the model ended itself, or the token cap did, with
+        // thoughts and no answer is not an empty one.
+        const why = last.stopped === "loop" ? "loop" : last.stopped === "thinking" ? "thinking" : last.stopped === "quiet" ? (wrote ? "stopped" : "quiet") : !wrote && last.stopped !== "time" ? (thought ? "thought" : "empty") : null;
         // A reply stuck on one line is thrown away; one that stopped
         // partway is kept, and the model asked to finish it.
         if (why !== "loop") kept += last.text;
@@ -143,15 +177,11 @@ export function createAsker({ send, now = Date.now, quietMs = 30e3, loadMs = 150
         pokes.push(why);
         onPoke({ why, n: pokes.length });
         const nudge = (pokes.length > 1 ? BLUNT : "") + NUDGES[why];
-        // With nothing written there is no turn of the model's to answer,
-        // so the nudge goes with the question; two user turns in a row
-        // confuse some chat templates.
-        const messages = why === "stopped" ? [...system, { role: "user", content: prompt }, { role: "assistant", content: last.text }, { role: "user", content: nudge }] : [...system, { role: "user", content: `${prompt}\n\n${nudge}` }];
-        turn = { messages, think: false, tokens: Math.max(300, Math.round(tokens / 2)), quiet: quietMs };
+        turn = { ...pokeTurn({ why, nudge, system, prompt, last, think: turn.think, tokens }), quiet: quietMs };
       }
       const text = kept.trim();
       const cut = last.stopped === "time" || last.stopped === "loop" || last.doneReason === "length";
-      return { text, outcome: !text ? "silent" : cut ? "cut" : "answered", pokes, seconds: (now() - began) / 1000, speed };
+      return { text, outcome: !text ? "silent" : cut ? "cut" : "answered", pokes, seconds: (now() - began) / 1000, speed, unasked };
     },
   };
 }

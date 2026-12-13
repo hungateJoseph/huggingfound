@@ -12,7 +12,7 @@ delete process.env.ANTHROPIC_AUTH_TOKEN;
 const { LEVELS, approxTokens, bankFaults, promptFor } = await import("../src/cyber/bank.js");
 const { createGrader, gradeRequest, pointsOf, shapeGrade } = await import("../src/grader.js");
 const { createAsker, repeating } = await import("../src/model-ask.js");
-const { PASS, runCyberTest, scoreOf } = await import("../src/feature-test.js");
+const { PASS, runCyberTest, scoreOf, summaryLines } = await import("../src/feature-test.js");
 const { createServer } = await import("../src/server.js");
 
 // ---- the bank ----------------------------------------------------------------
@@ -175,6 +175,28 @@ test("an empty reply and a reply stuck on one line are both poked", async () => 
   assert.deepEqual([two.text, two.pokes], ["Weak hash.", ["loop"]], "the repeated text is thrown away");
 });
 
+test("a model that thinks its cap away with thinking off is handed its notes and more room", async () => {
+  const LENGTH = { done: true, done_reason: "length", eval_count: 500, eval_duration: 5e9 };
+  const model = scripted([[thinks("The secret is in the source, "), thinks("so sessions can be forged."), LENGTH], [says("A hardcoded signing secret."), END]]);
+  const got = await createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", effort: "quick", tokens: 500, ms: 3000 });
+  assert.deepEqual([got.text, got.outcome, got.pokes, got.unasked], ["A hardcoded signing secret.", "answered", ["thought"], true]);
+  const again = model.calls[1];
+  assert.deepEqual(again.messages.map((m) => m.role), ["user", "assistant", "user"]);
+  assert.equal(again.messages[1].content, "My notes so far, before answering:\nThe secret is in the source, so sessions can be forged.");
+  assert.match(again.messages[2].content, /^You thought it through and then gave no answer\./);
+  assert.deepEqual([again.think, again.options.num_predict], [false, 1000], "twice the cap, since its thoughts are counted in it");
+  // One that answers at once did not think unasked.
+  const plain = scripted([[says("x"), END]]);
+  assert.equal((await createAsker({ send: plain.send, ...fast }).ask({ model: "m", prompt: "Q", effort: "quick", ms: 2000 })).unasked, false);
+});
+
+test("a model that comes back empty with thinking off is asked the other way, left to think with room for it", async () => {
+  const model = scripted([[END], [END], [says("Reflected XSS."), END]]);
+  const got = await createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", effort: "quick", tokens: 500, ms: 3000 });
+  assert.deepEqual([got.text, got.pokes], ["Reflected XSS.", ["empty", "empty"]]);
+  assert.deepEqual(model.calls.map((c) => [c.think, c.options.num_predict]), [[false, 500], [undefined, 1000], [false, 300]], "off, then the model's own way, then off again");
+});
+
 test("two pokes at most: a model that never answers is recorded as silent and the test moves on", async () => {
   const model = scripted([["hang"]]);
   const got = await createAsker({ send: model.send, ...fast }).ask({ model: "m", prompt: "Q", ms: 20000 });
@@ -286,6 +308,12 @@ test("a slow model gets two questions a level, and a silent one scores nothing w
   assert.equal(report.counts.silent, 5);
   assert.equal(report.counts.poked, 5);
   assert.equal(report.summary, "", "nothing was marked, so there is nothing to sum up");
+});
+
+test("Claude is told what kind of stall each silence was, not only that there was one", () => {
+  const q = { level: 1, title: "A signing secret", effort: "quick", outcome: "silent", points: 0, pokes: ["thought", "empty"], unasked: true };
+  const lines = summaryLines({ model: "m", reached: 0, of: 5, score: 0, ended: "failed-level", questions: [q] });
+  assert.match(lines, /A signing secret, effort quick: 0\/10, silent, had to be prompted again 2 times after stalling \(thought, then gave no answer; came back empty\), thought although thinking was switched off$/);
 });
 
 test("the clock ends the run: no question is started once the asking time is up", async () => {
