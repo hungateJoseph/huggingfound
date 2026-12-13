@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { SPLIT_MODEL, startStubHub } from "./stub-hub.js";
+import { CARDS, FILES, SPLIT_MODEL, startStubHub } from "./stub-hub.js";
 import { startStubAgent } from "./stub-agent.js";
 import { startStubOllama } from "./stub-ollama.js";
 
@@ -20,6 +20,10 @@ const home = process.env.HUGGINGFOUND_HOME;
 const dead = "http://127.0.0.1:1";
 const ID = SPLIT_MODEL.id;
 const FIRST = "DeepSeek-V4-Flash-0731-UD-Q4_K_XL-00001-of-00003.gguf";
+// The same files under another name, whose page says they are made for another runtime.
+const ELSEWHERE = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-Strata-GGUF" };
+FILES[ELSEWHERE.id] = FILES[ID];
+CARDS[ELSEWHERE.id] = "---\nlicense: mit\n---\n# DeepSeek V4 Flash for Strata\n\nQuantized shards with the lookup table in a file of its own.\n\n## Usage\n\nAs of this writing these files run in **Strata** (a separate lookup file is not yet in llama.cpp).\n";
 let stub;
 let ollama;
 let agent;
@@ -27,7 +31,7 @@ let server;
 let base;
 
 before(async () => {
-  stub = await startStubHub({ extraModels: [SPLIT_MODEL] });
+  stub = await startStubHub({ extraModels: [SPLIT_MODEL, ELSEWHERE] });
   ollama = await startStubOllama();
   agent = await startStubAgent();
   server = createServer({ adult: true, envFile: path.join(home, ".env"), scanFile: path.join(home, "scan.json"), voicesFile: path.join(home, "voices.json"), hubBase: stub.base, civitaiBase: dead, redditAuthBase: dead, redditApiBase: dead, githubBase: dead, hnBase: dead, lemmyBase: dead, youtubeBase: dead, writtenSummaries: false });
@@ -49,6 +53,14 @@ test("without a rented machine a split chat model asks for one, sized for the wh
   const { plan, choice } = await (await get(`/api/model?id=${ID}`)).json();
   assert.deepEqual([plan.runnable, plan.needsGpu, plan.file.split], [false, true, true]);
   assert.deepEqual([choice.where, choice.gpuOnly, choice.tier], ["rented", true, 282], "two 141 GB cards hold 144 GB of files");
+});
+
+test("a model whose own page says llama.cpp cannot load its files carries that sentence, before anything is rented for it", async () => {
+  const { plan } = await (await get(`/api/model?id=${ELSEWHERE.id}`)).json();
+  assert.deepEqual([plan.runnable, plan.needsGpu], [false, true]);
+  assert.deepEqual(plan.caution, { says: "As of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp)." });
+  // A page that says no such thing leaves the plan as it was.
+  assert.equal((await (await get(`/api/model?id=${ID}`)).json()).plan.caution, undefined);
 });
 
 test("on a rented machine its one step is the agent's download of every part, and it is removed as the agent's file", async () => {

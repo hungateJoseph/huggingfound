@@ -156,6 +156,7 @@ function renderModel(model, plan, choice = null) {
   if (!plan.runnable) {
     parts.push(`<div class="notice ${plan.gated || plan.needsGpu ? "info" : "warn"}">${esc(plan.reason)}${plan.link ? ` <a href="${esc(plan.link)}" target="_blank" rel="noopener">${plan.gated || plan.addon || plan.needsGpu ? "Open the model page" : "Search for a GGUF version"}</a>` : ""}</div>`);
     if (plan.gated) parts.push(`<div class="actions"><button class="ghost" id="open-settings-from-model">Add a Hugging Face token in Settings</button></div>`);
+    parts.push(cautionHtml(plan));
     // A model that runs only on a rented GPU leads straight to renting one.
     if (plan.needsGpu && choice) {
       state.rentAsk = model.id;
@@ -217,7 +218,7 @@ function renderModel(model, plan, choice = null) {
   const sizeText = plan.file.gb ? `${plan.file.gb.toFixed(plan.file.gb < 1 ? 2 : 1)} GB` : plan.file.folder ? `${plan.file.parts.length} files` : plan.file.repo ? `${plan.file.files.length} files` : "";
   const fileText = plan.file.folder ? `${plan.file.parts.length} parts, merged into one file` : plan.file.repo ? `${plan.file.files.length} files, loaded as a folder` : plan.file.name;
   const speedText = plan.measured ? esc(plan.measured) : `<span title="${esc(plan.speed?.text ?? "")}">${esc(plan.speed?.word || plan.speed?.text || "")}</span>`;
-  const fitPane = [];
+  const fitPane = [cautionHtml(plan)];
   if (choice) fitPane.push(whereHtml(choice));
   if (choice && state.rentAsk === model.id && choice.where === "local") fitPane.push(rentAskHtml(choice, plan));
   fitPane.push(`<div class="fit-card">

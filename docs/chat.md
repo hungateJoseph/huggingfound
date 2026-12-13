@@ -194,6 +194,26 @@ Not yet verified on hardware: none of this has run on a rented machine.
 The image with llama-server has not been built, and DeepSeek V4 Flash
 has not been loaded or answered there. See the list below.
 
+### Files made for another runtime
+
+A GGUF is not always one llama.cpp can load. A 112 GB build of DeepSeek
+V4.1 Flash, published for the Strata runtime with its lookup table in a
+file of its own, was rented a 2 × 141 GB machine for, downloaded in
+full, and then failed at the first message: "llama.cpp could not load
+the model". Its page had said so in one sentence.
+
+That sentence is now looked for before anything is rented (`otherRuntime`
+in `src/card-says.js`, asked of the model's card by the model route and
+kept with its details): a statement that the files are not yet in, or
+not supported by, llama.cpp or Ollama, or that they need a patched build
+of it. When there is one the plan carries it (`caution`), the window
+quotes it above the offer with what would be paid for all the same, and
+the buttons that rent or download read "anyway" and ask once more. It is
+a warning and not a refusal, since it is a reading of someone's prose; a
+sentence about how things used to be ("before b5000", "now supported")
+is left alone. A page that says nothing is not caught: the model fails
+at its first message as before.
+
 ## Coding with the rented model and Claude together
 
 With an Anthropic key, three separate things on a chat model:

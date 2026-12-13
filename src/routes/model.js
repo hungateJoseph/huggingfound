@@ -1,3 +1,4 @@
+import { otherRuntime } from "../card-says.js";
 import { chooseFile } from "../hf.js";
 import { send } from "../http.js";
 import { chatServerMachine } from "../machine.js";
@@ -98,6 +99,13 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       const plan = model.gatedBlocked
         ? { runnable: false, gated: true, reason: "This model is gated and the request was refused. Accept the licence on Hugging Face and add a token in Settings.", steps: [], link: `https://huggingface.co/${id}` }
         : buildPlan({ model, files: model.files, machine: planMachine, detected, hasToken: Boolean(own), preferredFile: pick?.file, timings: hosted ? {} : readTimings(), imageServer: hosted ? null : await remoteImageServer(), twin: await diffusersTwin(model, own) });
+      // The model's own page saying Ollama and llama.cpp cannot load these
+      // files: said before anything is rented or downloaded for it. Read
+      // once and kept with the model's details.
+      if (kind === "ollama" && !model.gatedBlocked && plan.file) {
+        if (model.cardSays === undefined) model.cardSays = otherRuntime(await hub().card(id).catch(() => ""));
+        if (model.cardSays) plan.caution = { says: model.cardSays };
+      }
       // What the page needs to offer the other place: the size of GPU this
       // file wants, and whether a machine is rented already.
       const choice = ["ollama", "sd", "diffusers"].includes(kind) ? { where: useRemote || gpuOnly ? "rented" : "local", rented: Boolean(remote), tier: gpuOnly && plan.addon ? 24 : tierFor(plan.tierGb ?? plan.file?.gb ?? guessSizeGb({ id, runnerId: kind }))?.gb ?? null, hasRunpodKey: Boolean(ctx.settings().RUNPOD_API_KEY || ctx.settings().VAST_API_KEY || ctx.rental?.configured()), diskGb: wantedDisk(plan, guessSizeGb({ id, runnerId: kind })), ...(gpuOnly ? { gpuOnly: true } : {}) } : null;

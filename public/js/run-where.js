@@ -27,6 +27,20 @@ function chooseWhere(id, where) {
   openModel(id);
 }
 
+// The model's own page saying Ollama and llama.cpp cannot load its files
+// (`caution`, read from the page by the site): said before anything is
+// rented or downloaded for it, in the page's own words.
+function cautionHtml(plan) {
+  const says = plan?.caution?.says;
+  if (!says) return "";
+  const paid = plan.needsGpu || plan.remote ? " A machine rented for it and the download are paid for all the same." : "";
+  return `<div class="notice warn caution"><b>This model will most likely not load here.</b> Its own page says: “${esc(says)}” ${state.hosted ? "HuggingFound's machines load" : "HuggingFound loads"} these files with Ollama or llama.cpp, and nothing else.${paid}</div>`;
+}
+// The rent button's words: "anyway" when the model's page says it will not load.
+function rentLabel(offer, doubted) {
+  return `Rent it${doubted ? " anyway" : ""}, ${money(offer.pricePerHour)} an hour`;
+}
+
 function rentAskHtml(choice, plan) {
   const back = choice.gpuOnly ? "" : `<button class="ghost" data-where="local">Run it on my computer instead</button>`;
   const wanted = (state.rentTiers ?? []).find((t) => t.gb === choice.tier);
@@ -97,7 +111,7 @@ function rentAskHtml(choice, plan) {
       <div id="ask-credit-box">${creditAskHtml(pick)}</div>
       <p class="small warn-text" id="ask-over" hidden></p>
       ${payChoiceHtml()}
-      <div class="actions"><button class="primary" id="ask-rent" ${pick ? "" : "disabled"}>${pick ? `Rent it, ${money(pick.pricePerHour)} an hour` : "Rent it"}</button><button class="ghost" id="ask-sizes">Disk size and other settings</button>${back}</div>
+      <div class="actions"><button class="primary" id="ask-rent" ${plan?.caution ? "data-anyway" : ""} ${pick ? "" : "disabled"}>${pick ? rentLabel(pick, plan?.caution) : "Rent it"}</button><button class="ghost" id="ask-sizes">Disk size and other settings</button>${back}</div>
       <p class="muted small" id="ask-rent-note"></p>
       ${state.rentFail?.id === state.open ? `<p class="small warn-text" id="ask-rent-fail">${esc(state.rentFail.text)}</p>` : ""}
     </div>`;
@@ -139,7 +153,7 @@ function wireRentAsk(body, model, choice) {
     if (note && offer) note.textContent = perQueryText(offer.pricePerHour).trim();
     // The button's price is the chosen size's, not the first one's.
     const btn = body.querySelector("#ask-rent");
-    if (btn && offer && !btn.disabled) btn.textContent = `Rent it, ${money(offer.pricePerHour)} an hour`;
+    if (btn && offer && !btn.disabled) btn.textContent = rentLabel(offer, "anyway" in btn.dataset);
     const over = body.querySelector("#ask-over");
     if (over) {
       over.textContent = creditOverText(offer);
@@ -176,7 +190,8 @@ function wireRentAsk(body, model, choice) {
     state.rentWantKey = offer.key;
     // The disk is at least what this model wants, with room to spare.
     const diskGb = Math.max(Number(state.rentDisk ?? 50), Number(state.rentDiskWant ?? 0));
-    if (!confirm(`Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?\n\nThe model's download starts by itself as soon as the machine can take it.\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
+    const doubt = "anyway" in (body.querySelector("#ask-rent")?.dataset ?? {}) ? "This model's own page says Ollama and llama.cpp cannot load its files, so it will most likely not load on the machine, and the machine and the download are paid for all the same.\n\n" : "";
+    if (!confirm(`${doubt}Rent a ${offer.gpu.name}${offer.count > 1 ? ` × ${offer.count}` : ""} (${gb} GB) at ${placeOf(offer)} for ${money(offer.pricePerHour)} an hour, with a ${diskGb} GB disk?\n\nThe model's download starts by itself as soon as the machine can take it.\n\n${perQueryText(offer.pricePerHour)}${safeguardText(offer.pricePerHour)}`)) return;
     if (!(await guardOthers())) return;
     const btn = body.querySelector("#ask-rent");
     const note = body.querySelector("#ask-rent-note");
@@ -191,7 +206,7 @@ function wireRentAsk(body, model, choice) {
       // Kept for the window as it is drawn again with the sizes fetched afresh.
       state.rentFail = { id: model.id, text: note.textContent };
       btn.disabled = false;
-      btn.textContent = `Rent it, ${money(offer.pricePerHour)} an hour`;
+      btn.textContent = rentLabel(offer, "anyway" in btn.dataset);
       // Stock moved under the offer: the sizes are fetched again and the window redrawn.
       state.rentOptions = null;
       loadRentOptions({ fresh: true });
@@ -539,7 +554,8 @@ async function runStep(model, plan, index, { asked = false } = {}) {
   if (before.length && !confirm(`Step ${index + 1} needs the earlier steps first. Run "${before[0].title}" now?`)) return;
   if (before.length) return runStep(model, plan, plan.steps.indexOf(before[0]));
 
-  const what = step.command ? `HuggingFound will run:\n\n${step.command}\n\nContinue?` : `Run "${step.title}" now?`;
+  const doubt = plan.caution ? "This model's own page says Ollama and llama.cpp cannot load its files, so it will most likely not load once it is here.\n\n" : "";
+  const what = `${doubt}${step.command ? `HuggingFound will run:\n\n${step.command}\n\nContinue?` : `Run "${step.title}" now?`}`;
   if (!asked && !confirm(what)) return;
   // A step offered elsewhere (the reference part, from the clip window)
   // shows here while it runs, with its log.

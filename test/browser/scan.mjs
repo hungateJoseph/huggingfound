@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
-import { MODELS, startStubHub } from "../stub-hub.js";
+import { CARDS, FILES, MODELS, SPLIT_MODEL, startStubHub } from "../stub-hub.js";
 import { startStubAgent } from "../stub-agent.js";
 import { startStubOllama } from "../stub-ollama.js";
 import { KEY as RUNPOD_KEY, startStubRunpod } from "../stub-runpod.js";
@@ -3076,6 +3076,25 @@ await step("hosted: with a key of their own and credit both, the offer says cred
     await p.waitForSelector("#ask-rent-fail");
     vast.state.noCredit = false;
     assert.match(await p.locator("#ask-rent-fail").innerText(), /Could not rent it: This size is billed to your own Vast\.ai account, and Vast\.ai says that account has no credit\./);
+    // A model whose own page says llama.cpp cannot load its files: said in the page's words before anything is rented, and renting it is "anyway".
+    const elsewhere = { ...SPLIT_MODEL, id: "strata-lab/DeepSeek-V4-Flash-0731-Strata-GGUF" };
+    FILES[elsewhere.id] = FILES[SPLIT_MODEL.id];
+    CARDS[elsewhere.id] = "# For Strata\n\nAs of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp).\n";
+    laterModels.push(elsewhere);
+    await p.evaluate((id) => openModel(id), elsewhere.id);
+    await p.waitForSelector(".caution");
+    assert.equal(await p.locator(".caution").innerText(), "This model will most likely not load here. Its own page says: “As of this writing these files run in Strata (a separate lookup file is not yet in llama.cpp).” HuggingFound's machines load these files with Ollama or llama.cpp, and nothing else. A machine rented for it and the download are paid for all the same.");
+    // (Its two-card size may be sold out at the stand-ins by now, so the button's words are asked for a price.)
+    await p.waitForSelector(".rent-offer #ask-rent");
+    assert.equal(await p.locator("#ask-rent").evaluate((b) => "anyway" in b.dataset), true);
+    assert.equal(await p.evaluate(() => rentLabel({ pricePerHour: 5.2 }, true)), "Rent it anyway, $5.20 an hour");
+    // One whose page says no such thing has no such notice, and the button reads as before.
+    await p.evaluate(() => openModel("bartowski/Mistral-Small-24B-Instruct-2501-GGUF"));
+    await p.waitForSelector(".where");
+    await p.click('.where-opt[data-where="rented"]');
+    await p.waitForSelector(".rent-offer #ask-size");
+    assert.equal(await p.locator(".caution").count(), 0);
+    assert.match(await p.locator("#ask-rent").innerText(), /^Rent it, \$\d/);
   } finally {
     await context.close();
     site.close();
