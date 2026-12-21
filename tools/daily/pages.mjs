@@ -568,7 +568,10 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
           before ||= await page.inputValue("#edit-name");
           await page.fill("#edit-name", name);
           await page.locator("#account-edit button[type=submit]").click();
-          await page.waitForFunction((n) => document.querySelector("#edit-name")?.value === n && !document.querySelector("#edit-error")?.textContent.trim(), name, { timeout: 8000 });
+          // "Saved." comes once the page has read the account back. Going on
+          // before that cuts the reading off, which Safari tells the page
+          // as a failed load and the step then takes for an error.
+          await page.waitForFunction((n) => document.querySelector("#edit-name")?.value === n && !document.querySelector("#edit-error")?.textContent.trim() && /^Saved/.test(document.querySelector("#notice:not([hidden])")?.textContent ?? ""), name, { timeout: 15000 });
           if (await page.locator("#account-view").isVisible()) await press("#close-account");
         };
         await step("changing the name changes it everywhere, and it stays changed", async () => {
