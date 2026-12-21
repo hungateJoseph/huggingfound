@@ -2,6 +2,20 @@
 // browser and the model so they can be tested by themselves: whether a
 // rental fits what is left of the day's GPU money, what the run has cost,
 // and the report a person reads afterwards.
+import fs from "node:fs";
+
+// The tester's settings, from the .env beside run.mjs into the
+// environment; what the environment already holds is left alone. The
+// daily checks read the same file through this, so both jobs sign in
+// with the same account whatever spaces or quotes a line has.
+export function loadSettings(file, env = process.env) {
+  if (!fs.existsSync(file)) return env;
+  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+    const m = /^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m && env[m[1]] === undefined) env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return env;
+}
 
 // Dollars per million tokens, in and out. A model not listed is counted at
 // the dearest rate here, so the cap on Claude's own cost errs early.

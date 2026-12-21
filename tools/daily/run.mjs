@@ -26,6 +26,7 @@ import { checkSecurity, checkTypedScript } from "./security.mjs";
 import { loadWords, misspelled, grammarSlips, textOfHtml, textOfScript } from "./text.mjs";
 import { renderReport, slowerThanUsual, keyOf } from "./report.mjs";
 import { checkSpinup } from "./spinup.mjs";
+import { loadSettings } from "../tester/lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -33,12 +34,9 @@ const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
 const value = (name) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : null);
 
-// The tester's account and where reports go are the tester's own settings.
-for (const line of fs.existsSync(path.join(here, "../tester/.env")) ? fs.readFileSync(path.join(here, "../tester/.env"), "utf8").split("\n") : []) {
-  const m = /^([A-Z_]+)=(.*)$/.exec(line.trim());
-  if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
-}
-const env = process.env;
+// The tester's account and where reports go are the tester's own settings,
+// read the way the tester reads them.
+const env = loadSettings(path.join(here, "../tester/.env"));
 const only = (value("only") ?? "pages,links,text,security,spinup").split(",").filter((s) => s !== "spinup" || !flag("no-spinup"));
 const profiles = PROFILES.filter((p) => !value("profiles") || value("profiles").split(",").includes(p.id));
 const out = value("out") ?? env.TESTER_OUT ?? path.join(os.homedir(), "HuggingFound-tests");

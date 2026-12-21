@@ -20,16 +20,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { addUsage, claudeCost, gateRent, pickSeed, renderReport } from "./lib.mjs";
+import { addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Settings come from the environment, or from a .env beside this file
 // (never committed): the tester's own sign-in for the site and its limits.
-for (const line of fs.existsSync(path.join(here, ".env")) ? fs.readFileSync(path.join(here, ".env"), "utf8").split("\n") : []) {
-  const m = /^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-  if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(["'])(.*)\1$/, "$2");
-}
-const env = process.env;
+const env = loadSettings(path.join(here, ".env"));
 const DRY = process.argv.includes("--dry-run");
 const SITE = (env.TESTER_SITE || "https://huggingfound.com").replace(/\/+$/, "");
 const ORIGIN = new URL(SITE).origin;

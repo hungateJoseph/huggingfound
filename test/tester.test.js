@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { SEEDS, addUsage, claudeCost, gateRent, pickSeed, renderReport } from "../tools/tester/lib.mjs";
+import { SEEDS, addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "../tools/tester/lib.mjs";
 
 test("the tester rents only a cheap card, and only while the day's money buys a session", () => {
   const cheap = gateRent({ spentToday: 0, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
@@ -54,4 +57,12 @@ test("each day plays a different person, none of the last few again", () => {
   assert.ok(SEEDS.includes(a));
   assert.notEqual(pickSeed("2026-12-03"), a);
   assert.notEqual(pickSeed("2026-12-02", [a]), a, "one played lately is passed over");
+});
+
+test("the settings file reads the same however a line is spaced or quoted, and the environment wins", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-tester-")), ".env");
+  fs.writeFileSync(file, '# the account\nTESTER_EMAIL=tester@example.test\nTESTER_PASSWORD= two words \r\nTESTER_SITE = "https://example.test"\nTESTER_MAX_TURNS=60\nH2_KEY=\'x\'\nnot a setting\n');
+  const env = loadSettings(file, { TESTER_MAX_TURNS: "5" });
+  assert.deepEqual(env, { TESTER_MAX_TURNS: "5", TESTER_EMAIL: "tester@example.test", TESTER_PASSWORD: "two words", TESTER_SITE: "https://example.test", H2_KEY: "x" });
+  assert.deepEqual(loadSettings(path.join(path.dirname(file), "none"), {}), {}, "no file, no settings");
 });
