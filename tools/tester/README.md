@@ -83,6 +83,14 @@ cron, on Linux or a Mac (06:30 every day):
 The command exits with status 2 if a machine could not be deleted, which
 is the one outcome worth an alert.
 
+On a laptop the run asks the Mac to stay awake while it works, and one
+started by launchd waits until the computer has been awake for half a
+minute: with the lid shut a Mac wakes for a few seconds at a time, and a
+run begun then finds a site that does not answer and uses up its 45
+minutes asleep. A run the computer slept through all the same says so
+under what held it back (`awake.mjs`; the
+[daily checks](../daily/README.md) do the same).
+
 ## What is in a report
 
 The scenario Claude chose, whether it got the errand done, the findings

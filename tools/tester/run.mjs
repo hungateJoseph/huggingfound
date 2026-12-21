@@ -21,6 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "./lib.mjs";
+import { stayAwake, sleepWatch } from "./awake.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Settings come from the environment, or from a .env beside this file
@@ -36,6 +37,12 @@ const MAX_TURNS = Number(env.TESTER_MAX_TURNS || 60);
 const MAX_MINUTES = Number(env.TESTER_MAX_MINUTES || 45);
 const MODEL = env.TESTER_MODEL || "claude-opus-5-5";
 const OUT = env.TESTER_OUT || path.join(os.homedir(), "HuggingFound-tests");
+// launchd starts this the next time the Mac stirs, which with the lid shut
+// is a few seconds at a time: the run begins once the computer has been
+// awake for half a minute. Started at a keyboard, someone is awake at it.
+stayAwake();
+const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now() });
+await clock.steady();
 const date = new Date().toISOString().slice(0, 10);
 const dir = path.join(OUT, DRY ? `${date}-dry-run` : date);
 fs.mkdirSync(path.join(dir, "samples"), { recursive: true });
@@ -462,6 +469,8 @@ try {
   run.seconds = (Date.now() - started) / 1000;
   run.claudeUsd = DRY ? 0 : claudeCost(usage, MODEL);
   if (!run.outcome && !run.stopped) run.stopped = "it ended without a summary";
+  // A site that stopped answering while this computer slept is not the site's fault.
+  if (clock.naps()) run.blocked.push(`This computer went to sleep during the run (${clock.naps()} time${clock.naps() === 1 ? "" : "s"}): what failed or was cut short may be its doing, not the site's.`);
   fs.writeFileSync(path.join(dir, "report.md"), renderReport(run));
   fs.writeFileSync(path.join(dir, "run.json"), JSON.stringify({ ...run, usage }, null, 2));
   if (!DRY) fs.writeFileSync(path.join(OUT, "history.json"), JSON.stringify([...recent, { date, seed, scenario: run.scenario }].slice(-30), null, 2));

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { SEEDS, addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "../tools/tester/lib.mjs";
+import { sleepWatch } from "../tools/tester/awake.mjs";
 
 test("the tester rents only a cheap card, and only while the day's money buys a session", () => {
   const cheap = gateRent({ spentToday: 0, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
@@ -65,4 +66,35 @@ test("the settings file reads the same however a line is spaced or quoted, and t
   const env = loadSettings(file, { TESTER_MAX_TURNS: "5" });
   assert.deepEqual(env, { TESTER_MAX_TURNS: "5", TESTER_EMAIL: "tester@example.test", TESTER_PASSWORD: "two words", TESTER_SITE: "https://example.test", H2_KEY: "x" });
   assert.deepEqual(loadSettings(path.join(path.dirname(file), "none"), {}), {}, "no file, no settings");
+});
+
+test("a run knows when the computer slept, and waits until it has stayed awake", async () => {
+  let at = 1e6;
+  // Time that passes with the computer awake: a little at a time, seen as it goes.
+  const pass = async (ms) => {
+    for (let left = ms; left > 0; left -= 40) {
+      at += Math.min(40, left);
+      await new Promise((r) => setTimeout(r, 12));
+    }
+  };
+  const watch = sleepWatch({ every: 5, late: 50, awakeSince: at, now: () => at });
+  await pass(120);
+  assert.equal(watch.naps(), 0, "looks that come a little late are not a sleep");
+  at += 15 * 60e3;
+  assert.equal(watch.naps(), 1, "a quarter of an hour gone between two looks is");
+  let steady = false;
+  const waited = watch.steady(200).then(() => (steady = true));
+  await pass(120);
+  assert.equal(steady, false, "awake for less than was asked");
+  at += 60e3;
+  await pass(120);
+  assert.equal(steady, false, "asleep again: the wait starts over");
+  assert.equal(watch.naps(), 2);
+  await pass(120);
+  await waited;
+  watch.stop();
+  // A run that knows the computer was awake when it began does not wait.
+  const sure = sleepWatch({ every: 5, now: () => at });
+  await sure.steady(30000);
+  sure.stop();
 });

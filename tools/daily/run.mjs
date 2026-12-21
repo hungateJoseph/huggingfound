@@ -27,6 +27,7 @@ import { loadWords, misspelled, grammarSlips, textOfHtml, textOfScript } from ".
 import { renderReport, slowerThanUsual, keyOf } from "./report.mjs";
 import { checkSpinup } from "./spinup.mjs";
 import { loadSettings } from "../tester/lib.mjs";
+import { stayAwake, sleepWatch } from "../tester/awake.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -40,6 +41,13 @@ const env = loadSettings(path.join(here, "../tester/.env"));
 const only = (value("only") ?? "pages,links,text,security,spinup").split(",").filter((s) => s !== "spinup" || !flag("no-spinup"));
 const profiles = PROFILES.filter((p) => !value("profiles") || value("profiles").split(",").includes(p.id));
 const out = value("out") ?? env.TESTER_OUT ?? path.join(os.homedir(), "HuggingFound-tests");
+// launchd starts this the next time the Mac stirs, which with the lid shut
+// is a few seconds at a time: the run begins once the computer has been
+// awake for half a minute, and its day is the day it began. Started at a
+// keyboard, someone is awake at it.
+stayAwake();
+const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now() });
+await clock.steady();
 const date = new Date().toLocaleDateString("en-CA");
 const dir = path.join(out, `${date}-daily${flag("local") ? "-local" : ""}`);
 fs.rmSync(dir, { recursive: true, force: true });
@@ -63,51 +71,24 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 try {
   // Is it there at all? If not, the one line says so and the rest is left out.
-  const up = await fetch(`${site}/api/state`, { signal: AbortSignal.timeout(60000) }).then((r) => r.status, (e) => String(e.cause?.code ?? e.message));
+  const up = await awake("pages", "the first look at the site", () => fetch(`${site}/api/state`, { signal: AbortSignal.timeout(60000) }).then((r) => r.status, (e) => String(e.cause?.code ?? e.message)));
   requests++;
   if (up !== 200) {
-    note({ suite: "pages", level: "fail", check: "the site is up", where: "", detail: `${site}/api/state answered ${up}` });
+    // No answer at all is the computer asleep each time it asked, which awake() has said.
+    if (up !== undefined) note({ suite: "pages", level: "fail", check: "the site is up", where: "", detail: `${site}/api/state answered ${up}` });
   } else {
     note({ suite: "pages", level: "ok", check: "the site is up", where: "", detail: "" });
     const links = new Set();
-    if (only.includes("pages")) {
-      for (const profile of profiles) {
-        console.log(`-- ${profile.name}`);
-        try {
-          const seen = await checkProfile(profile, { site, dir, note, metrics, account, signedInHere: ["chrome", "iphone"].includes(profile.id), out });
-          requests += seen.requests;
-          for (const l of seen.links) links.add(l);
-        } catch (err) {
-          note({ suite: "pages", level: err.cannotRun ? "warn" : "fail", check: "the browser runs the checks", profile: profile.name, where: profile.name, detail: `${String(err.message).split("\n")[0].slice(0, 300)}${err.cannotRun ? "; nothing was checked in it" : ""}` });
-        }
-      }
-      if (!flag("local")) await comparePictures({ dir, keep: path.join(out, "daily-pictures"), note });
-      for (const slow of slowerThanUsual(metrics, readHistory())) note({ suite: "pages", level: "warn", check: "as quick as usual", where: slow.where, detail: slow.detail });
-    }
-
-    // What the site serves, fetched once and read by the checks that follow.
-    const served = {};
-    if (only.includes("text") || only.includes("security") || only.includes("links")) {
-      for (const p of PAGES) served[p] = await get(p);
-      const assets = new Set(["/sw.js", "/demo.js", "/llms.txt"]);
-      for (const p of PAGES) {
-        for (const m of (served[p] ?? "").matchAll(/<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)="([^"]+\.(?:js|css))"/g)) {
-          const at = new URL(m[1], `${site}${p}`);
-          if (at.origin === new URL(site).origin) assets.add(at.pathname);
-        }
-      }
-      for (const p of assets) served[p] = await get(p);
-    }
-    if (only.includes("links")) await checkLinks(links, served);
-    if (only.includes("text")) checkText(served);
-    if (only.includes("security")) {
+    if (only.includes("pages")) await checkPages(links);
+    const served = ["text", "security", "links"].some((s) => only.includes(s)) ? await awake("text", "reading what the site serves", readServed) : {};
+    if (served && only.includes("links")) await awake("links", "following the links", (kept) => checkLinks(links, served, kept.note));
+    if (served && only.includes("text")) checkText(served);
+    if (served && only.includes("security")) {
       console.log("-- security");
-      const done = await checkSecurity({ site, note, local: flag("local"), account, repo, served });
-      requests += done.sent;
-      await checkTypedScript({ site, note, engine: chromium });
+      await awake("security", "the security checks", (kept) => tryDoors(served, kept.note));
     }
     // The paid check, last: only on the live site, as the tester's account.
-    if (only.includes("spinup") && account && !flag("local")) spinups = await checkSpinup({ site, account, note, out, date });
+    if (only.includes("spinup") && account && !flag("local")) spinups = await rentGpus();
   }
 } finally {
   await stop();
@@ -136,6 +117,72 @@ if ((failed || fresh) && process.platform === "darwin" && !flag("quiet") && !fla
 }
 // Whatever a stopped browser or stand-in left open does not keep the run alive.
 setTimeout(() => process.exit(failed ? 1 : 0), 1500);
+
+// A check the computer slept through says nothing about the site: what it
+// noted is dropped and it is run again once the computer stays awake,
+// three times at most. Gives what the check gave, or undefined when it
+// was never run awake.
+async function awake(suite, what, check) {
+  for (let tries = 1; tries <= 3; tries++) {
+    await clock.steady();
+    const naps = clock.naps();
+    const kept = { notes: [], metrics: [] };
+    const result = await check({ note: (n) => kept.notes.push(n), metrics: kept.metrics });
+    if (clock.naps() === naps) {
+      kept.notes.forEach(note);
+      metrics.push(...kept.metrics);
+      return result;
+    }
+    console.log(`slept  this computer went to sleep during ${what}; what that found is dropped`);
+  }
+  note({ suite, level: "warn", check: "this computer stays awake for the checks", where: "", detail: `it went to sleep three times during ${what}, which was left out today` });
+  return undefined;
+}
+
+// Every browser in turn, then today's pictures and timings against earlier days'.
+async function checkPages(links) {
+  for (const profile of profiles) {
+    console.log(`-- ${profile.name}`);
+    const seen = await awake("pages", `the checks in ${profile.name}`, (kept) => checkProfile(profile, { site, dir, ...kept, account, signedInHere: ["chrome", "iphone"].includes(profile.id), out }).catch((err) => {
+      kept.note({ suite: "pages", level: err.cannotRun ? "warn" : "fail", check: "the browser runs the checks", profile: profile.name, where: profile.name, detail: `${String(err.message).split("\n")[0].slice(0, 300)}${err.cannotRun ? "; nothing was checked in it" : ""}` });
+    }));
+    requests += seen?.requests ?? 0;
+    for (const l of seen?.links ?? []) links.add(l);
+  }
+  if (!flag("local")) await comparePictures({ dir, keep: path.join(out, "daily-pictures"), note });
+  for (const slow of slowerThanUsual(metrics, readHistory())) note({ suite: "pages", level: "warn", check: "as quick as usual", where: slow.where, detail: slow.detail });
+}
+
+// What the site serves, fetched once and read by the checks that follow.
+async function readServed() {
+  const served = {};
+  for (const p of PAGES) served[p] = await get(p);
+  const assets = new Set(["/sw.js", "/demo.js", "/llms.txt"]);
+  for (const p of PAGES) {
+    for (const m of (served[p] ?? "").matchAll(/<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)="([^"]+\.(?:js|css))"/g)) {
+      const at = new URL(m[1], `${site}${p}`);
+      if (at.origin === new URL(site).origin) assets.add(at.pathname);
+    }
+  }
+  for (const p of assets) served[p] = await get(p);
+  return served;
+}
+
+async function tryDoors(served, note) {
+  const done = await checkSecurity({ site, note, local: flag("local"), account, repo, served });
+  requests += done.sent;
+  await checkTypedScript({ site, note, engine: chromium });
+}
+
+// Renting is paid for, so it is not begun in a moment of wake and never
+// done twice: a sleep in the middle of it is only said.
+async function rentGpus() {
+  await clock.steady();
+  const naps = clock.naps();
+  const rented = await checkSpinup({ site, account, note, out, date });
+  if (clock.naps() !== naps) note({ suite: "spinup", level: "warn", check: "this computer stays awake for the checks", where: "", detail: "it went to sleep while a GPU was being rented, so the times and any failure here may be its own doing" });
+  return rented;
+}
 
 async function get(p) {
   await wait(250);
@@ -171,7 +218,7 @@ function readHistory() {
 // Every link on the pages leads somewhere. One request each: the site's
 // own must answer 200; someone else's is only called broken when it says
 // the page is gone, since many sites turn away anything that is not a person.
-async function checkLinks(found, served) {
+async function checkLinks(found, served, note) {
   const origin = new URL(site).origin;
   const all = new Set(found);
   for (const [p, html] of Object.entries(served)) {

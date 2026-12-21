@@ -164,6 +164,25 @@ because the computer was asleep: a plist in `~/Library/LaunchAgents` with
 `node` and the path to `tools/daily/run.mjs` as its `ProgramArguments`,
 and the hour and minute as its `StartCalendarInterval`.
 
+A laptop asleep with its lid shut wakes for a few seconds every quarter
+of an hour, and launchd takes one of those for the computer being on.
+Checks begun then met a site that stopped answering mid-click, failed in
+every browser and took most of a day to say so. So a run (`awake.mjs`
+beside the tester):
+
+- asks the Mac to stay awake for as long as it works;
+- started by launchd, waits until the computer has been awake for half a
+  minute before it begins, and files its report under that day. A run
+  from a keyboard begins at once;
+- drops what a check found when the computer slept during it, and does
+  that check again once the computer is awake: three times at most, and
+  then the report says what was left out.
+
+On mains power the run carries on with the lid shut. On its battery
+macOS may sleep a shut laptop whatever is asked, and the run waits for
+it to be opened. Renting a GPU is never done twice: a sleep in the
+middle of it is a warning in the report.
+
 ## Browsers
 
     npx playwright install chromium firefox webkit
