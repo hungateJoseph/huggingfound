@@ -2,7 +2,7 @@ import { GUEST_HOURS } from "../accounts.js";
 import { CATEGORIES } from "../categorize.js";
 import { mask } from "../envfile.js";
 import { MODEL_ID_RE, readScan } from "../hf.js";
-import { json, send } from "../http.js";
+import { json, rawBody, send } from "../http.js";
 import { chatServerMachine } from "../machine.js";
 import { PICKS } from "../picks.js";
 import { TIERS } from "../rent.js";
@@ -23,7 +23,7 @@ function tildify(p) {
 }
 
 // What the page starts from, and the settings a person saves.
-export function stateRoutes({ accounts, adultAccess, chatServer, claudeReady, creditContact, details, devCode, envFile, fetchImpl, fullAccess, hosted, imageAgent, isAdmin, lastRefreshed, machine, machineFor, managed, payments, refreshHours, rentedChat, scanFile, siteOrigin, voicesFile, writtenSummaries }) {
+export function stateRoutes({ accounts, addressOf, adultAccess, chatServer, claudeReady, creditContact, details, devCode, envFile, fetchImpl, fullAccess, hosted, imageAgent, isAdmin, lastRefreshed, machine, machineFor, managed, payments, refreshHours, rentedChat, scanFile, siteOrigin, voicesFile, writtenSummaries, tooMany }) {
   function voicesMeta() {
     const index = readVoices(voicesFile);
     const ids = Object.keys(index);
@@ -31,7 +31,30 @@ export function stateRoutes({ accounts, adultAccess, chatServer, claudeReady, cr
     return { count: ids.length, at: latest };
   }
 
+  // One line of what a browser said the script rule would have stopped,
+  // with nothing in it that could pass for a line of its own.
+  const plain = (v) => String(v ?? "").replace(/[^\x20-\x7e]/g, "?").slice(0, 200);
+
   return async function state(req, res, url, ctx) {
+    // What a browser reports of the script rule (http.js): written to the
+    // log and nothing else, a few an hour from one address, and answered
+    // the same whatever was sent.
+    if (req.method === "POST" && url.pathname === "/api/csp-report") {
+      const sent = await rawBody(req, 8 * 1024).catch(() => "");
+      if (sent && !tooMany(addressOf(req), "csp-report", 20)) {
+        let report = {};
+        try {
+          const read = JSON.parse(sent);
+          report = read["csp-report"] ?? (Array.isArray(read) ? read[0]?.body : read) ?? {};
+        } catch {
+          // not a report
+        }
+        const what = report["effective-directive"] ?? report["violated-directive"] ?? report.effectiveDirective;
+        if (what) console.log(`csp-report  ${plain(what)}  stopped ${plain(report["blocked-uri"] ?? report.blockedURL)}  on ${plain(report["document-uri"] ?? report.documentURL)}  at ${plain(report["source-file"] ?? report.sourceFile)}:${plain(report["line-number"] ?? report.lineNumber)}`);
+      }
+      res.writeHead(204, { "Cache-Control": "no-store" });
+      return res.end();
+    }
     if (req.method === "GET" && url.pathname === "/api/state") {
       const saved = ctx.settings();
       const remote = chatServer(ctx);

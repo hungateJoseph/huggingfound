@@ -10,10 +10,22 @@ import path from "node:path";
 // notice of this over plain http, as on this computer), and no page is
 // let near the camera, the microphone or where the visitor is: nothing
 // here asks for them.
+//
+// Scripts are to come from the site, from Google for its sign-in button
+// and from jsDelivr for the libraries the demo page runs a model with,
+// and from nowhere else: a script that got into a page by way of a
+// model's name or a post would then not run. For now that rule is only
+// reported (the browser says in its console what it would have stopped
+// and stops nothing), until a while of the daily checks has shown that
+// it stops nothing the site needs. What it would have stopped is sent to
+// the site as well (routes/state.js writes it to the log): Safari takes
+// no notice of a rule that is only reported unless it is told where to.
+const SCRIPTS_FROM = "script-src 'self' https://accounts.google.com https://cdn.jsdelivr.net 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; report-uri /api/csp-report";
 const NO_SNIFF = { "X-Content-Type-Options": "nosniff" };
 const PAGE_HEADERS = {
   "X-Frame-Options": "SAMEORIGIN",
   "Content-Security-Policy": "frame-ancestors 'self'",
+  "Content-Security-Policy-Report-Only": SCRIPTS_FROM,
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Strict-Transport-Security": "max-age=31536000",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=()",

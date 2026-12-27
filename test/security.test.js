@@ -1056,6 +1056,29 @@ test("the site serves its own pages and nothing else from its disk", async () =>
   assert.match(found.headers.get("content-type"), /^application\/json/);
 });
 
+test("the rule on where scripts come from is only reported, and a report is logged as one plain line", async () => {
+  const page = await get("/");
+  const rule = page.headers.get("content-security-policy-report-only") ?? "";
+  assert.match(rule, /script-src 'self' [^;]*; object-src 'none'; base-uri 'self'; report-uri \/api\/csp-report$/);
+  assert.doesNotMatch(rule, /'unsafe-inline'|'unsafe-eval'|\*/, "nothing in it lets a planted script through");
+  assert.doesNotMatch(page.headers.get("content-security-policy") ?? "", /script-src/, "nothing is stopped yet");
+  const lines = [];
+  const say = console.log;
+  console.log = (line) => lines.push(String(line));
+  try {
+    const report = { "csp-report": { "effective-directive": "script-src-elem", "blocked-uri": "https://evil.example/x.js\ncsp-report  forged", "document-uri": `${base}/`, "source-file": "a".repeat(5000), "line-number": 3 } };
+    assert.equal((await post("/api/csp-report", report, "", { "Content-Type": "application/csp-report" })).status, 204);
+    for (let i = 0; i < 40; i++) await post("/api/csp-report", report);
+    for (const junk of ["", "not json", "[]", "{}", JSON.stringify({ "csp-report": "x".repeat(20000) })]) assert.equal((await post("/api/csp-report", junk)).status, 204, junk.slice(0, 20));
+  } finally {
+    console.log = say;
+  }
+  const logged = lines.filter((l) => l.startsWith("csp-report"));
+  assert.match(logged[0], /^csp-report {2}script-src-elem {2}stopped https:\/\/evil\.example\/x\.js\?csp-report {2}forged {2}on /);
+  assert.ok(logged.every((l) => !l.includes("\n") && l.length < 1100), "one line each, of a bounded length");
+  assert.equal(logged.length, 20, "and no more than twenty an hour from one address");
+});
+
 test("answers tell a browser not to guess their type and not to show the site inside another", async () => {
   for (const p of ["/", "/credit.html", "/js/boot.js", "/api/state", "/api/find?q=x", "/no-such-page"]) {
     const res = await get(p);
