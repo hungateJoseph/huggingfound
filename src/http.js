@@ -5,9 +5,19 @@ import path from "node:path";
 
 // Every answer says what it is and is taken at its word; a page is shown
 // in no other site's frame, and tells other sites only where a visitor
-// came from, not the page (which can carry a payment's id).
+// came from, not the page (which can carry a payment's id). A browser that
+// has met the site over https keeps to https for a year (it takes no
+// notice of this over plain http, as on this computer), and no page is
+// let near the camera, the microphone or where the visitor is: nothing
+// here asks for them.
 const NO_SNIFF = { "X-Content-Type-Options": "nosniff" };
-const PAGE_HEADERS = { "X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "frame-ancestors 'self'", "Referrer-Policy": "strict-origin-when-cross-origin" };
+const PAGE_HEADERS = {
+  "X-Frame-Options": "SAMEORIGIN",
+  "Content-Security-Policy": "frame-ancestors 'self'",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Strict-Transport-Security": "max-age=31536000",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+};
 
 export function send(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...NO_SNIFF });
