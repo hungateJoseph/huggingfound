@@ -83,17 +83,16 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
       queries.push({ pipeline_tag, sort: "likes", direction: "-1", limit: "15" });
     }
     const seen = new Map();
-    const collect = async (query, required) => {
-      let items = [];
-      try {
-        items = await list(query);
-      } catch (err) {
-        if (required && seen.size === 0) throw err;
-        return;
-      }
-      for (const m of items) if (!seen.has(m.id)) seen.set(m.id, m);
+    // The Hub is asked everything in a round at once, and the answers are
+    // taken in the order of the asking, so the results are those of asking
+    // one after another without the wait for each. A listing that fails
+    // is done without; all of them failing is the Hub's own word for it.
+    const collect = async (round, required = false) => {
+      const answers = await Promise.allSettled(round.map((query) => list(query)));
+      for (const a of answers) for (const m of a.status === "fulfilled" ? a.value : []) if (!seen.has(m.id)) seen.set(m.id, m);
+      if (required && seen.size === 0 && answers.at(-1)?.status === "rejected") throw answers.at(-1).reason;
     };
-    for (const query of queries) await collect(query, query === queries[queries.length - 1]);
+    await collect(queries, true);
     // What the reading says fitting models are called or tagged: each term
     // by itself, and within the pipelines that do the job.
     if (intent?.terms?.length) {
@@ -103,7 +102,7 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
         if (kind === "text") asked.push({ search: term, sort: "trendingScore", direction: "-1", limit: "20", filter: "gguf" });
         for (const pipeline_tag of intent.pipelines.slice(0, 2)) asked.push({ search: term, pipeline_tag, sort: "likes", direction: "-1", limit: "15" });
       }
-      await Promise.all(asked.slice(0, 12).map((query) => collect(query, false)));
+      await collect(asked.slice(0, 12));
     }
 
     // The Hub matches every word against the repository name, so several
@@ -113,10 +112,10 @@ export function createHub({ fetchImpl = fetch, base = "https://huggingface.co", 
     // A request that was read needs no such guessing: "first" and "ten" from
     // "a ten second clip of the first snow" name nothing worth finding.
     if (!intent && seen.size < 10 && words.length > 1) {
-      for (const w of words) {
-        await collect({ search: w, sort: "trendingScore", direction: "-1", limit: "20", filter: "gguf" });
-        await collect({ search: w, sort: "trendingScore", direction: "-1", limit: "15" });
-      }
+      await collect(words.flatMap((w) => [
+        { search: w, sort: "trendingScore", direction: "-1", limit: "20", filter: "gguf" },
+        { search: w, sort: "trendingScore", direction: "-1", limit: "15" },
+      ]));
     }
     const named = intent?.terms?.length ? [...new Set([...words, ...intent.terms.flatMap((t) => t.split(" "))])] : words;
     const matches = (m) => named.filter((w) => m.id.toLowerCase().includes(w)).length;
