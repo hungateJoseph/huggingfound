@@ -43,7 +43,10 @@ const OUT = env.TESTER_OUT || path.join(os.homedir(), "HuggingFound-tests");
 stayAwake();
 const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now() });
 await clock.steady();
-const date = new Date().toISOString().slice(0, 10);
+// Sleeps before this are the wait, not the run.
+const napsBefore = clock.naps();
+// The day here, as the daily checks have it, not the day in Greenwich.
+const date = new Date().toLocaleDateString("en-CA");
 const dir = path.join(OUT, DRY ? `${date}-dry-run` : date);
 fs.mkdirSync(path.join(dir, "samples"), { recursive: true });
 
@@ -470,7 +473,8 @@ try {
   run.claudeUsd = DRY ? 0 : claudeCost(usage, MODEL);
   if (!run.outcome && !run.stopped) run.stopped = "it ended without a summary";
   // A site that stopped answering while this computer slept is not the site's fault.
-  if (clock.naps()) run.blocked.push(`This computer went to sleep during the run (${clock.naps()} time${clock.naps() === 1 ? "" : "s"}): what failed or was cut short may be its doing, not the site's.`);
+  const naps = clock.naps() - napsBefore;
+  if (naps) run.blocked.push(`This computer went to sleep during the run (${naps} time${naps === 1 ? "" : "s"}): what failed or was cut short may be its doing, not the site's.`);
   fs.writeFileSync(path.join(dir, "report.md"), renderReport(run));
   fs.writeFileSync(path.join(dir, "run.json"), JSON.stringify({ ...run, usage }, null, 2));
   if (!DRY) fs.writeFileSync(path.join(OUT, "history.json"), JSON.stringify([...recent, { date, seed, scenario: run.scenario }].slice(-30), null, 2));
