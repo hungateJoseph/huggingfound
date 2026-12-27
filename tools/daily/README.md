@@ -172,15 +172,22 @@ beside the tester):
 
 - asks the Mac to stay awake for as long as it works;
 - started by launchd, waits until the computer has been awake for half a
-  minute before it begins, and files its report under that day. A run
-  from a keyboard begins at once;
+  minute before it begins, and files its report under that day. On its
+  battery with the lid shut that is not enough: the screen has to be on,
+  or the charger in. A run from a keyboard begins at once;
+- waits for the tester when the tester is at work, and the tester for it
+  (`running.lock` beside the reports): launchd starts both at once after
+  a night asleep, they sign in with one account, and each slowed the
+  other's searches and changed the name the other was reading;
 - drops what a check found when the computer slept during it, and does
   that check again once the computer is awake: three times at most, and
   then the report says what was left out.
 
 On mains power the run carries on with the lid shut. On its battery
-macOS may sleep a shut laptop whatever is asked, and the run waits for
-it to be opened. Renting a GPU is never done twice: a sleep in the
+macOS sleeps a shut laptop whatever is asked, so the run waits for it
+to be opened or plugged in. A computer that is switched off, or whose
+battery ran out, runs nothing that day: launchd makes up for sleep, not
+for that. Renting a GPU is never done twice: a sleep in the
 middle of it is a warning in the report.
 
 ## Browsers

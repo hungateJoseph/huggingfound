@@ -21,7 +21,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "./lib.mjs";
-import { stayAwake, sleepWatch } from "./awake.mjs";
+import { fullyAwake, oneAtATime, sleepWatch, stayAwake } from "./awake.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Settings come from the environment, or from a .env beside this file
@@ -39,9 +39,12 @@ const MODEL = env.TESTER_MODEL || "claude-opus-5-5";
 const OUT = env.TESTER_OUT || path.join(os.homedir(), "HuggingFound-tests");
 // launchd starts this the next time the Mac stirs, which with the lid shut
 // is a few seconds at a time: the run begins once the computer has been
-// awake for half a minute. Started at a keyboard, someone is awake at it.
+// awake for half a minute, and will stay so. Started at a keyboard, someone
+// is awake at it. The daily checks use the same account: one at a time.
 stayAwake();
-const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now() });
+fs.mkdirSync(OUT, { recursive: true });
+await oneAtATime(path.join(OUT, "running.lock"));
+const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now(), ready: fullyAwake });
 await clock.steady();
 // Sleeps before this are the wait, not the run.
 const napsBefore = clock.naps();

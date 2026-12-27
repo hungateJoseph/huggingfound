@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { SEEDS, addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "../tools/tester/lib.mjs";
-import { sleepWatch } from "../tools/tester/awake.mjs";
+import { oneAtATime, sleepWatch } from "../tools/tester/awake.mjs";
 
 test("the tester rents only a cheap card, and only while the day's money buys a session", () => {
   const cheap = gateRent({ spentToday: 0, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
@@ -97,4 +97,35 @@ test("a run knows when the computer slept, and waits until it has stayed awake",
   const sure = sleepWatch({ every: 5, now: () => at });
   await sure.steady(30000);
   sure.stop();
+});
+
+test("a run does not begin in a moment of wake it would not be let finish in", async () => {
+  let up = false;
+  const watch = sleepWatch({ every: 5, ready: () => up });
+  let begun = false;
+  const waited = watch.steady(0).then(() => (begun = true));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(begun, false, "awake long enough, and still on its battery with the lid shut");
+  up = true;
+  await waited;
+  watch.stop();
+});
+
+test("the two daily jobs take turns, and one that died does not hold the other up", async () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "huggingfound-turn-")), "running.lock");
+  const first = await oneAtATime(file, { every: 5, pid: process.pid });
+  let second = null;
+  // The parent of this process stands in for the other job: it is running too.
+  const waiting = oneAtATime(file, { every: 5, pid: process.ppid }).then((release) => (second = release));
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(second, null, "the other job waits while the first is at work");
+  first();
+  await waiting;
+  assert.equal(fs.readFileSync(file, "utf8"), String(process.ppid));
+  second();
+  assert.equal(fs.existsSync(file), false, "and lets go when it is done");
+  fs.writeFileSync(file, "999999999");
+  const third = await oneAtATime(file, { every: 5 });
+  assert.equal(fs.readFileSync(file, "utf8"), String(process.pid), "a job that is gone is not waited for");
+  third();
 });

@@ -27,7 +27,7 @@ import { loadWords, misspelled, grammarSlips, textOfHtml, textOfScript } from ".
 import { renderReport, slowerThanUsual, keyOf } from "./report.mjs";
 import { checkSpinup } from "./spinup.mjs";
 import { loadSettings } from "../tester/lib.mjs";
-import { stayAwake, sleepWatch } from "../tester/awake.mjs";
+import { fullyAwake, oneAtATime, sleepWatch, stayAwake } from "../tester/awake.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../..");
@@ -43,10 +43,15 @@ const profiles = PROFILES.filter((p) => !value("profiles") || value("profiles").
 const out = value("out") ?? env.TESTER_OUT ?? path.join(os.homedir(), "HuggingFound-tests");
 // launchd starts this the next time the Mac stirs, which with the lid shut
 // is a few seconds at a time: the run begins once the computer has been
-// awake for half a minute, and its day is the day it began. Started at a
-// keyboard, someone is awake at it.
+// awake for half a minute and will stay so, and its day is the day it
+// began. Started at a keyboard, someone is awake at it. The tester signs
+// in with the same account, so the two take turns at the live site.
 stayAwake();
-const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now() });
+if (!flag("local")) {
+  fs.mkdirSync(out, { recursive: true });
+  await oneAtATime(path.join(out, "running.lock"));
+}
+const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now(), ready: fullyAwake });
 await clock.steady();
 const date = new Date().toLocaleDateString("en-CA");
 const dir = path.join(out, `${date}-daily${flag("local") ? "-local" : ""}`);

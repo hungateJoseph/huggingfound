@@ -87,8 +87,10 @@ On a laptop the run asks the Mac to stay awake while it works, and one
 started by launchd waits until the computer has been awake for half a
 minute: with the lid shut a Mac wakes for a few seconds at a time, and a
 run begun then finds a site that does not answer and uses up its 45
-minutes asleep. A run the computer slept through all the same says so
-under what held it back (`awake.mjs`; the
+minutes asleep. On its battery with the lid shut it waits for the
+screen to come on or the charger to go in, and it waits its turn while
+the daily checks are at work. A run the computer slept through all the
+same says so under what held it back (`awake.mjs`; the
 [daily checks](../daily/README.md) do the same).
 
 ## What is in a report
