@@ -2,6 +2,8 @@
 body.trial { background: var(--dark); color: var(--dark-ink); min-height: 100vh; display: flex; flex-direction: column; }
 body.trial .top-right .back { color: var(--dark-muted); text-decoration: none; font-size: 14px; }
 body.trial .top-right .back:hover { color: var(--dark-ink); }
+/* The foot is on the dark of the page: the grey for paper is too faint on it. */
+body.trial .site-foot .muted { color: var(--dark-muted); }
 .trial-main { flex: 1 1 auto; width: 100%; padding-top: 36px; padding-bottom: 40px; }
 .trial-head .eyebrow { color: var(--dark-muted); }
 .trial-head h1 { margin: 0 0 12px; font-size: clamp(32px, 4.6vw, 48px); font-weight: 600; line-height: 1.04; letter-spacing: -0.03em; color: var(--dark-ink); }

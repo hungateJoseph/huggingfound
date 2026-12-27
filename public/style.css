@@ -83,8 +83,9 @@ button {
 }
 button:hover { border-color: #c9c6bd; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-button.primary:hover { background: #e94f2c; border-color: #e94f2c; }
+/* White on the vermilion itself is 3.1 to 1, too faint to read for some: the fill is its darker ink, 5 to 1. */
+button.primary { background: var(--accent-ink); border-color: var(--accent-ink); color: #fff; font-weight: 600; }
+button.primary:hover { background: #b23819; border-color: #b23819; }
 button.primary:disabled, button:disabled { opacity: 0.55; cursor: default; }
 button.ghost { background: transparent; }
 
@@ -679,6 +680,8 @@ a.button { display: inline-block; border: 1px solid var(--line); border-radius: 
 .chip.strong.on { outline: 2px solid var(--accent); }
 .site-foot { display: flex; gap: 16px; justify-content: center; align-items: center; margin: 48px auto 24px; }
 .site-foot a { text-decoration: none; }
+/* A finger needs 24px to land on: the links at the foot and in the band are a line of small type, so they are padded to it. */
+.site-foot a, .site-foot button.link, .hero-links a, .top-right .back { padding-block: 5px; }
 body[data-hosted="1"] .site-foot .hosted-only { display: inline; }
 .step .progress-wrap { grid-column: 1 / -1; }
 .bg-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0; }
@@ -1066,7 +1069,7 @@ button.info:hover, button.info[aria-expanded="true"] { border-color: var(--dark-
 .device-box code { display: block; padding: 8px 10px; background: var(--dark); border-radius: 6px; white-space: pre; overflow-x: auto; }
 @media (max-width: 720px) { .setup-ways { grid-template-columns: 1fr; } }
 /* The footer's actions read as links. */
-.site-foot button.link { border: 0; background: transparent; padding: 0; cursor: pointer; font: inherit; font-size: 13px; }
+.site-foot button.link { border: 0; background: transparent; padding: 5px 0; cursor: pointer; font: inherit; font-size: 13px; }
 .site-foot button.link:hover { color: var(--ink); }
 body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 #modal-sub #say-link { white-space: nowrap; }
