@@ -160,6 +160,14 @@ test("the front-page find ranks by name, category and what people say, and asks 
   assert.ok(found.models[0].why.includes("category"));
   assert.equal(typeof found.took, "number");
   assert.ok("civitai" in found && "github" in found, "outside sources ride along");
+  // The page asks for them afterwards, so that no model waits on them.
+  const first = await (await get("/api/find?q=coding%20help&elsewhere=later")).json();
+  assert.deepEqual(first.models.map((m) => m.id), found.models.map((m) => m.id), "the same models, in the same order");
+  assert.equal(first.elsewhere, "later");
+  assert.ok(!("civitai" in first) && !("github" in first));
+  const then = await (await get("/api/find/elsewhere?q=coding%20help")).json();
+  for (const k of ["civitai", "github", "hn", "lemmy", "reddit", "youtube"]) assert.deepEqual(then[k], found[k], `${k} says what it said with the models`);
+  assert.equal((await get("/api/find/elsewhere?q=%20")).status, 400);
   assert.equal((await get("/api/find?q=%20")).status, 400);
   const speech = await (await get("/api/find?q=transcribe%20meetings")).json();
   assert.ok(speech.models.some((m) => m.id === "ggerganov/whisper.cpp"));

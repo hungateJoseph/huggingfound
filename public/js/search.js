@@ -143,8 +143,9 @@ function carryInto() {
 }
 
 // The search: a plain description of what is wanted. The server ranks
-// models by name, category and what people say, and asks the outside
-// sources at the same time.
+// models by name, category and what people say. The outside sources are
+// asked for after the models are on the page: they take seconds longer,
+// and nobody should wait on Lemmy to see a model.
 $("#trait-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#trait").value.trim();
@@ -167,10 +168,11 @@ $("#trait-form").addEventListener("submit", async (e) => {
     const carried = state.carry.files.map(fileKind);
     state.carry.q = carried.length ? q : "";
     state.carry.used.clear();
-    const result = await api.get(`/api/find?q=${encodeURIComponent(q)}${carried.length ? `&with=${carried.join(",")}` : ""}`);
-    state.found = { q, models: result.models, kind: result.kind ?? null, understood: result.understood ?? null, locked: result.locked ?? null, attached: state.carry.files.map((f) => f.name), web: result, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
+    const result = await api.get(`/api/find?q=${encodeURIComponent(q)}&elsewhere=later${carried.length ? `&with=${carried.join(",")}` : ""}`);
+    state.found = { q, models: result.models, kind: result.kind ?? null, understood: result.understood ?? null, locked: result.locked ?? null, attached: state.carry.files.map((f) => f.name), web: { asking: true }, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
     notice(result.hubError ? `Hugging Face did not answer (${result.hubError}); showing what is known locally.` : "", "warn");
     if (state.mode !== "browse") setMode("results");
+    askElsewhere(state.found);
   } catch (err) {
     notice(`The search did not finish: ${err.message}`, "bad");
   } finally {
@@ -179,6 +181,16 @@ $("#trait-form").addEventListener("submit", async (e) => {
     render();
   }
 });
+
+// What Civitai, GitHub and the rest say of a search, put under its results
+// when it comes. A search made since is left alone; sources that do not
+// answer leave the section out, as a search without them always did.
+async function askElsewhere(found) {
+  const web = await api.get(`/api/find/elsewhere?q=${encodeURIComponent(found.q)}`).catch(() => null);
+  if (state.found !== found) return;
+  found.web = web;
+  renderWebFound(web);
+}
 
 for (const chip of document.querySelectorAll("#examples [data-example]")) {
   chip.addEventListener("click", () => {
@@ -511,6 +523,11 @@ function renderWebFound(web) {
   const box = $("#web-found");
   box.hidden = !web;
   if (!web) return;
+  if (web.asking) {
+    box.open = false;
+    $("#web-found-summary").textContent = "Also mentioned elsewhere: asking Civitai, GitHub, Hacker News, Lemmy, YouTube and Reddit";
+    return;
+  }
   $("#civitai-note").textContent = web.civitaiError ? `Civitai did not answer: ${web.civitaiError}` : web.civitai.length ? "Image models on Civitai for these words. A chip opens the copy from the scan, or searches the Hub for the name." : "Nothing on Civitai for these words.";
   $("#civitai-found").innerHTML = web.civitai.map((m, i) => `<div class="civ">
     <div class="name"><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.name)}</a> <span class="pill">${esc(m.type)}</span>${m.nsfw ? ' <span class="pill adult">18+</span>' : ""}</div>

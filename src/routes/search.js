@@ -42,6 +42,16 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
     return out;
   }
 
+  // What the outside sources say of a search, less what this person is
+  // not shown.
+  async function elsewhere(q, ctx) {
+    const scan = readScan(scanFile) ?? { models: [] };
+    const known = [...new Set([...Object.keys(readVoices(voicesFile)), ...scan.models.map((m) => m.id)])];
+    const asked = await askSources(q, known, { civitai: true, reddit: true, github: true, hn: true, lemmy: true, youtube: true });
+    if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !adultListing(i));
+    return asked;
+  }
+
   // The one line of what people say, for a listing card.
   function withVoice(m) {
     const entry = readVoicesCached()[m.id];
@@ -73,18 +83,28 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
     if (req.method === "POST" && url.pathname === "/api/scan") {
       return send(res, 200, await scanHub());
     }
+    // The outside sources for a search, asked for by themselves: they take
+    // seconds longer than the models (Lemmy three to six), and the models
+    // do not depend on them, so the page shows the models first.
+    if (req.method === "GET" && url.pathname === "/api/find/elsewhere") {
+      const q = url.searchParams.get("q") ?? "";
+      if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
+      if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
+      return send(res, 200, { q, ...(await elsewhere(q, ctx)) });
+    }
     // The front-page search: a plain description of what is wanted, answered
     // with models ranked by name, category and what people say, plus the
-    // outside sources collapsed underneath.
+    // outside sources collapsed underneath, unless they are to be asked
+    // for afterwards (elsewhere=later).
     if (req.method === "GET" && url.pathname === "/api/find") {
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
       const started = Date.now();
+      const later = url.searchParams.get("elsewhere") === "later";
       const index = readVoices(voicesFile);
       const scan = readScan(scanFile) ?? { models: [] };
       const scanned = scan.models.map(withVoice).filter((m) => visible(m, ctx));
-      const known = [...new Set([...Object.keys(index), ...scan.models.map((m) => m.id)])];
       // What came with the search, by kind only ("image,image,code"): the
       // files themselves never leave the browser for a search.
       const attached = (url.searchParams.get("with") ?? "").split(",").map((k) => k.trim()).filter((k) => ATTACH_KINDS.includes(k)).slice(0, 8);
@@ -101,10 +121,9 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
           hubError = err.message;
           return [];
         }),
-        askSources(q, known, { civitai: true, reddit: true, github: true, hn: true, lemmy: true, youtube: true }),
+        later ? { elsewhere: "later" } : elsewhere(q, ctx),
       ]);
       hub = hubResult;
-      if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !adultListing(i));
       // Models users report as refusing are left out, always.
       const hideRefusing = true;
       const ranked = rankModels(q, { hub, scanned, picks: PICKS.map((p) => ({ ...p, ...speedOf({ runnerId: p.runner, sizeGb: p.gb, fileName: p.file, machine: machineFor(p.runner, ctx) }) })).filter((p) => visible(p, ctx)), voices: index, hideRefusing, intent });
