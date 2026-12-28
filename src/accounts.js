@@ -121,6 +121,8 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
           if (taken) {
             if (earlier.passwordHash && Object.keys(readSettings(earlier)).length) user.setAside = { settings: earlier.settings, passwordHash: earlier.passwordHash, passwordSalt: earlier.passwordSalt, at: now() };
             user.settings = encrypt({});
+            // Nor are the models that account used the owner's to read.
+            delete user.used;
           }
           writeJson(userFile(user.id), user);
         }
@@ -295,6 +297,22 @@ export function createAccounts({ dir, secret, sessionSecret = secret, googleClie
       }
       writeJson(userFile(id), { ...user, settings: encrypt(current) });
       return current;
+    },
+    // The models a person has used and marked (used.js), kept beside their
+    // settings and encrypted the same way. It goes when the account does.
+    used(id) {
+      const user = readJson(userFile(id), null);
+      try {
+        const book = decrypt(user?.used);
+        return book.models ? book : { models: {} };
+      } catch {
+        return { models: {} };
+      }
+    },
+    saveUsed(id, book) {
+      const user = readJson(userFile(id), null);
+      if (!user) throw new AuthError("No such account.", 404);
+      writeJson(userFile(id), { ...user, used: encrypt(book) });
     },
     // Accounts that have a machine rented, so the idle watch can cover them
     // after a restart.
