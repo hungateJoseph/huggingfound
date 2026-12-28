@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { SEEDS, addUsage, claudeCost, gateRent, loadSettings, pickSeed, renderReport } from "../tools/tester/lib.mjs";
-import { oneAtATime, sleepWatch } from "../tools/tester/awake.mjs";
+import { fullyAwake, oneAtATime, sleepWatch } from "../tools/tester/awake.mjs";
 
 test("the tester rents only a cheap card, and only while the day's money buys a session", () => {
   const cheap = gateRent({ spentToday: 0, pricePerHour: 0.3, budgetUsd: 1, maxPricePerHour: 0.6 });
@@ -103,12 +103,26 @@ test("a run does not begin in a moment of wake it would not be let finish in", a
   let up = false;
   const watch = sleepWatch({ every: 5, ready: () => up });
   let begun = false;
-  const waited = watch.steady(0).then(() => (begun = true));
+  const waited = watch.steady(40).then(() => (begun = true));
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(begun, false, "awake long enough, and still on its battery with the lid shut");
   up = true;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(begun, false, "ready only just now: the wait starts from here");
   await waited;
   watch.stop();
+});
+
+test("a Mac that falls asleep while it is asked whether it is up has not said yes", { skip: process.platform !== "darwin" }, () => {
+  const asleep = () => {
+    throw new Error("spawnSync pmset ETIMEDOUT");
+  };
+  assert.equal(fullyAwake(asleep), false);
+  assert.equal(fullyAwake((...args) => (args[1] === "systemstate" ? "Current System Capabilities are: CPU Network" : "Now drawing from 'Battery Power'")), false, "lid shut, on its battery");
+  assert.equal(fullyAwake((...args) => (args[1] === "systemstate" ? "Current System Capabilities are: CPU Network" : "Now drawing from 'AC Power'")), true, "lid shut, on the charger");
+  assert.equal(fullyAwake(() => "Current System Capabilities are: CPU Graphics Audio Network"), true, "screen on");
+  for (let i = 0; i < 29; i++) assert.equal(fullyAwake(asleep), false);
+  assert.equal(fullyAwake(asleep), true, "one that never answers cannot say, and is not waited for");
 });
 
 test("the two daily jobs take turns, and one that died does not hold the other up", async () => {

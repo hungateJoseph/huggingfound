@@ -19,14 +19,19 @@ export function stayAwake(pid = process.pid) {
 // Whether a run begun now would be let finish. With its lid shut a Mac on
 // its battery wakes for seconds at a time with the screen off, and sleeps
 // again whatever is asked of it; on mains power, or woken by a person, it
-// stays up. A computer that cannot be asked is taken to be up.
-export function fullyAwake() {
+// stays up. A question that gets no answer is a no: the Mac going to sleep
+// in the middle of one is how most of them end, and the run that took it
+// for a yes began with the lid shut. Only a Mac that has never answered,
+// thirty times running, is taken to have no way of saying, and to be up.
+let unanswered = 0;
+export function fullyAwake(ask = (...args) => execFileSync("pmset", args, { encoding: "utf8", timeout: 5000 })) {
   if (process.platform !== "darwin") return true;
-  const ask = (...args) => execFileSync("pmset", args, { encoding: "utf8", timeout: 5000 });
   try {
-    return /Capabilities are:.*Graphics/.test(ask("-g", "systemstate")) || /AC Power/.test(ask("-g", "batt"));
+    const up = /Capabilities are:.*Graphics/.test(ask("-g", "systemstate")) || /AC Power/.test(ask("-g", "batt"));
+    unanswered = 0;
+    return up;
   } catch {
-    return true;
+    return ++unanswered >= 30;
   }
 }
 
@@ -96,10 +101,15 @@ export function sleepWatch({ every = 1000, late = 10000, awakeSince = 0, now = D
       look();
       return naps;
     },
-    // Comes back once the computer has been awake for `ms` without a break,
-    // and is ready.
+    // Comes back once the computer has been awake and ready for `ms`
+    // without a break: a moment of not being ready starts the wait over,
+    // as a sleep does.
     async steady(ms = 30000) {
-      for (look(); now() - woke < ms || !ready(); look()) await new Promise((r) => setTimeout(r, every));
+      for (look(); ; look()) {
+        if (!ready()) woke = now();
+        else if (now() - woke >= ms) return;
+        await new Promise((r) => setTimeout(r, every));
+      }
     },
     stop: () => clearInterval(timer),
   };
