@@ -45,8 +45,10 @@
       <tr><td>Your RunPod key</td><td>To rent, stop and delete your GPU for you</td><td>Encrypted at rest with a secret only the server holds; sent only to RunPod</td></tr>
       <tr><td>Your Anthropic key, if you save one</td><td>So Claude's checks need no retyping</td><td>Encrypted at rest; sent only to Anthropic, with each check</td></tr>
       <tr><td>The rented machine's id and settings</td><td>To show its cost, stop it when idle and start it again</td><td>Encrypted at rest</td></tr>
+      <tr><td>The models you used and your favorites</td><td>To show you, under Models beside your name, what you have used, for how long, and what the rented time cost</td><td>Encrypted at rest. For each model: its name, and for each day how many times you asked it, for how long it worked and the cost of that time; a star if you gave it one; a note if you wrote one</td></tr>
     </table>
-    <p>Nothing else is kept. There is no record of which models you opened, downloaded or talked to. Deleting your account (Settings, "Delete my account") deletes the keys, the rented machine and every model on it.</p>
+    <p>That record of models begins when you sign in and holds names and sums only: never what you asked a model or what it answered, which still do not reach this site. It is yours to switch off or empty. In the Models window, "Keep a history of the models I use" stops it being written, "Clear the history" forgets every day and cost, and "Remove from history" forgets one model. A guest has no such record.</p>
+    <p>Nothing else is kept. There is no record of which models you opened or downloaded, or of what you searched for. Deleting your account (Settings, "Delete my account") deletes the keys, the record of models, the rented machine and every model on it.</p>
 
     <h2>If you pay here for a GPU</h2>
     <p>Instead of a RunPod or Vast.ai key of your own, a signed-in person can buy credit and have the site rent the machine from its own account (<a href="/credit.html">the terms</a>). Then:</p>
