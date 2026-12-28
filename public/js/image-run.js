@@ -314,6 +314,9 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
   const { t, spec, what, rec } = win;
   rec.active = true;
   rec.failed = [];
+  // For the person's own record of the models they use (my-models.js).
+  const began = Date.now();
+  let madeAny = false;
   const keepLog = resumed || append;
   if (!keepLog) rec.lines = [];
   const first = liveImageBox(win);
@@ -356,6 +359,7 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
       const { id } = await api.post("/api/run", { kind: "generate-image", args: { repo: t.repo, file: t.file, prompt: item.prompt, negative: item.negative, quality: item.quality } });
       const result = await follow(id, say);
       const out = liveImageBox(win)?.querySelector("#image-out");
+      if (result.status === "done") madeAny = true;
       if (result.status === "done" && result.result && out) {
         out.innerHTML = "";
         showPicture(out, { file: result.result, prompt: item.prompt, negative: item.negative, model: t.repo, madeBy: t.file, chain: [] });
@@ -398,6 +402,7 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
             return;
           }
           made++;
+          madeAny = true;
           if (req.item?.q) rememberFit(t.repo, req.item.q, spec ? `${(req.item.q.frames / spec.fps).toFixed(1)} seconds at ${req.item.level ?? "this"} quality` : `${req.item.q.width} by ${req.item.q.height}`);
           await finishResult(win, req, job, openedFor, say);
         },
@@ -406,6 +411,7 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
         try {
           await runPieces(win, item, openedFor, say);
           made++;
+          madeAny = true;
         } catch (err) {
           failedItems.push(item);
           say(`Could not make the long clip: ${err.message}`);
@@ -430,6 +436,7 @@ async function runImages(win, items, { resumed = false, intro = [], append = fal
   } finally {
     rec.active = false;
     onStatus("");
+    if (madeAny) reportUse(t.repo, t.agent ? "rented" : "local", (Date.now() - began) / 1000);
     const b = liveImageBox(win);
     if (b) setImageBusy(win, b, false);
     // Whatever was added to the queue meanwhile goes next, by itself.

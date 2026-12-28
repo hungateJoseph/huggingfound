@@ -7,6 +7,7 @@
 
 function renderAccount() {
   const user = state.user;
+  renderModelsButton();
   if (!state.hosted) {
     $("#open-settings").hidden = false;
     return;

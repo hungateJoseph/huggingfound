@@ -1113,3 +1113,44 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 .feature-summary { margin: 8px 0; }
 .feature-result { max-width: 100%; }
 .feature-error { color: var(--bad); font-size: 14px; }
+
+/* Your models: the button beside the account, and its window. */
+.models-star { display: inline-flex; align-items: center; gap: 6px; font: 600 14px/1 inherit; font-family: inherit; color: var(--dark-ink); background: transparent; border: 1px solid #4a5a64; border-radius: 999px; padding: 8px 13px; cursor: pointer; }
+.models-star:hover { border-color: var(--dark-ink); }
+.models-star .star, #fav-model[aria-pressed="true"] .star, .my-star[aria-pressed="true"] { color: #f5c26b; }
+.my-tabs { display: flex; gap: 6px; margin: 0 0 14px; }
+.my-tab { border: 1px solid transparent; background: transparent; padding: 7px 12px; border-radius: 999px; color: var(--muted); }
+.my-tab:hover { background: var(--chip); border-color: transparent; }
+.my-tab.on { background: var(--ink); color: var(--bg); }
+.my-tab .count { font-variant-numeric: tabular-nums; opacity: 0.7; margin-left: 6px; font-size: 12px; }
+.my-model { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; background: var(--bg); }
+.my-model > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 10px 14px; }
+.my-model > summary::-webkit-details-marker { display: none; }
+.my-model[open] > summary { border-bottom: 1px solid var(--line); }
+.my-model[open] .my-more { visibility: hidden; }
+.my-star { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
+.my-star:hover { background: var(--chip); border: 0; }
+.my-name { min-width: 0; word-break: break-word; }
+.my-line { display: block; color: var(--muted); margin-top: 2px; }
+.my-detail { padding: 12px 14px 14px; display: grid; gap: 10px; }
+.my-detail p { margin: 0; }
+.my-facts { margin: 0; }
+.my-facts div { grid-template-columns: 110px 1fr; }
+.my-said { margin: 0; padding-left: 18px; color: var(--muted); }
+.my-note { width: 100%; font: inherit; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; resize: vertical; }
+.my-days { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.my-days th, .my-days td { text-align: left; padding: 5px 12px 5px 0; border-top: 1px solid var(--line); }
+.my-days th { font-weight: 600; color: var(--muted); border-top: 0; }
+.my-days td:last-child, .my-days th:last-child { text-align: right; padding-right: 0; }
+.my-empty { margin: 18px 0 6px; }
+.my-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; color: var(--muted); }
+.my-foot label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+@media (max-width: 600px) {
+  .top-right { gap: 6px; }
+  .models-star { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .models-word { display: none; }
+  .account > span:last-child { max-width: 9ch; overflow: hidden; text-overflow: ellipsis; }
+  .my-more { display: none; }
+  .my-model > summary { grid-template-columns: auto 1fr; }
+  .my-days th, .my-days td { padding-right: 8px; }
+}
