@@ -121,7 +121,7 @@ $("#close-modal").addEventListener("click", () => {
 // drag that ends outside (selecting text) does not count, only a click
 // that began there.
 let pressedBackdrop = null;
-for (const id of ["#settings", "#modal", "#gpu-models", "#account-view"]) {
+for (const id of ["#settings", "#modal", "#gpu-models", "#account-view", "#my-models"]) {
   const el = $(id);
   if (!el) continue;
   el.addEventListener("pointerdown", (e) => {
@@ -141,6 +141,7 @@ document.addEventListener("keydown", (e) => {
     $("#signin").hidden = true;
     $("#signup").hidden = true;
     $("#account-view").hidden = true;
+    $("#my-models").hidden = true;
     $("#gpu-models").hidden = true;
     state.open = null;
   }

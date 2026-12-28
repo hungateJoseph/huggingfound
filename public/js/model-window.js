@@ -123,6 +123,7 @@ async function openModel(id) {
   $("#modal-body").innerHTML = "";
   state.open = id;
   renderHideButton(id);
+  renderFavButton(id);
   try {
     const { model, plan, choice } = await api.get(modelUrl(id));
     if (state.open !== id) return;

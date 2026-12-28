@@ -258,6 +258,8 @@ function renderChat(box, modelName) {
     // Stop ends the reply here; the machine is told by the dropped line.
     const ctl = new AbortController();
     chat.abort = () => ctl.abort();
+    // For the person's own record of the models they use (my-models.js).
+    const used = { model: state.model?.id, at: Date.now(), where: state.hosted || (state.chatServer?.url && state.rental?.rented) ? "rented" : "local" };
     const effortName = chosenEffort(box, "chat");
     const meter = chatMeter(modelName, effortName);
     let done = null;
@@ -409,6 +411,8 @@ function renderChat(box, modelName) {
       state.chatBusy--;
       chat.reply = null;
       chat.thinking = null;
+      // Counted once the model said or thought something; a request that never reached it is not a use.
+      if (reply || thinking || done) reportUse(used.model, used.where, (Date.now() - used.at) / 1000);
       $("#chat-live")?.removeAttribute("id");
       if (mine()) $("#chat-send").disabled = false;
     }

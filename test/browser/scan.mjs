@@ -2969,6 +2969,70 @@ await step("hosted: with no machine a comparison rents one sized for the largest
   rentedAgent.state.files = rentedAgent.state.files.filter((f) => f !== SD_HERE);
 });
 
+await step("hosted: Models beside the account lists what was used on the rented GPU with its time and cost, unfolds to the days and a note, stars a favorite, and can stop keeping the history", async () => {
+  const WAN = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
+  await visitor.keyboard.press("Escape");
+  await visitor.evaluate(() => {
+    for (const m of document.querySelectorAll(".modal")) m.hidden = true;
+  });
+  assert.equal(await visitor.locator("#open-my-models").isVisible(), true, "the button is beside the account");
+  // The chats, pictures and clips of the steps before were reported as they finished.
+  const book = await (await visitor.request.get(`${hostedBase}/api/my-models`)).json();
+  const used = book.models.filter((m) => m.used);
+  assert.ok(used.some((m) => m.id === WAN), `the video model is in the history: ${used.map((m) => m.id).join(", ")}`);
+  assert.ok(used.length >= 2, "a chat model and an image model are there too");
+  for (const m of used) {
+    assert.equal(m.local.n, 0, "nothing on the site runs on the person's computer");
+    assert.ok(m.rented.n > 0 && m.days.length > 0 && m.days[0].rented.n > 0, `${m.id} has its uses by day`);
+  }
+  assert.ok(used.some((m) => m.rented.usd > 0), "time on the machine is priced at its hourly rate");
+  await visitor.click("#open-my-models");
+  await visitor.waitForSelector(".my-model");
+  assert.equal(await visitor.locator("#my-tab-used").getAttribute("aria-selected"), "true");
+  assert.equal(Number(await visitor.locator("#my-tab-used .count").innerText()), used.length);
+  const row = visitor.locator(`.my-model[data-id="${WAN}"]`);
+  assert.match(await row.locator(".my-line").innerText(), /Last used today · .+ in all · rented GPU/);
+  assert.equal(await row.locator(".my-detail").isVisible(), false, "the detail is folded until asked for");
+  await row.locator(".my-name").click();
+  const detail = await row.locator(".my-detail").innerText();
+  assert.match(detail, /RENTED GPU/i);
+  assert.match(detail, /asked \d+ times? on 1 day, working for/);
+  assert.match(detail, /You rated \d+ results? made with it|Rating None yet/, "the rating is read from this browser");
+  assert.match(detail, /Today\s+Rented GPU\s+\d+ times?/);
+  // A note, saved with the account.
+  await row.locator(".my-note").fill("Good for short clips.");
+  await row.locator(".my-save-note").click();
+  await visitor.waitForFunction((id) => document.querySelector(`.my-model[data-id="${id}"] .my-note-said`).textContent === "Saved.", WAN);
+  // A star puts it under Favorites, and shows in the model's own window.
+  await row.locator(".my-star").click();
+  await visitor.waitForFunction((id) => document.querySelector(`.my-model[data-id="${id}"] .my-star`).getAttribute("aria-pressed") === "true", WAN);
+  assert.equal(await row.locator(".my-detail").isVisible(), true, "the star leaves the fold as it was");
+  await visitor.click("#my-tab-liked");
+  assert.equal(await visitor.locator(".my-model").count(), 1);
+  assert.equal(await visitor.locator(".my-model .my-note").inputValue(), "Good for short clips.");
+  await visitor.locator(".my-model .my-open").click();
+  await visitor.waitForFunction(() => document.querySelector("#fav-model").getAttribute("aria-pressed") === "true");
+  assert.equal(await visitor.locator("#my-models").isVisible(), false);
+  assert.match(await visitor.locator("#fav-model").innerText(), /Favorite/);
+  await visitor.keyboard.press("Escape");
+  // Switched off, a use is not written; cleared, the days go and the favorite stays.
+  await visitor.click("#open-my-models");
+  await visitor.click("#my-tab-used");
+  await visitor.uncheck("#my-keeping");
+  await visitor.waitForFunction(() => myModels.keeping === false);
+  await visitor.evaluate(() => reportUse("someone/not-kept", "rented", 30));
+  acceptDialogs = true;
+  await visitor.click("#my-clear");
+  await visitor.waitForFunction(() => !document.querySelector(".my-model"));
+  acceptDialogs = false;
+  assert.match(await visitor.locator(".my-empty").innerText(), /history is off/);
+  const after = await (await visitor.request.get(`${hostedBase}/api/my-models`)).json();
+  assert.deepEqual(after.models.map((m) => [m.id, m.used, m.favorite, m.note]), [[WAN, false, true, "Good for short clips."]]);
+  await visitor.check("#my-keeping");
+  await visitor.waitForFunction(() => myModels.keeping === true);
+  await visitor.click("#close-my-models");
+});
+
 await step("hosted: deleting the account deletes the machine and signs out", async () => {
   await visitor.keyboard.press("Escape");
   const podId = (await (await visitor.request.get(`${hostedBase}/api/rent`)).json()).id;
