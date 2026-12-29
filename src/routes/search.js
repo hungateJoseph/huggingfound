@@ -16,7 +16,7 @@ import { headline, isFresh, readVoices, searchVoices } from "../voices.js";
 const VOICES_CACHE = new Map();
 
 // Searching and browsing: the scan, a search in plain words, and a search of what people say.
-export function searchRoutes({ addressOf, adultAccess, ADULT_ASK, adultListing, civitai, github, hn, hosted, hub, hub_, intents, isAdmin, lemmy, machineFor, MAX_QUERY, reddit, scanFile, scanHub, searchLimit, shutAsk, tooMany, visible, voicesFile, withSpeed, youtube }) {
+export function searchRoutes({ addressOf, adultAccess, ADULT_ASK, adultListing, civitai, github, hn, hosted, hub, hub_, intents, isAdmin, lemmy, machineFor, MAX_QUERY, reddit, saidOf, scanFile, scanHub, searchLimit, shutAsk, tooMany, visible, voicesFile, withSpeed, youtube }) {
   // Asks the outside sources for a topic, in parallel, and tags each result
   // with the scanned models it names. Unconfigured sources say so.
   async function askSources(q, known, which) {
@@ -58,7 +58,7 @@ export function searchRoutes({ addressOf, adultAccess, ADULT_ASK, adultListing, 
     const summary = cleanSummary(entry?.summary ?? null, kindOf(m));
     // The Hub's one-line description keeps its own field; `summary` is what people say.
     const blurb = typeof m.summary === "string" ? m.summary : (m.blurb ?? "");
-    return { ...m, blurb, said: entry?.said?.line || null, voice: entry ? headline(entry) : null, talked: entry ? entry.discussions.length : null, summary, refusals: entry ? refusalSignals({ ...entry, name: m.name, id: m.id }, summary) : null };
+    return { ...m, blurb, said: saidOf(m.id, entry)?.line || null, voice: entry ? headline(entry) : null, talked: entry ? entry.discussions.length : null, summary, refusals: entry ? refusalSignals({ ...entry, name: m.name, id: m.id }, summary) : null };
   }
 
   function readVoicesCached() {

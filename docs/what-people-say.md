@@ -31,9 +31,12 @@ the comments.
   `X-Writer-Key` equal to the site's `HF_WRITER_KEY`; with no key set
   the header opens nothing. Requests are not counted: a whole run is
   some hundred of them, and the key is too long to guess.
-- Where it is kept and shown. `said: { line, sources, at }` on the
-  model's entry in the voices file, carried over when its comments are
-  gathered afresh. `withVoice` puts the line on every listing
+- Where it is kept and shown. `{ line, sources, at }` by model in a
+  file of its own beside the voices file (`said-voices.json`), which
+  only the hand-in route writes. It was first kept on the model's entry
+  in the voices file, and the first run lost sentences as it went:
+  gathering holds that file in memory for minutes and writes it back
+  whole (2026-12-29). `withVoice` puts the line on every listing
   (`m.said`), and a card shows it under "Users" in place of the lifted
   lines (`saidHtml`); a model's window shows it over the list of
   reviews. A model with no sentence shows the lifted lines as before.

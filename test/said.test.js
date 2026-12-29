@@ -80,6 +80,12 @@ test("on the site only the owner's computer, showing the key, is given the comme
   // A run over every model is a hundred requests or so, wrong guesses among them or not: the right key opens each one.
   for (let i = 0; i < 60; i++) await ask(site, "/api/voices/unsaid", { headers: { "X-Writer-Key": `guess-${i}` } });
   for (let i = 0; i < 60; i++) assert.equal((await ask(site, "/api/voices/unsaid", { headers })).status, 200, `request ${i}`);
+  // The comments file written back whole from an older copy, as gathering does, takes no sentence with it.
+  const voices = path.join(home, "voices.json");
+  const older = JSON.parse(fs.readFileSync(voices, "utf8"));
+  assert.equal(older[LLAMA].said, undefined, "the sentence is not kept in that file");
+  fs.writeFileSync(voices, JSON.stringify(older));
+  assert.deepEqual((await (await ask(site, "/api/voices/unsaid", { headers })).json()).models, []);
   // The card and the model's window carry the sentence, for anyone.
   const found = await (await ask(site, "/api/search?q=llama")).json();
   assert.equal(found.models.find((m) => m.id === LLAMA).said, line);
@@ -103,7 +109,7 @@ test("a copy on one's own computer needs no key, and more comments put a model b
   assert.equal((await (await ask(local, "/api/voices/unsaid")).json()).left, 0, "one with nothing to sum up is not asked about again");
   const file = path.join(home, "voices-local.json");
   const index = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal(index[LLAMA].said.line, "");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "said-voices-local.json"), "utf8"))[LLAMA].line, "");
   index[LLAMA].discussions.push({ num: 9, title: "Now much better after the update", comments: 1, status: "open" });
   fs.writeFileSync(file, JSON.stringify(index));
   assert.equal((await (await ask(local, "/api/voices/unsaid")).json()).left, 1);

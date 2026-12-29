@@ -9,7 +9,7 @@ import { cleanSummary, collectVoices, SAID_MIN, saidLine, saidMaterial, summariz
 import { gatherVoices, isFresh, readVoices, writeVoices } from "../voices.js";
 
 // What people say about one model, and the settings they recommend for it.
-export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hosted, hub, isAdmin, lemmy, NOT_HERE, reddit, scanFile, voicesFile, writerKey, writtenSummaries, youtube }) {
+export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hosted, hub, isAdmin, lemmy, NOT_HERE, reddit, saidOf, saidWrite, scanFile, voicesFile, writerKey, writtenSummaries, youtube }) {
   // Who may hand in the sentences that sum up a model's reviews: anyone on
   // their own copy; on the hosted site its owner, or the owner's computer
   // showing the writer's key (HF_WRITER_KEY), which the site and that
@@ -111,7 +111,7 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       if (await adultFor(ctx, id)) return send(res, 403, { error: NOT_HERE });
       const index = readVoices(voicesFile);
       if (!isFresh(index[id])) {
-        index[id] = { ...(await gatherVoices(hub(), id)), ...(index[id]?.said ? { said: index[id].said } : {}) };
+        index[id] = await gatherVoices(hub(), id);
         writeVoices(index, voicesFile);
       }
       const entry = index[id];
@@ -123,7 +123,7 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       const summary = await summarize(withComments, isFresh(entry.web) ? entry.web.data : null, { model: writtenSummaries ? await summarizerModel(fetchImpl) : null, fetchImpl });
       index[id] = { ...entry, summary };
       writeVoices(index, voicesFile);
-      return send(res, 200, { id, card: entry.card, gatheredAt: entry.at, discussions, summary: cleanSummary(summary, kindFor(id)), said: entry.said?.line || null });
+      return send(res, 200, { id, card: entry.card, gatheredAt: entry.at, discussions, summary: cleanSummary(summary, kindFor(id)), said: saidOf(id, entry)?.line || null });
     }
     // The models whose reviews have no sentence yet, or have more comments
     // than the sentence was written from, with those comments to read.
@@ -137,7 +137,7 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       for (const [id, entry] of Object.entries(index)) {
         if (adult.has(id) || isAdult({ id })) continue;
         const material = saidMaterial(entry, webOf(entry));
-        if (material.sources < SAID_MIN || entry.said?.sources === material.sources) continue;
+        if (material.sources < SAID_MIN || saidOf(id, entry)?.sources === material.sources) continue;
         waiting.push({ id, name: id.split("/").pop(), ...material });
       }
       return send(res, 200, { models: waiting.slice(0, limit), left: waiting.length });
@@ -149,14 +149,13 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       const body = await json(req);
       const given = body.said && typeof body.said === "object" ? Object.entries(body.said).slice(0, 50) : [];
       const index = readVoices(voicesFile);
-      let saved = 0;
+      const lines = {};
       for (const [id, line] of given) {
         const entry = Object.hasOwn(index, id) ? index[id] : null;
-        if (!entry) continue;
-        entry.said = { line: saidLine(line), sources: saidMaterial(entry, webOf(entry)).sources, at: new Date().toISOString() };
-        saved++;
+        if (entry) lines[id] = { line: saidLine(line), sources: saidMaterial(entry, webOf(entry)).sources, at: new Date().toISOString() };
       }
-      if (saved) writeVoices(index, voicesFile);
+      const saved = Object.keys(lines).length;
+      if (saved) saidWrite(lines);
       return send(res, 200, { saved });
     }
     return false;

@@ -231,6 +231,29 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     return redditClient.client;
   };
   const details = new Map();
+  // The sentences that sum up reviews are kept in a file of their own.
+  // Gathering holds the comments file in memory for minutes and writes it
+  // back whole, which would undo a sentence saved meanwhile; nothing but
+  // the two routes that hand sentences in writes this one.
+  const saidFile = path.join(path.dirname(voicesFile), `said-${path.basename(voicesFile)}`);
+  let saidCache = null;
+  const saidAll = () => {
+    if (saidCache) return saidCache;
+    try {
+      saidCache = JSON.parse(fs.readFileSync(saidFile, "utf8"));
+    } catch {
+      saidCache = {};
+    }
+    return saidCache;
+  };
+  // A model's sentence: from that file, else one kept on its comments before the file was.
+  const saidOf = (id, entry = null) => (Object.hasOwn(saidAll(), id) ? saidAll()[id] : (entry?.said ?? null));
+  function saidWrite(lines) {
+    Object.assign(saidAll(), lines);
+    fs.mkdirSync(path.dirname(saidFile), { recursive: true });
+    fs.writeFileSync(`${saidFile}.tmp`, JSON.stringify(saidCache));
+    fs.renameSync(`${saidFile}.tmp`, saidFile);
+  }
   // Claude checks what a local model produced, with the key from Settings
   // (or the environment). Tests hand in a stand-in.
   const claudeKey = () => env().ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || "";
@@ -494,7 +517,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, noRoom, NOT_HERE,
     payments, paysIn, push, reddit, refreshHours, remoteFor, rentalFor, rentalOfAccount, rentals, rentedChat, scanFile, scanHub, searchLimit,
     ADULT_ASK, shutAsk, shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, voicesFile, withSpeed,
-    usedBook, withGpu, writerKey, writtenSummaries, wrongTry, youtube,
+    saidOf, saidWrite, usedBook, withGpu, writerKey, writtenSummaries, wrongTry, youtube,
   };
   const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes, featureTestRoutes, usedRoutes].map((group) => group(app));
   return server;
@@ -542,8 +565,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         for (;;) {
           const id = todo.shift();
           if (!id) return;
-          // The sentence written for a model outlives a fresh gathering of its comments.
-          index[id] = { ...(await gatherVoices(h, id)), ...(index[id]?.said ? { said: index[id].said } : {}) };
+          index[id] = await gatherVoices(h, id);
           done++;
           if (done % 10 === 0 || done === ids.length) {
             writeVoices(index, voicesFile);
