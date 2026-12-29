@@ -45,14 +45,18 @@ const out = value("out") ?? env.TESTER_OUT ?? path.join(os.homedir(), "HuggingFo
 // is a few seconds at a time: the run begins once the computer has been
 // awake for half a minute and will stay so, and its day is the day it
 // began. Started at a keyboard, someone is awake at it. The tester signs
-// in with the same account, so the two take turns at the live site.
+// in with the same account, so the two take turns at the live site. The
+// turn is taken only once the Mac is up: a job that held it through a
+// morning with the lid shut would be waited on for nothing, given up on,
+// and then run alongside.
 stayAwake();
+const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now(), ready: fullyAwake });
+await clock.steady();
 if (!flag("local")) {
   fs.mkdirSync(out, { recursive: true });
   await oneAtATime(path.join(out, "running.lock"));
+  await clock.steady();
 }
-const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now(), ready: fullyAwake });
-await clock.steady();
 const date = new Date().toLocaleDateString("en-CA");
 const dir = path.join(out, `${date}-daily${flag("local") ? "-local" : ""}`);
 fs.rmSync(dir, { recursive: true, force: true });

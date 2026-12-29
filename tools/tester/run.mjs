@@ -40,11 +40,14 @@ const OUT = env.TESTER_OUT || path.join(os.homedir(), "HuggingFound-tests");
 // launchd starts this the next time the Mac stirs, which with the lid shut
 // is a few seconds at a time: the run begins once the computer has been
 // awake for half a minute, and will stay so. Started at a keyboard, someone
-// is awake at it. The daily checks use the same account: one at a time.
+// is awake at it. The daily checks use the same account: one at a time,
+// and the turn is taken only once the Mac is up, so that neither holds it
+// through a morning with the lid shut.
 stayAwake();
 fs.mkdirSync(OUT, { recursive: true });
-await oneAtATime(path.join(OUT, "running.lock"));
 const clock = sleepWatch({ awakeSince: process.stdout.isTTY ? 0 : Date.now(), ready: fullyAwake });
+await clock.steady();
+await oneAtATime(path.join(OUT, "running.lock"));
 await clock.steady();
 // Sleeps before this are the wait, not the run.
 const napsBefore = clock.naps();
