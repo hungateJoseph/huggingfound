@@ -1153,3 +1153,11 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
   .my-model > summary { grid-template-columns: auto 1fr; }
   .my-days th, .my-days td { padding-right: 8px; }
 }
+
+/* A key without an account: one quiet line under the way put forward. */
+.own-key { margin-top: 12px; }
+.own-key > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; width: fit-content; }
+.own-key > summary:hover { color: var(--ink); }
+.own-key[open] > summary { margin-bottom: 10px; }
+.own-key .field { margin-bottom: 10px; }
+.own-key-how { margin: 12px 0 0; }

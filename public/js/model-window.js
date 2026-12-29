@@ -154,7 +154,7 @@ function renderModel(model, plan, choice = null) {
 
   if (!plan.runnable) {
     parts.push(`<div class="notice ${plan.gated || plan.needsGpu ? "info" : "warn"}">${esc(plan.reason)}${plan.link ? ` <a href="${esc(plan.link)}" target="_blank" rel="noopener">${plan.gated || plan.addon || plan.needsGpu ? "Open the model page" : "Search for a GGUF version"}</a>` : ""}</div>`);
-    if (plan.gated) parts.push(`<div class="actions"><button class="ghost" id="open-settings-from-model">Add a Hugging Face token in Settings</button></div>`);
+    if (plan.gated) parts.push(`<div class="actions"><button class="ghost" id="open-settings-from-model">${hasSettings() ? "Add a Hugging Face token in Settings" : "Sign in to add a Hugging Face token"}</button></div>`);
     parts.push(cautionHtml(plan));
     // A model that runs only on a rented GPU leads straight to renting one.
     if (plan.needsGpu && choice) {
@@ -171,7 +171,7 @@ function renderModel(model, plan, choice = null) {
     parts.push(`<div id="kept"></div>`);
     body.innerHTML = parts.join("");
     renderKept(body, model.id);
-    body.querySelector("#open-settings-from-model")?.addEventListener("click", () => ($("#settings").hidden = false));
+    body.querySelector("#open-settings-from-model")?.addEventListener("click", () => $("#open-settings").click());
     body.querySelector("#open-twin")?.addEventListener("click", () => openModel(plan.twin.id));
     wireInstead(body);
     body.querySelector("#replace-from-model")?.addEventListener("click", () => {

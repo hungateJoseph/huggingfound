@@ -107,6 +107,8 @@ for (const small of document.querySelectorAll("#settings .key .field small")) {
   label.append(btn);
 }
 $("#open-settings").addEventListener("click", () => {
+  // Asked for by someone with no account, from a button elsewhere: signing in comes first.
+  if (!hasSettings()) return openSignIn();
   $("#settings").hidden = false;
   // Not before the page knows where it is: the hosted site keeps no models folder.
   if (state.hosted === false) renderStorage($("#local-body").hidden ? ["settings"] : ["local", "settings"]).catch(() => ($("#storage-total").textContent = "Could not read the models folder."));
