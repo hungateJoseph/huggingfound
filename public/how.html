@@ -32,7 +32,8 @@
     .bar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: #fff; color: #131a20; }
     .bar-clip { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--accent); animation: glow 1.8s ease-in-out infinite; }
     .bar-typed { font-size: 16px; white-space: nowrap; overflow: hidden; }
-    .bar-go { padding: 10px 18px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; font-size: 15px; }
+    /* The real button's fill, by its number: inside a picture --accent-ink is the light one for the dark. */
+    .bar-go { padding: 10px 18px; border-radius: 10px; background: #c8401f; color: #fff; font-weight: 600; font-size: 15px; }
     .bar-under { display: flex; align-items: center; gap: 12px; margin-top: 10px; min-height: 26px; }
     .bar-under .clip-says { margin-left: 8px; color: #ff8a6b; font-size: 12.5px; font-weight: 600; }
     @keyframes glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 91, 54, 0)); background: transparent; } 50% { filter: drop-shadow(0 0 7px rgba(255, 91, 54, 0.95)); background: rgba(255, 91, 54, 0.14); } }
@@ -83,7 +84,7 @@
     .try-it input { min-width: 0; padding: 10px 12px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; }
     .try-it input:focus-visible { outline: none; }
     .try-it button { padding: 10px 18px; border-radius: 10px; font-size: 15px; }
-    .try-now { position: absolute; left: 14px; top: -40px; display: flex; align-items: flex-end; gap: 4px; color: var(--accent); font: 800 24px/1 var(--display); transform: rotate(-4deg); animation: nudge 1.6s ease-in-out infinite; pointer-events: none; }
+    .try-now { position: absolute; left: 14px; top: -40px; display: flex; align-items: flex-end; gap: 4px; color: var(--accent-ink); font: 800 24px/1 var(--display); transform: rotate(-4deg); animation: nudge 1.6s ease-in-out infinite; pointer-events: none; }
     .try-now svg { width: 38px; height: 34px; margin-bottom: -14px; }
     @keyframes nudge { 0%, 100% { translate: 0 0; } 50% { translate: 0 4px; } }
     @media (prefers-reduced-motion: reduce) { .bar-clip, .try-now, .shot-caret { animation: none; } .bar-clip { background: rgba(255, 91, 54, 0.14); filter: drop-shadow(0 0 6px rgba(255, 91, 54, 0.8)); } }
