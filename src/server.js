@@ -57,6 +57,8 @@ const HOSTED_ENV_KEYS = ["HF_TOKEN", "GITHUB_TOKEN", "YOUTUBE_API_KEY", "REDDIT_
 const NOT_HOSTED = new Set(["/api/scan", "/api/voices/gather", "/api/storage", "/api/image-server", "/api/unload", "/api/chat", "/api/upload", "/api/result"]);
 // What a signed-in person may do on the hosted site: keep keys, rent a
 // machine, have it download models, and follow those downloads.
+// The pages beside the front page, each a file of that name in public/.
+const PAGES = new Set(["how", "about", "privacy", "credit", "demo"]);
 const SIGNED_IN = new Set(["/api/settings", "/api/rent", "/api/run", "/api/remove", "/api/chat-server", "/api/account/delete", "/api/feature-test"]);
 
 export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), usedFile = path.join(DATA_DIR, "models-used.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, testGrader = null, testPace = {}, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
@@ -412,6 +414,12 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         return await api(req, res, url, ctx);
       }
       if (url.pathname.startsWith("/output/")) return serveFile(res, path.join(OUTPUT_DIR, path.basename(url.pathname)));
+      // The pages answer at their plain names (/how). The addresses they had, ending in .html, send people on.
+      const named = /^\/([a-z]+)(\.html)?$/.exec(url.pathname);
+      if (named && PAGES.has(named[1])) {
+        if (named[2]) return res.writeHead(301, { Location: `/${named[1]}${url.search}` }).end();
+        return serveFile(res, path.join(PUBLIC, `${named[1]}.html`), PUBLIC);
+      }
       return serveFile(res, path.join(PUBLIC, url.pathname === "/" ? "index.html" : url.pathname), PUBLIC);
     } catch (err) {
       send(res, err instanceof BadRequest ? err.status : 500, { error: err.message });

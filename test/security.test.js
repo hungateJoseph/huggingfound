@@ -1080,7 +1080,7 @@ test("the rule on where scripts come from is only reported, and a report is logg
 });
 
 test("answers tell a browser not to guess their type and not to show the site inside another", async () => {
-  for (const p of ["/", "/credit.html", "/js/boot.js", "/api/state", "/api/find?q=x", "/no-such-page"]) {
+  for (const p of ["/", "/credit", "/js/boot.js", "/api/state", "/api/find?q=x", "/no-such-page"]) {
     const res = await get(p);
     assert.equal(res.headers.get("x-content-type-options"), "nosniff", p);
     if (/html/.test(res.headers.get("content-type") ?? "")) {

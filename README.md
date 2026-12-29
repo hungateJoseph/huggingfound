@@ -5,7 +5,7 @@
 
 Find open-source models on Hugging Face, see which ones your computer can run, and get them running in a few clicks: on your own machine, or on a GPU rented by the hour when the model is too big for it. Made for people who have heard about local models and would like to try one without learning the tooling first.
 
-**Live at [huggingfound.com](https://huggingfound.com).** Three small models also run entirely in the browser on the [demo page](https://huggingfound.com/demo.html).
+**Live at [huggingfound.com](https://huggingfound.com).** Three small models also run entirely in the browser on the [demo page](https://huggingfound.com/demo).
 
 [![HuggingFound: find a free model, run it anywhere](public/og.png)](https://huggingfound.com)
 
