@@ -193,7 +193,7 @@ function drawImageForm(win) {
       <input type="text" id="image-negative" placeholder="anime, cartoon, drawing, blurry, extra fingers">
       <small class="muted">Models can't read "no" in the description, so list unwanted things here.</small>
     </label>
-    ${video && t.engine === "diffusers" && t.agent && fullAccess() ? `<details class="loras" id="loras" ${loraSummary(t).on ? "open" : ""}><summary>LoRAs and fine-tunes <span class="muted small" id="loras-count">${esc(loraSummary(t).text)}</span></summary><div id="loras-body"></div></details>` : ""}
+    ${video && t.engine === "diffusers" && t.agent ? `<details class="loras" id="loras" ${loraSummary(t).on ? "open" : ""}><summary>LoRAs and fine-tunes <span class="muted small" id="loras-count">${esc(loraSummary(t).text)}</span></summary><div id="loras-body"></div></details>` : ""}
     ${t.agent ? `<div class="queue" id="queue" hidden>
       <p class="muted small"><b>Queue.</b> Runs one after another by itself; each result is kept here.</p>
       <ol id="queue-list"></ol>

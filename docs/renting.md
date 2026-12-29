@@ -249,19 +249,16 @@ floor. The guest's keys and machine last twelve hours after the last use,
 as before. The model window's "Renting a GPU takes a RunPod or Vast.ai
 API key" prompt takes either key or both; one is enough to rent.
 
-## Visitors see no adult or video models, and no LoRAs
+## Adult models are the owner's alone; the rest is open to visitors
 
-On the hosted site a visitor the server does not know (no session, or a
-guest whose keys hold no Anthropic key) gets a filtered catalogue:
-`fullAccess(ctx)` in src/server.js is true on your own copy, for anyone
-signed in, and for a guest with `ANTHROPIC_API_KEY` in their settings;
-otherwise `forVisitors(m)` (not `adult`, `kindOf(m) !== "video"`) is
-applied to `/api/find` (hub, scan and picks; Civitai hits marked nsfw
-dropped), `/api/search`, `/api/models` and `/api/voices/search`, and
-`/api/model` answers 403 for an adult or video model, as do the four
-`/api/loras` routes. `/api/state` carries `access.full`; the page hides
-the "video generation" example and the LoRA fold, and a line at the top
-of a model's window (`.visitor-note`), where a model is about to be used,
-says what opens them (2026-10-28: moved there from the front page's
-hint). Nothing about adult content is advertised to a visitor.
+Video models and LoRAs were once kept from a visitor the hosted site did
+not know. They are open to everyone now (2026-12-28): what the gate was
+for was adult content, and that has its own. `visible(m, ctx)` in
+src/server.js leaves out only adult models, for anyone but the owner
+(`adultAccess`), in `/api/find`, `/api/search`, `/api/models`,
+`/api/voices/search` and `/api/model`; the LoRA routes drop adult LoRAs
+the same way. A search whose words ask for adult material outright
+(`asksForAdult` in src/categorize.js) is answered 403 before it is read
+or passed to any source. Nothing about adult content is advertised to a
+visitor.
 Page and server: a Render deploy, then a reload; no GPU change.

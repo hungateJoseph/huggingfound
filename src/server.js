@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isAdult } from "./categorize.js";
+import { isAdult, asksForAdult } from "./categorize.js";
 import { readEnv, writeEnv } from "./envfile.js";
 import { createHub, readScan } from "./hf.js";
 import { chatServerMachine, describeMachine, hostedMachine } from "./machine.js";
@@ -234,11 +234,6 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   // Claude checks what a local model produced, with the key from Settings
   // (or the environment). Tests hand in a stand-in.
   const claudeKey = () => env().ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || "";
-  // What the hosted site shows a visitor it does not know: no adult models,
-  // no video models and no LoRAs, in search, Browse, the outside sources or
-  // a model window. Signing in opens all of it, and so does a guest's
-  // Anthropic key. Your own copy of the site is all yours.
-  const fullAccess = (ctx) => !hosted || Boolean(ctx.user && (!ctx.user.guest || ctx.settings().ANTHROPIC_API_KEY));
   // Adult models are shut away from everyone but the site's owner: an account
   // whose address is on the admin list and was verified by Google. A copy on
   // someone's own computer opens them only with HUGGINGFOUND_ADULT=1.
@@ -251,8 +246,13 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   const paysIn = (ctx) => stripe.configured() && (!stripe.sandbox() || isAdmin(ctx));
   const payments = (ctx) => ({ payments: paysIn(ctx), ...(paysIn(ctx) && stripe.sandbox() ? { sandbox: true } : {}) });
   const adultAccess = (ctx) => (hosted ? isAdmin(ctx) : adult);
-  const visible = (m, ctx) => (!m.adult || adultAccess(ctx)) && (kindOf(m) !== "video" || fullAccess(ctx));
-  const VISITOR_ONLY = "Video models and LoRAs open once you sign in, or enter an Anthropic API key as a guest.";
+  // Everything else is on show to everyone, signed in or not: video models
+  // and LoRAs too, which were once kept for people the site knew.
+  const visible = (m, ctx) => !m.adult || adultAccess(ctx);
+  // A search that asks for adult material by name is not run for anyone
+  // adult models are shut to: not read, not passed to the sources.
+  const ADULT_ASK = "HuggingFound does not search for adult content.";
+  const shutAsk = (q, ctx) => !adultAccess(ctx) && asksForAdult(q);
   const NOT_HERE = "This model is not available here.";
   // What is searched for is a line or two, not a page: longer is not passed on to the services the site asks.
   const MAX_QUERY = 1000;
@@ -490,10 +490,10 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
   // What the routes share. Each group takes the pieces it uses.
   const app = {
     accountBusy, accounts, addressOf, adultAccess, adultFor, adultListing, chatServer, checker, checkingOut, civitai, civitaiTokenFor, claudeReady,
-    credit, creditContact, details, devCode, env, envFile, fetchImpl, fullAccess, gatherAll, github, grader, hn, hosted, hostedAccess, hub, hub_, hubBase,
+    credit, creditContact, details, devCode, env, envFile, fetchImpl, gatherAll, github, grader, hn, hosted, hostedAccess, hub, hub_, hubBase,
     imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, noRoom, NOT_HERE,
     payments, paysIn, push, reddit, refreshHours, remoteFor, rentalFor, rentalOfAccount, rentals, rentedChat, scanFile, scanHub, searchLimit,
-    shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, VISITOR_ONLY, voicesFile, withSpeed,
+    ADULT_ASK, shutAsk, shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, voicesFile, withSpeed,
     usedBook, withGpu, writtenSummaries, wrongTry, youtube,
   };
   const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes, featureTestRoutes, usedRoutes].map((group) => group(app));

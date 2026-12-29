@@ -16,7 +16,7 @@ import { headline, isFresh, readVoices, searchVoices } from "../voices.js";
 const VOICES_CACHE = new Map();
 
 // Searching and browsing: the scan, a search in plain words, and a search of what people say.
-export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fullAccess, github, hn, hosted, hub, hub_, intents, isAdmin, lemmy, machineFor, MAX_QUERY, reddit, scanFile, scanHub, searchLimit, tooMany, visible, VISITOR_ONLY, voicesFile, withSpeed, youtube }) {
+export function searchRoutes({ addressOf, adultAccess, ADULT_ASK, adultListing, civitai, github, hn, hosted, hub, hub_, intents, isAdmin, lemmy, machineFor, MAX_QUERY, reddit, scanFile, scanHub, searchLimit, shutAsk, tooMany, visible, voicesFile, withSpeed, youtube }) {
   // Asks the outside sources for a topic, in parallel, and tags each result
   // with the scanned models it names. Unconfigured sources say so.
   async function askSources(q, known, which) {
@@ -90,6 +90,7 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
+      if (shutAsk(q, ctx)) return send(res, 403, { error: ADULT_ASK });
       return send(res, 200, { q, ...(await elsewhere(q, ctx)) });
     }
     // The front-page search: a plain description of what is wanted, answered
@@ -100,6 +101,7 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
+      if (shutAsk(q, ctx)) return send(res, 403, { error: ADULT_ASK });
       const started = Date.now();
       const later = url.searchParams.get("elsewhere") === "later";
       const index = readVoices(voicesFile);
@@ -129,7 +131,7 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
       const ranked = rankModels(q, { hub, scanned, picks: PICKS.map((p) => ({ ...p, ...speedOf({ runnerId: p.runner, sizeGb: p.gb, fileName: p.file, machine: machineFor(p.runner, ctx) }) })).filter((p) => visible(p, ctx)), voices: index, hideRefusing, intent });
       // The adult categories are not named to anyone they are shut to.
       if (!adultAccess(ctx)) ranked.intents = ranked.intents.filter((c) => !c.startsWith("nsfw"));
-      return send(res, 200, { q, ...ranked, models: ranked.models.slice(0, 60), understood: intent ? { about: intent.about, wants: intent.wants, by: intent.by } : null, attached, locked: ranked.kind === "video" && !fullAccess(ctx) ? VISITOR_ONLY : null, hideRefusing, hubError, gathered: Object.keys(index).length, scanned: scan.models.length, took: Date.now() - started, ...asked });
+      return send(res, 200, { q, ...ranked, models: ranked.models.slice(0, 60), understood: intent ? { about: intent.about, wants: intent.wants, by: intent.by } : null, attached, hideRefusing, hubError, gathered: Object.keys(index).length, scanned: scan.models.length, took: Date.now() - started, ...asked });
     }
     // What reading searches has cost today, for the site's owner.
     if (req.method === "GET" && url.pathname === "/api/search/spend") {
@@ -140,6 +142,7 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
       if (!q.trim()) return send(res, 400, { error: "Say what you are looking for" });
+      if (shutAsk(q, ctx)) return send(res, 403, { error: ADULT_ASK });
       const models = await hub().search(q);
       return send(res, 200, { q, models: models.map((m) => withSpeed(m, ctx)).map(withVoice).filter((m) => visible(m, ctx)) });
     }
@@ -152,12 +155,13 @@ export function searchRoutes({ addressOf, adultAccess, adultListing, civitai, fu
     if (req.method === "GET" && url.pathname === "/api/voices/search") {
       const q = url.searchParams.get("q") ?? "";
       if (q.length > MAX_QUERY) return send(res, 400, { error: "That is too long to search for: say it in fewer words." });
+      if (shutAsk(q, ctx)) return send(res, 403, { error: ADULT_ASK });
       const index = readVoices(voicesFile);
       const known = [...new Set([...Object.keys(index), ...((readScan(scanFile)?.models ?? []).map((m) => m.id))])];
       // Every outside source is asked at once; one failing is reported, not fatal.
       const started = Date.now();
       const asked = await askSources(q, known, { civitai: true, reddit: true, github: true, hn: true, lemmy: true, youtube: true });
-      const shown = fullAccess(ctx) && adultAccess(ctx) ? null : new Set((readScan(scanFile)?.models ?? []).filter((m) => visible(m, ctx)).map((m) => m.id));
+      const shown = adultAccess(ctx) ? null : new Set((readScan(scanFile)?.models ?? []).filter((m) => visible(m, ctx)).map((m) => m.id));
       if (!adultAccess(ctx) && Array.isArray(asked.civitai)) asked.civitai = asked.civitai.filter((i) => !adultListing(i));
       return send(res, 200, { q, hits: searchVoices(index, q).filter((h) => !shown || shown.has(h.id)).slice(0, 100), took: Date.now() - started, ...asked });
     }

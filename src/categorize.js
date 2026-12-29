@@ -25,6 +25,10 @@ const NSFW_RE = /\b(uncensored|abliterated|heretic|nsfw|lewd|erotic|roleplay|rol
 // word or not ("RealVisNSFW", "pornmaster"); and words that mean it only
 // standing alone, since "Essex" and "sextant" are not about sex. A name in
 // capitals-within-words is read as its words first ("SexyToons").
+// Words that ask for adult material outright. "Adult", "explicit" and
+// "uncensored" are left out: they are asked of plenty that is not.
+const ADULT_ASK_RE = /\b(nsfw|porn\w*|xxx|hentai|erotic\w*|smut|sex|sexual|sexy|nudes?|nudity|naked|lewd|fetish\w*|onlyfans)\b/i;
+export const asksForAdult = (q) => ADULT_ASK_RE.test(String(q ?? ""));
 const NSFW_ANYWHERE = /nsfw|porn|hentai|uncensored|abliterated|erotic|lewd|nudity/i;
 const NSFW_ALONE = /\b(sex|sexy|sexual|nude|nudes|naked|xxx|r18|nsfl|smut|fetish|futa|futanari|ecchi|ahegao|bdsm|unclothed|undress|undressed|topless|onlyfans)\b/i;
 // Tags a maker marks an adult model with, the Hub's own first.

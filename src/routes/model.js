@@ -13,7 +13,7 @@ import { guessSizeGb } from "../speed.js";
 const RUNNER_NAMES = { ollama: "Ollama", whisper: "whisper.cpp", sd: "stable-diffusion.cpp" };
 
 // One model's window: its files, whether it fits, and the steps to run it.
-export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub, imageAgent, machine, machineAsk, NOT_HERE, remoteFor, rentedChat, tokenFor, visible, VISITOR_ONLY, withGpu }) {
+export function modelRoutes({ details, env, fetchImpl, hosted, hub, imageAgent, machine, machineAsk, NOT_HERE, remoteFor, rentedChat, tokenFor, visible, withGpu }) {
   // A model published as pieces often has a twin in the folder the
   // diffusers library loads, named with -Diffusers. Looked up once.
   const twins = new Map();
@@ -86,7 +86,7 @@ export function modelRoutes({ adultAccess, details, env, fetchImpl, hosted, hub,
       const model = details.get(id) ?? (await hub().model(id, { token: own }));
       // What a person's own token unlocked is not kept for everyone.
       if (!model.gatedBlocked && !(own && model.gated)) details.set(id, model);
-      if (!visible(model, ctx)) return send(res, 403, { error: model.adult && !adultAccess(ctx) ? NOT_HERE : VISITOR_ONLY });
+      if (!visible(model, ctx)) return send(res, 403, { error: NOT_HERE });
       // Curated picks name their runner and file outright, so a repository
       // the tag rules cannot place still gets a plan.
       const pick = PICKS.find((p) => p.id === id);

@@ -28,6 +28,7 @@ async function check(res) {
   if (!res.ok) {
     const err = new Error(body.error || `HTTP ${res.status}`);
     err.body = body;
+    err.status = res.status;
     throw err;
   }
   return body;
@@ -50,9 +51,6 @@ async function load() {
   Object.assign(state, { machine: s.machine, categories: s.categories, runners: s.runners, picks: s.picks, hosted: Boolean(s.hosted), refresh: s.refresh, user: s.user, auth: s.auth, access: s.access });
   document.body.dataset.hosted = s.hosted ? "1" : "";
   state.claudeHosted = s.claudeHosted;
-  // A visitor the hosted site does not know is shown no video models: the example goes too.
-  const videoExample = document.querySelector('#examples [data-example="video generation"]');
-  if (videoExample) videoExample.hidden = !fullAccess();
   if (s.hosted) renderHostedCopy();
   if (s.hosted && !state.openChecker) setupChecker();
   renderAccount();

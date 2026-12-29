@@ -144,49 +144,54 @@ test("the server refreshes its own catalogue: a scan, then what people say", asy
   assert.ok(s.refresh.last);
 });
 
-test("a visitor the site does not know sees no adult or video models and no LoRAs; a guest's Anthropic key or signing in opens the video models, and adult models only the owner", async () => {
+test("video models and LoRAs are open to everyone, signed in or not; adult models and searches for adult content only to the owner", async () => {
   const CYDONIA = "TheDrummer/Cydonia-24B-v2-GGUF";
   const WAN = "Wan-AI/Wan2.2-TI2V-5B-Diffusers";
   const state = await (await get("/api/state")).json();
-  assert.deepEqual(state.access, { full: false, adult: false });
+  assert.deepEqual(state.access, { adult: false });
   assert.ok(state.categories.every((c) => !c.id.startsWith("nsfw")), "no adult category is named to a visitor");
-  const found = await (await get("/api/find?q=porn+roleplay+writing")).json();
-  assert.ok(found.models.length > 0, "the search still answers");
-  assert.ok(found.models.every((m) => !m.adult), "with no adult model in it");
+  // A search that asks for adult material is not run at all.
+  for (const p of ["/api/find?q=porn+roleplay+writing", "/api/find/elsewhere?q=nsfw+video", "/api/search?q=hentai", "/api/voices/search?q=erotic+stories"]) {
+    const res = await get(p);
+    assert.equal(res.status, 403, p);
+    assert.deepEqual(await res.json(), { error: "HuggingFound does not search for adult content." });
+  }
+  // Words that only sound like it are searched as usual.
+  for (const q of ["adult+education+tutor", "explicit+instructions+for+sql", "unisex+names", "essex+dialect"]) assert.equal((await get(`/api/find?q=${q}`)).status, 200, q);
   assert.equal((await (await get("/api/search?q=cydonia")).json()).models.length, 0, "an adult model asked for by name is not there");
-  assert.equal((await (await get("/api/search?q=wan2.2")).json()).models.length, 0, "nor a video model");
+  assert.equal((await (await get("/api/search?q=wan2.2")).json()).models.length, 2, "a visitor is shown the video models");
+  const video = await (await get("/api/find?q=video+production")).json();
+  assert.ok(video.models.some((m) => /video/.test(m.pipeline ?? "")), "and a search for video finds them");
+  assert.equal(video.locked, undefined);
   const browse = (await (await get("/api/models")).json()).models;
   assert.ok(browse.length > 5);
-  assert.ok(browse.every((m) => !m.adult && !/video/.test(m.pipeline ?? "")), "Browse has neither");
-  for (const [id, why] of [[CYDONIA, /^This model is not available here\.$/], [WAN, /Video models and LoRAs open once you sign in, or enter an Anthropic API key as a guest/]]) {
-    const res = await get(`/api/model?id=${id}`);
-    assert.equal(res.status, 403, id);
-    assert.match((await res.json()).error, why);
-  }
-  for (const p of [`/api/loras?id=${WAN}`, `/api/loras/recipe?base=${WAN}&id=x/y`, `/api/loras/files?id=x/y`, "/api/loras/link?url=https://civitai.com/models/1"]) assert.equal((await get(p)).status, 403, p);
-  // A guest with only a RunPod key is still a visitor here; with an Anthropic key the video models open, the adult ones stay shut.
-  const runpodOnly = await post("/api/guest", { RUNPOD_API_KEY: "runpodkey0123456789abcdef" });
-  const cookie1 = runpodOnly.headers.get("set-cookie").split(";")[0];
-  assert.deepEqual((await (await get("/api/state", { Cookie: cookie1 })).json()).access, { full: false, adult: false });
-  const withClaude = await post("/api/guest", { ANTHROPIC_API_KEY: "sk-ant-api03-guestkey0123456789abcdef" });
-  const cookie2 = withClaude.headers.get("set-cookie").split(";")[0];
-  assert.deepEqual((await (await get("/api/state", { Cookie: cookie2 })).json()).access, { full: true, adult: false });
-  assert.equal((await (await get("/api/search?q=cydonia", { Cookie: cookie2 })).json()).models.length, 0, "the adult model stays shut for a guest");
-  assert.equal((await (await get("/api/search?q=wan2.2", { Cookie: cookie2 })).json()).models.length, 2);
-  assert.equal((await get(`/api/model?id=${WAN}`, { Cookie: cookie2 })).status, 200);
-  assert.equal((await get(`/api/model?id=${CYDONIA}`, { Cookie: cookie2 })).status, 403);
-  assert.ok((await (await get("/api/models", { Cookie: cookie2 })).json()).models.every((m) => !m.adult));
-  // Signed in: the video models, not the adult ones.
+  assert.ok(browse.every((m) => !m.adult), "Browse has no adult model");
+  assert.ok(browse.some((m) => /video/.test(m.pipeline ?? "")), "and has the video ones");
+  assert.equal((await get(`/api/model?id=${WAN}`)).status, 200);
+  assert.notEqual((await get(`/api/loras?id=${WAN}`)).status, 403);
+  const shut = await get(`/api/model?id=${CYDONIA}`);
+  assert.equal(shut.status, 403);
+  assert.match((await shut.json()).error, /^This model is not available here\.$/);
+  // A guest is shown the same, whichever key they brought.
+  const guest = await post("/api/guest", { RUNPOD_API_KEY: "runpodkey0123456789abcdef" });
+  const cookie1 = guest.headers.get("set-cookie").split(";")[0];
+  assert.deepEqual((await (await get("/api/state", { Cookie: cookie1 })).json()).access, { adult: false });
+  assert.equal((await (await get("/api/search?q=cydonia", { Cookie: cookie1 })).json()).models.length, 0, "the adult model stays shut for a guest");
+  assert.equal((await get(`/api/model?id=${CYDONIA}`, { Cookie: cookie1 })).status, 403);
+  assert.equal((await get("/api/find?q=porn", { Cookie: cookie1 })).status, 403);
+  // Signed in: still not the adult ones.
   const user = server.accounts.findOrCreate({ email: "vis@example.com", name: "Vis" });
   const signed = `hf_session=${server.accounts.issue(user.id)}`;
-  assert.deepEqual((await (await get("/api/state", { Cookie: signed })).json()).access, { full: true, adult: false });
+  assert.deepEqual((await (await get("/api/state", { Cookie: signed })).json()).access, { adult: false });
   assert.equal((await get(`/api/model?id=${CYDONIA}`, { Cookie: signed })).status, 403);
+  assert.equal((await get("/api/find?q=nsfw+images", { Cookie: signed })).status, 403);
   assert.notEqual((await get(`/api/loras?id=${WAN}`, { Cookie: signed })).status, 403);
   // The owner, signed in with Google on the admin address: everything.
   const owner = server.accounts.findOrCreate({ email: "jbabyjbaby1@gmail.com", name: "Joseph" });
   const ownerCookie = `hf_session=${server.accounts.issue(owner.id)}`;
   const ownerState = await (await get("/api/state", { Cookie: ownerCookie })).json();
-  assert.deepEqual(ownerState.access, { full: true, adult: true });
+  assert.deepEqual(ownerState.access, { adult: true });
+  assert.equal((await get("/api/find?q=nsfw+images", { Cookie: ownerCookie })).status, 200, "the owner's search is run");
   assert.equal(ownerState.user.admin, true);
   assert.equal((await (await get("/api/search?q=cydonia", { Cookie: ownerCookie })).json()).models.length, 1);
   assert.equal((await get(`/api/model?id=${CYDONIA}`, { Cookie: ownerCookie })).status, 200);
@@ -195,7 +200,7 @@ test("a visitor the site does not know sees no adult or video models and no LoRA
   const squat = await post("/api/auth/register", { email: "squat@example.com", password: "longenough1", name: "S" });
   assert.equal(squat.status, 200);
   const squatCookie = squat.headers.get("set-cookie").split(";")[0];
-  assert.deepEqual((await (await get("/api/state", { Cookie: squatCookie })).json()).access, { full: true, adult: false });
+  assert.deepEqual((await (await get("/api/state", { Cookie: squatCookie })).json()).access, { adult: false });
 });
 
 test("an account with an email address and a password: made once, signed into with the right password only, and Google takes it over", async () => {

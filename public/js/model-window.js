@@ -151,8 +151,6 @@ function renderModel(model, plan, choice = null) {
   renderHideButton(model.id);
   const body = $("#modal-body");
   const parts = [];
-  // A visitor the site does not know is told here, at the point of using a model, what signing in opens.
-  if (state.hosted && !fullAccess()) parts.push(`<p class="muted small visitor-note">Sign in, or add an Anthropic key as a guest, for video models and LoRAs.</p>`);
 
   if (!plan.runnable) {
     parts.push(`<div class="notice ${plan.gated || plan.needsGpu ? "info" : "warn"}">${esc(plan.reason)}${plan.link ? ` <a href="${esc(plan.link)}" target="_blank" rel="noopener">${plan.gated || plan.addon || plan.needsGpu ? "Open the model page" : "Search for a GGUF version"}</a>` : ""}</div>`);
