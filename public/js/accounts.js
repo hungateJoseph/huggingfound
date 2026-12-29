@@ -16,8 +16,10 @@ function renderAccount() {
   // in for good; a guest sees it too, to keep their keys.
   $("#sign-in").hidden = (user && !user.guest) || !state.auth?.ready;
   $("#create-account").hidden = $("#sign-in").hidden;
-  // Settings are open to everyone: a visitor who saves a key there becomes a guest.
-  $("#open-settings").hidden = false;
+  // Settings belong to an account. A visitor or a guest has none: a key of
+  // theirs is asked for in a model's window, where it is needed.
+  $("#open-settings").hidden = !hasSettings();
+  $("#account-settings").hidden = !hasSettings();
   // The paste-in checker shows once something has been made with a model in this browser.
   $("#open-checker").hidden = !madeSomething();
   const box = $("#account");
@@ -153,6 +155,12 @@ function markMade() {
     localStorage.setItem("hf:made", "1");
   } catch {}
   if (state.hosted) $("#open-checker").hidden = false;
+}
+
+// Whether this person has Settings: always on their own computer, on the
+// hosted site once signed in.
+function hasSettings() {
+  return !state.hosted || Boolean(state.user && !state.user.guest);
 }
 
 function openSignIn() {

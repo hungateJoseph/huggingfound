@@ -177,8 +177,8 @@ function compareMachineHtml() {
   }
   if (!compareCanRent()) {
     const guest = state.hosted && !state.user;
-    return `<div class="notice info compare-on"><b>A comparison runs on a rented GPU, and none is rented.</b> ${guest ? "Sign in to rent one here on credit, or enter a RunPod or Vast.ai key of your own in Settings." : "Renting one takes a RunPod or Vast.ai key, entered under Settings, Rent a GPU."} Your picks wait here.
-      <div class="actions">${guest && state.auth?.google ? `<button class="primary" id="compare-signin">Sign in</button>` : ""}<button class="ghost" id="compare-settings">Open Settings</button></div></div>`;
+    return `<div class="notice info compare-on"><b>A comparison runs on a rented GPU, and none is rented.</b> ${guest ? "Sign in to rent one here, or open one of the models and enter a RunPod or Vast.ai key of your own there." : "Renting one takes a RunPod or Vast.ai key, entered under Settings, Rent a GPU."} Your picks wait here.
+      <div class="actions">${guest && state.auth?.google ? `<button class="primary" id="compare-signin">Sign in</button>` : ""}${guest ? "" : `<button class="ghost" id="compare-settings">Open Settings</button>`}</div></div>`;
   }
   const free = rentRows().filter((t) => t.available && t.pricePerHour != null);
   if (!free.length) return `<p class="compare-on muted">${state.rentOptions ? "No card is free to rent right now; it changes by the minute. Close this and set it up again shortly." : "The sizes on offer could not be fetched; close this and set it up again shortly."}</p>`;

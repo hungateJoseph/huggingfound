@@ -71,22 +71,23 @@ function rentAskHtml(choice, plan) {
   }
   if (state.hosted && !state.user) {
     const hours = state.auth?.guestHours ?? 12;
-    // The site rents on credit: signing in and paying here is the short way; a key of one's own still works.
+    // Signing in is the way put forward: to pay here where the site rents
+    // on credit, else to keep a key with the account. A key without an
+    // account is a small line underneath, opened by whoever wants it.
     const pay = state.credit?.enabled && state.auth?.google;
+    const least = Math.min(...(state.credit?.allAmounts?.length ? state.credit.allAmounts : [5]));
+    const canSignIn = Boolean(state.auth?.ready);
     return `<div class="rent-ask">
-      ${pay ? `<p><b>Rent a GPU for this, and pay here.</b> ${esc(size)} Sign in with Google, add credit with a card (from ${money(10)}), and this site rents the machine for you, runs the model on it and stops it when you are done. No RunPod or Vast.ai account is needed; prices are theirs with a ${state.credit.feePercent}% fee.</p>
-      <div class="actions"><button class="primary" id="ask-signin">Sign in to pay here</button><button class="ghost" id="ask-yes">Use a key of my own</button>${back}</div>
-      <p class="muted small">With a RunPod or Vast.ai key of your own there is no fee and they bill you: as a guest, it and the machine are kept for ${hours} hours after your last use, then the machine is stopped and the key forgotten.</p>` : `<p><b>Renting a GPU takes a RunPod or Vast.ai API key.</b> ${esc(size)} RunPod and Vast.ai rent GPUs by the hour; with your key this site starts a machine for you, runs the model on it and stops it when you are done. You can enter a key as a guest: it and the machine are kept for ${hours} hours after your last use, then the machine is stopped and the key forgotten.${state.auth?.google ? " Sign in with Google to keep them for good." : ""}</p>
-      <div class="actions"><button class="primary" id="ask-yes">Enter a key as a guest</button>${state.auth?.google ? `<button class="ghost" id="ask-signin">Sign in with Google</button>` : ""}<button class="ghost" id="ask-no">I have no key yet</button>${back}</div>`}
-      <div id="ask-yes-box" hidden>
+      ${pay ? `<p><b>Rent a GPU for this, and pay here.</b> ${esc(size)} Sign in, add credit with a card (from ${money(least)}), and this site rents the machine for you, runs the model on it and stops it when you are done. No RunPod or Vast.ai account is needed; prices are theirs with a ${state.credit.feePercent}% fee.</p>` : `<p><b>This runs on a rented GPU.</b> ${esc(size)} RunPod and Vast.ai rent GPUs by the hour; with a key of yours this site starts a machine for you, runs the model on it and stops it when you are done.${canSignIn ? " Sign in to keep the key with your account." : ""}</p>`}
+      <div class="actions">${canSignIn ? `<button class="primary" id="ask-signin">${pay ? "Sign in to pay here" : "Sign in"}</button>` : ""}${back}</div>
+      <details class="own-key" id="ask-own-key" ${canSignIn ? "" : "open"}>
+        <summary>Use a RunPod or Vast.ai key without an account</summary>
         <label class="field"><span>RunPod API key</span><input type="password" id="ask-key" autocomplete="off" placeholder="rpa_..."><small class="muted">Sent only to RunPod.</small></label>
         <label class="field"><span>Vast.ai API key</span><input type="password" id="ask-vast-key" autocomplete="off" placeholder="Vast.ai key"><small class="muted">Sent only to Vast.ai. One key is enough; with both, every free card from both is listed.</small></label>
-        <small class="muted">Kept encrypted on this site for ${hours} hours after your last use. Nothing you say to the model passes through this site.</small>
+        <small class="muted">No fee, and they bill you. The key and the machine are kept, encrypted, for ${hours} hours after your last use; then the machine is stopped and the key forgotten. Nothing you say to the model passes through this site.</small>
         <div class="actions"><button class="primary" id="ask-save">Save the key</button></div>
-      </div>
-      <div id="ask-no-box" hidden>
-        <p class="muted small">It takes about two minutes. RunPod: make an account at <a href="https://www.runpod.io" target="_blank" rel="noopener">runpod.io</a>, add some credit (ten dollars goes a long way), then on the Credentials page (Account, Credentials, API Keys) create a key that can manage pods. Vast.ai: make an account at <a href="https://cloud.vast.ai" target="_blank" rel="noopener">cloud.vast.ai</a>, add credit, then under Account, API Keys, create a key. Come back and click "Enter a key as a guest". A 24 GB card costs about half a dollar an hour and a 48 GB one under a dollar.</p>
-      </div>
+        <p class="muted small own-key-how">No key yet? It takes about two minutes. RunPod: make an account at <a href="https://www.runpod.io" target="_blank" rel="noopener">runpod.io</a>, add some credit (ten dollars goes a long way), then on the Credentials page (Account, Credentials, API Keys) create a key that can manage pods. Vast.ai: make an account at <a href="https://cloud.vast.ai" target="_blank" rel="noopener">cloud.vast.ai</a>, add credit, then under Account, API Keys, create a key. Then come back and enter it here. A 24 GB card costs about half a dollar an hour and a 48 GB one under a dollar.</p>
+      </details>
     </div>`;
   }
   if (choice.hasRunpodKey) {

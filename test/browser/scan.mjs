@@ -1492,26 +1492,15 @@ visitor.on("pageerror", (e) => errors.push(`hosted: ${e.message}`));
 visitor.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(`hosted: ${m.text()}`));
 visitor.on("dialog", (d) => (acceptDialogs ? d.accept() : d.dismiss()));
 
-await step("hosted: a visitor who is not signed in reaches Settings, where a key makes them a guest, and is offered a RunPod or Vast.ai key before a GPU", async () => {
+await step("hosted: a visitor who is not signed in has no Settings, and is asked to sign in before a GPU, with a key of their own one small line under it", async () => {
   await visitor.goto(hostedBase);
   await visitor.waitForSelector("#trait");
-  assert.equal(await visitor.locator("#open-settings").isVisible(), true, "Settings are open to visitors");
-  // A key saved in Settings makes the visitor a guest; forgetting it ends the guest.
-  await visitor.click("#open-settings");
-  await visitor.waitForSelector("#settings:not([hidden])");
-  await visitor.fill("#civitai-key", "0123456789abcdef0123456789abcdef");
-  await visitor.click("#save-civitai");
-  await visitor.waitForFunction(() => /You are a guest/.test(document.querySelector("#account-line")?.textContent ?? ""));
-  assert.match(await visitor.locator("#civitai-status").innerText(), /saved/i);
-  assert.equal(fs.readdirSync(path.join(hostedHome, "accounts")).filter((f) => f.startsWith("g")).length, 1);
+  assert.equal(await visitor.locator("#open-settings").isVisible(), false, "Settings come with an account");
+  // A button elsewhere that leads to Settings leads a visitor to signing in.
+  await visitor.evaluate(() => document.querySelector("#open-settings").click());
+  assert.equal(await visitor.locator("#settings").isHidden(), true);
+  assert.equal(await visitor.locator("#signin").isVisible(), true);
   await visitor.keyboard.press("Escape");
-  await visitor.waitForSelector("#settings", { state: "hidden" });
-  acceptDialogs = true;
-  await visitor.click("#account");
-  await visitor.click("#sign-out");
-  await visitor.waitForFunction(() => document.querySelector("#account").hidden);
-  acceptDialogs = false;
-  assert.equal(fs.readdirSync(path.join(hostedHome, "accounts")).filter((f) => f.startsWith("g")).length, 0);
   assert.equal(await visitor.locator("#sign-in").isVisible(), true, "Sign in is there without Google: an email and a password will do");
   assert.equal(await visitor.locator("#create-account").isVisible(), true);
   assert.equal(await visitor.$eval("#open-checker", (e) => e.hidden), true, "no answer checker until a model has made something here");
@@ -1585,39 +1574,26 @@ await step("hosted: a visitor who is not signed in reaches Settings, where a key
   await visitor.waitForSelector(".where");
   await visitor.click('.where-opt[data-where="rented"]');
   await visitor.waitForSelector(".rent-ask");
-  assert.match(await visitor.locator(".rent-ask").innerText(), /takes a RunPod or Vast.ai API key[\s\S]*kept for 12 hours after your last use/);
-  await visitor.click("#ask-yes");
+  assert.match(await visitor.locator(".rent-ask").innerText(), /^This runs on a rented GPU\.[\s\S]*Sign in to keep the key with your account\./);
+  assert.equal(await visitor.locator("#ask-signin").innerText(), "Sign in", "signing in is the way put forward");
+  assert.equal(await visitor.locator("#ask-key").isVisible(), false, "the key fields wait under their line");
+  assert.equal(await visitor.locator("#ask-own-key summary").innerText(), "Use a RunPod or Vast.ai key without an account");
+  await visitor.click("#ask-own-key summary");
   assert.equal(await visitor.locator("#ask-vast-key").isVisible(), true, "a Vast.ai key can be entered too");
-  assert.equal(await visitor.locator("#ask-signin").count(), 0, "no Google button when Google is not set up");
+  assert.match(await visitor.locator("#ask-own-key").innerText(), /kept, encrypted, for 12 hours after your last use[\s\S]*No key yet\? It takes about two minutes/);
   assert.equal(await visitor.locator("#steps .step .go").count(), 0, "no Run buttons for steps on a visitor's own computer");
   await visitor.keyboard.press("Escape");
 });
 
 await step("hosted: a guest enters a key in the model window, rents, and sees when the keys expire", async () => {
-  // An Anthropic key makes the visitor a guest with the whole catalogue: the adult model and the video example are back.
-  await openSettings(visitor);
-  await visitor.waitForSelector("#settings:not([hidden])");
-  // Nothing saved yet: no Remove button, and the description waits behind its i.
-  assert.equal(await visitor.$eval("#clear-claude", (e) => e.hidden), true, "no Remove before a key is saved");
-  assert.equal(await visitor.locator("#claude-key ~ small").isVisible(), false);
-  await visitor.click("#sec-claude .info");
-  assert.match(await visitor.locator("#claude-key ~ small").innerText(), /console\.anthropic\.com/);
-  await visitor.fill("#claude-key", "sk-ant-api03-guestbrowserkey0123456789");
-  await visitor.click("#save-claude");
-  await visitor.waitForFunction(() => /You are a guest/.test(document.querySelector("#account-line")?.textContent ?? ""));
-  assert.equal(await visitor.$eval("#clear-claude", (e) => e.hidden), false, "Remove once there is a key");
-  await visitor.keyboard.press("Escape");
-  await visitor.waitForSelector("#settings", { state: "hidden" });
-  assert.equal((await (await visitor.request.get(`${hostedBase}/api/state`)).json()).access.full, true, "a guest with an Anthropic key");
+  await toBrowse(visitor);
+  await visitor.click("#home-categories [data-cat=chat]");
   await visitor.waitForFunction(() => document.querySelector("#models .model .name")?.textContent);
-  assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), false, "the video example is back");
-  assert.equal(await visitor.locator("#models .model", { hasText: "Cydonia-24B-v2-GGUF" }).count(), 0, "the adult model stays shut for a guest");
-  assert.equal(await visitor.locator("#models .pill.adult").count(), 0);
   await visitor.locator("#models .model", { hasText: "Mistral-Small-24B-Instruct-2501-GGUF" }).first().locator(".name").click();
   await visitor.waitForSelector(".where");
   await visitor.click('.where-opt[data-where="rented"]');
-  await visitor.waitForSelector("#ask-yes");
-  await visitor.click("#ask-yes");
+  await visitor.waitForSelector("#ask-own-key");
+  await visitor.click("#ask-own-key summary");
   await visitor.fill("#ask-key", RUNPOD_KEY);
   await visitor.click("#ask-save");
   await visitor.waitForSelector(".rent-offer #ask-size");
@@ -1627,7 +1603,8 @@ await step("hosted: a guest enters a key in the model window, rents, and sees wh
   assert.equal(await visitor.$eval("#account", (e) => e.lastElementChild.textContent), "Guest");
   assert.match(await visitor.$eval("#account-line", (e) => e.textContent), /You are a guest[\s\S]*12 hours after your last use/);
   assert.equal(await visitor.locator("#delete-account").innerText(), "Forget my keys now");
-  assert.equal(await visitor.locator("#open-settings").isVisible(), true, "a guest reaches Settings for the rented machine");
+  assert.equal(await visitor.locator("#open-settings").isVisible(), false, "a guest has no Settings either");
+  assert.equal(await visitor.locator("#account-settings").isVisible(), false);
   const guests = fs.readdirSync(path.join(hostedHome, "accounts")).filter((f) => f.startsWith("g"));
   assert.equal(guests.length, 1);
   await visitor.keyboard.press("Escape");
@@ -1638,7 +1615,6 @@ await step("hosted: a guest enters a key in the model window, rents, and sees wh
   await visitor.waitForFunction(() => document.querySelector("#account").hidden);
   acceptDialogs = false;
   assert.equal(fs.readdirSync(path.join(hostedHome, "accounts")).filter((f) => f.startsWith("g")).length, 0);
-  assert.equal(await visitor.locator("#open-settings").isVisible(), true);
 });
 
 await step("hosted: signed in, Settings hold only the account's keys, and the privacy page answers", async () => {
@@ -3047,7 +3023,7 @@ await step("hosted: deleting the account deletes the machine and signs out", asy
   acceptDialogs = false;
   assert.equal(runpod.state.pods[podId].status, "TERMINATED");
   assert.equal(await visitor.locator("#rent-bar").isVisible(), false);
-  assert.equal(await visitor.locator("#open-settings").isVisible(), true, "Settings stay open to the visitor");
+  assert.equal(await visitor.locator("#open-settings").isVisible(), false, "Settings go with the account");
 });
 
 await step("hosted: keys an earlier password account saved are set aside when the address is proven with Google, and come back for that account's password", async () => {

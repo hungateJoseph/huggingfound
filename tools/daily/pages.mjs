@@ -528,13 +528,9 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
         await page.waitForSelector("#signup", { state: "hidden", timeout: 5000 });
       });
     }
-    await step("Settings opens and closes", async () => {
-      await press("#open-settings");
-      await page.waitForSelector("#settings:not([hidden])", { timeout: 5000 });
-      const layout = await page.evaluate(LAYOUT, Boolean(profile.touch));
-      if (layout.overflow > 2) throw new Error(`Settings makes the page scroll sideways by ${layout.overflow}px`);
-      await press("#close-settings");
-      await page.waitForSelector("#settings", { state: "hidden", timeout: 5000 });
+    // Settings come with an account; the daily visit has none.
+    await step("a visitor is shown no Settings", async () => {
+      if (await page.locator("#open-settings").isVisible()) throw new Error("the Settings button shows to someone who is not signed in");
     });
     await step("the links at the foot of the page lead somewhere", async () => {
       for (const [href, heading] of [["/how", /./], ["/about", /./]]) {

@@ -238,16 +238,20 @@ priced from `price.community`, rented with `cloud: "COMMUNITY"` and no
 data-centre placement, and labelled in the list and the bar
 (`RUNPOD_POD_CLOUD`).
 
-## Settings for visitors, and a Vast.ai key at the rent prompt
+## Settings come with an account; a guest's key is asked for in a model's window
 
-On the hosted site the Settings button shows for everyone, signed in or
-not. A visitor who saves a key there (RunPod, Vast.ai, Anthropic, Hugging
-Face or Civitai) becomes a guest through `/api/guest`, which now takes all
-five; the page routes a visitor's saves there and skips their clears,
-and `/api/settings` answers 401 to a visitor so nothing is dropped on the
-floor. The guest's keys and machine last twelve hours after the last use,
-as before. The model window's "Renting a GPU takes a RunPod or Vast.ai
-API key" prompt takes either key or both; one is enough to rent.
+On the hosted site the Settings button shows only to someone signed in
+(`hasSettings()` in public/js/accounts.js); a button elsewhere that
+leads to Settings opens Sign in for anyone else (2026-12-28: Settings
+were open to visitors before, and a key saved there made a guest). A
+visitor is asked for a key in one place, where it is needed: the rent
+prompt in a model's window puts signing in forward, and under it one
+small line, "Use a RunPod or Vast.ai key without an account", unfolds
+the two key fields (`#ask-own-key`). Either key or both; one is enough
+to rent. Saving goes through `/api/guest`, and the guest's keys and
+machine last twelve hours after the last use, as before. A guest stops
+the machine from the bar, starts it from a model's window, and deletes
+it with "Forget my keys now".
 
 ## Adult models are the owner's alone; the rest is open to visitors
 
