@@ -159,7 +159,7 @@ function openSignIn() {
   $("#signup").hidden = true;
   $("#signin").hidden = false;
   $("#signin-error").textContent = "";
-  mountGoogle($("#google-button"), "signin_with");
+  mountGoogle($("#google-button"));
 }
 
 // Creating an account is the same Google step; this window says first what
@@ -168,24 +168,26 @@ function openSignUp() {
   $("#signin").hidden = true;
   $("#signup").hidden = false;
   $("#signup-error").textContent = "";
-  mountGoogle($("#google-button-signup"), "signup_with");
+  mountGoogle($("#google-button-signup"));
 }
 
 // Google's own button, drawn by its script, which is loaded only when the
 // sign-in window opens. Picking an account hands over an ID token; the
-// server checks it and starts the session.
-function mountGoogle(host, text) {
+// server checks it and starts the session. It comes first in both windows
+// and reads "Continue with Google" in both, since the one press signs in
+// or makes the account, whichever applies.
+function mountGoogle(host) {
   // Without a Google client id, the email form is the way in and the Google line stays out.
   host.hidden = !state.auth?.google;
-  if (host.previousElementSibling?.classList.contains("or")) host.previousElementSibling.hidden = !state.auth?.google;
+  if (host.nextElementSibling?.classList.contains("or")) host.nextElementSibling.hidden = !state.auth?.google;
   if (!state.auth?.google) return;
   const ready = () => {
     if (!window.google?.accounts?.id) return;
     window.google.accounts.id.initialize({ client_id: state.auth.google, callback: onGoogleCredential });
     host.innerHTML = "";
-    // As wide as the fields above it; Google draws between 200 and 400 across.
+    // As wide as the fields below it; Google draws between 200 and 400 across.
     const width = Math.max(200, Math.min(400, Math.floor(host.clientWidth || 300)));
-    window.google.accounts.id.renderButton(host, { theme: "outline", size: "large", width, text, logo_alignment: "center" });
+    window.google.accounts.id.renderButton(host, { theme: "outline", size: "large", width, text: "continue_with", logo_alignment: "center" });
   };
   if (window.google?.accounts?.id) return ready();
   if (!state.gsi) {

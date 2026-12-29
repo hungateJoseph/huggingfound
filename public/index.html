@@ -257,14 +257,14 @@ npm start</code>
         <h2 id="signin-title">Sign in</h2>
         <button class="ghost" id="close-signin" aria-label="Close" title="Close">&times;</button>
       </div>
+      <div id="google-button" class="google-host"></div>
+      <p class="muted small or"><span>or</span></p>
       <form class="auth-form" id="signin-form">
         <label class="field"><span>Email</span><input type="email" id="signin-email" autocomplete="username" required></label>
         <label class="field"><span>Password</span><input type="password" id="signin-password" autocomplete="current-password" required></label>
         <button class="primary" type="submit">Sign in</button>
       </form>
       <p class="small auth-error" id="signin-error" role="alert"></p>
-      <p class="muted small or"><span>or</span></p>
-      <div id="google-button" class="google-host"></div>
       <p class="muted small auth-foot">New here? <a href="#" id="to-signup">Create an account</a>.</p>
     </div>
   </div>
@@ -275,6 +275,8 @@ npm start</code>
         <h2 id="signup-title">Create an account</h2>
         <button class="ghost" id="close-signup" aria-label="Close" title="Close">&times;</button>
       </div>
+      <div id="google-button-signup" class="google-host"></div>
+      <p class="muted small or"><span>or</span></p>
       <form class="auth-form" id="signup-form">
         <label class="field"><span>Email</span><input type="email" id="signup-email" autocomplete="username" required></label>
         <label class="field"><span>First name</span><input type="text" id="signup-name" autocomplete="given-name" maxlength="80"></label>
@@ -282,8 +284,6 @@ npm start</code>
         <button class="primary" type="submit">Create account</button>
       </form>
       <p class="small auth-error" id="signup-error" role="alert"></p>
-      <p class="muted small or"><span>or</span></p>
-      <div id="google-button-signup" class="google-host"></div>
       <p class="muted small auth-foot">Already have one? <a href="#" id="to-signin">Sign in</a>. <a href="/privacy">How privacy works here</a>.</p>
     </div>
   </div>
