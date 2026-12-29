@@ -1161,3 +1161,7 @@ body[data-hosted="1"] .site-foot button.hosted-only { display: inline; }
 .own-key[open] > summary { margin-bottom: 10px; }
 .own-key .field { margin-bottom: 10px; }
 .own-key-how { margin: 12px 0 0; }
+
+/* The one sentence that sums up a model's reviews. */
+.model .said .line.sum span { -webkit-line-clamp: 3; }
+.reviews-sum { margin: 6px 0 10px; }

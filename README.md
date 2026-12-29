@@ -168,7 +168,7 @@ src/intent.js         reads a search with a small Claude model, within a daily b
 src/quality.js        how capable a model is likely to be, from its family and size
 src/voices.js         gathers model cards and Hub discussions; searches them
 src/sources.js        Civitai, GitHub, Hacker News, Lemmy, YouTube and Reddit
-src/summarize.js      sums up what people say, by a local chat model or by extraction
+src/summarize.js      sums up what people say: lifted lines, a local chat model, or a sentence handed in
 src/refusals.js       spots models that users report as refusing
 src/settings.js       the settings people recommend for a model
 src/loras.js          LoRAs and fine-tunes for a video model, from Hugging Face and Civitai
@@ -199,6 +199,7 @@ docs/                 the rented GPU in detail: renting, clips and LoRAs, chat, 
 tools/video/          the demo film, rendered frame by frame
 tools/tester/         the daily tester
 tools/daily/          the daily checks: browsers, links, words, security, renting a GPU
+tools/said/           writes the one sentence that sums up each model's reviews
 test/                 node:test suites and the Playwright browser test
 ```
 

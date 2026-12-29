@@ -61,7 +61,7 @@ const NOT_HOSTED = new Set(["/api/scan", "/api/voices/gather", "/api/storage", "
 const PAGES = new Set(["how", "about", "privacy", "credit", "demo"]);
 const SIGNED_IN = new Set(["/api/settings", "/api/rent", "/api/run", "/api/remove", "/api/chat-server", "/api/account/delete", "/api/feature-test"]);
 
-export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), usedFile = path.join(DATA_DIR, "models-used.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, testGrader = null, testPace = {}, devCode = process.env.REVIEW_DEV_CODE || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
+export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = path.join(DATA_DIR, "scan.json"), stockFile = path.join(DATA_DIR, "stock.json"), pushFile = path.join(DATA_DIR, "push-keys.json"), pushSend = null, voicesFile = path.join(DATA_DIR, "voices.json"), usedFile = path.join(DATA_DIR, "models-used.json"), civitaiBase, redditAuthBase, redditApiBase, githubBase, hnBase, lemmyBase, youtubeBase, writtenSummaries = true, hosted = process.env.HUGGINGFOUND_HOSTED === "1", refreshHours = Number(process.env.HUGGINGFOUND_REFRESH_HOURS || 12), reviewer = null, testGrader = null, testPace = {}, devCode = process.env.REVIEW_DEV_CODE || "", writerKey = process.env.HF_WRITER_KEY || "", reviewLimit = 120, doneStopDelayMs = 45e3, runpodBase, runpodProxy, runpodAgent, runpodImageCheck, runpodStatusTtl, runpodBudget = null, vastBase, vastDirect, vastTunnelCheck, idleWatch = true, accountsDir = path.join(DATA_DIR, "accounts"), accountsSecret = process.env.ACCOUNTS_SECRET || process.env.SESSION_SECRET || "", sessionSecret = process.env.SESSION_SECRET || process.env.ACCOUNTS_SECRET || "", googleClientId = process.env.GOOGLE_CLIENT_ID || "", googleJwks, siteOrigin = process.env.SITE_ORIGIN || "", adminEmails = (process.env.ADMIN_EMAILS || "jbabyjbaby1@gmail.com").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean), adult = process.env.HUGGINGFOUND_ADULT === "1", intentReader, searchBudget = Number(process.env.HF_SEARCH_BUDGET_USD || 10), searchSpendFile = path.join(DATA_DIR, "search-spend.json"), searchLimit = 60, credit = {} } = {}) {
   // Calls to a rented machine's agent carry the secret it was started with.
   fetchImpl = agentFetch(fetchImpl);
   // A hosted copy does not know the visitor's computer; it describes a
@@ -494,7 +494,7 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
     imageAgent, intents, isAdmin, lastRefreshed, ledger, lemmy, loginTries, loraFinder, machine, machineAsk, machineFor, managed, MAX_QUERY, noRoom, NOT_HERE,
     payments, paysIn, push, reddit, refreshHours, remoteFor, rentalFor, rentalOfAccount, rentals, rentedChat, scanFile, scanHub, searchLimit,
     ADULT_ASK, shutAsk, shutDownload, siteOrigin, stock, stopWhenDone, stripe, testPace, tokenFor, TOO_MANY_TRIES, tooMany, triesLeft, visible, voicesFile, withSpeed,
-    usedBook, withGpu, writtenSummaries, wrongTry, youtube,
+    usedBook, withGpu, writerKey, writtenSummaries, wrongTry, youtube,
   };
   const routes = [stateRoutes, accountRoutes, searchRoutes, voicesRoutes, modelRoutes, loraRoutes, runRoutes, creditRoutes, rentRoutes, chatRoutes, reviewRoutes, featureTestRoutes, usedRoutes].map((group) => group(app));
   return server;
@@ -542,7 +542,8 @@ export function createServer({ envFile, hubBase, fetchImpl = fetch, scanFile = p
         for (;;) {
           const id = todo.shift();
           if (!id) return;
-          index[id] = await gatherVoices(h, id);
+          // The sentence written for a model outlives a fresh gathering of its comments.
+          index[id] = { ...(await gatherVoices(h, id)), ...(index[id]?.said ? { said: index[id].said } : {}) };
           done++;
           if (done % 10 === 0 || done === ids.length) {
             writeVoices(index, voicesFile);

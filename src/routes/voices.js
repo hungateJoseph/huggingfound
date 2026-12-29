@@ -1,13 +1,28 @@
+import crypto from "node:crypto";
+import { isAdult } from "../categorize.js";
 import { readScan } from "../hf.js";
 import { json, send } from "../http.js";
 import { PICKS } from "../picks.js";
 import { kindOf } from "../quality.js";
 import { settingsAdvice, wantedSettings } from "../settings.js";
-import { cleanSummary, collectVoices, summarize, summarizerModel } from "../summarize.js";
+import { cleanSummary, collectVoices, SAID_MIN, saidLine, saidMaterial, summarize, summarizerModel } from "../summarize.js";
 import { gatherVoices, isFresh, readVoices, writeVoices } from "../voices.js";
 
 // What people say about one model, and the settings they recommend for it.
-export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hub, lemmy, NOT_HERE, reddit, scanFile, voicesFile, writtenSummaries, youtube }) {
+export function voicesRoutes({ addressOf, adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hosted, hub, isAdmin, lemmy, NOT_HERE, reddit, scanFile, tooMany, voicesFile, writerKey, writtenSummaries, youtube }) {
+  // Who may hand in the sentences that sum up a model's reviews: anyone on
+  // their own copy; on the hosted site its owner, or the owner's computer
+  // showing the writer's key (HF_WRITER_KEY), which the site and that
+  // computer both hold. Without a key set, the header opens nothing.
+  const sameKey = (given) => Boolean(writerKey) && crypto.timingSafeEqual(crypto.createHash("sha256").update(String(given)).digest(), crypto.createHash("sha256").update(writerKey).digest());
+  function writer(req, ctx) {
+    if (!hosted || isAdmin(ctx)) return true;
+    const given = String(req.headers["x-writer-key"] ?? "");
+    if (!given || tooMany(addressOf(req), "writer", 20)) return false;
+    return sameKey(given);
+  }
+  const webOf = (entry) => (isFresh(entry.web) ? entry.web.data : null);
+
   // The same sources asked about one model by name, plus the prompts people
   // post on Civitai under its best-matching page.
   async function askSourcesForModel(id, wantImages) {
@@ -96,7 +111,7 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       if (await adultFor(ctx, id)) return send(res, 403, { error: NOT_HERE });
       const index = readVoices(voicesFile);
       if (!isFresh(index[id])) {
-        index[id] = await gatherVoices(hub(), id);
+        index[id] = { ...(await gatherVoices(hub(), id)), ...(index[id]?.said ? { said: index[id].said } : {}) };
         writeVoices(index, voicesFile);
       }
       const entry = index[id];
@@ -108,7 +123,41 @@ export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fet
       const summary = await summarize(withComments, isFresh(entry.web) ? entry.web.data : null, { model: writtenSummaries ? await summarizerModel(fetchImpl) : null, fetchImpl });
       index[id] = { ...entry, summary };
       writeVoices(index, voicesFile);
-      return send(res, 200, { id, card: entry.card, gatheredAt: entry.at, discussions, summary: cleanSummary(summary, kindFor(id)) });
+      return send(res, 200, { id, card: entry.card, gatheredAt: entry.at, discussions, summary: cleanSummary(summary, kindFor(id)), said: entry.said?.line || null });
+    }
+    // The models whose reviews have no sentence yet, or have more comments
+    // than the sentence was written from, with those comments to read.
+    // Adult models are left out: their comments are not sent anywhere.
+    if (req.method === "GET" && url.pathname === "/api/voices/unsaid") {
+      if (!writer(req, ctx)) return send(res, 404, { error: "Not found" });
+      const limit = Math.max(1, Math.min(50, Number(url.searchParams.get("limit")) || 20));
+      const index = readVoices(voicesFile);
+      const adult = new Set((readScan(scanFile)?.models ?? []).filter((m) => m.adult).map((m) => m.id));
+      const waiting = [];
+      for (const [id, entry] of Object.entries(index)) {
+        if (adult.has(id) || isAdult({ id })) continue;
+        const material = saidMaterial(entry, webOf(entry));
+        if (material.sources < SAID_MIN || entry.said?.sources === material.sources) continue;
+        waiting.push({ id, name: id.split("/").pop(), ...material });
+      }
+      return send(res, 200, { models: waiting.slice(0, limit), left: waiting.length });
+    }
+    // The sentences handed in, by model. One that does not pass the check
+    // is kept as empty, so the same comments are not asked about again.
+    if (req.method === "POST" && url.pathname === "/api/voices/said") {
+      if (!writer(req, ctx)) return send(res, 404, { error: "Not found" });
+      const body = await json(req);
+      const given = body.said && typeof body.said === "object" ? Object.entries(body.said).slice(0, 50) : [];
+      const index = readVoices(voicesFile);
+      let saved = 0;
+      for (const [id, line] of given) {
+        const entry = Object.hasOwn(index, id) ? index[id] : null;
+        if (!entry) continue;
+        entry.said = { line: saidLine(line), sources: saidMaterial(entry, webOf(entry)).sources, at: new Date().toISOString() };
+        saved++;
+      }
+      if (saved) writeVoices(index, voicesFile);
+      return send(res, 200, { saved });
     }
     return false;
   };
