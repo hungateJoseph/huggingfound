@@ -123,8 +123,10 @@ function creditAddHtml(prefix = "credit") {
   const agreed = localStorage.getItem("hf-credit-agreed") === "1";
   const all = c.allAmounts ?? [];
   if (!all.length) return "";
+  // Ten dollars is the one put forward; five is there for trying a model out.
+  const lead = all.includes(10) ? 10 : all[0];
   return `<div class="credit-add">
-    <div class="actions">${all.map((a) => `<button class="${a === all[0] ? "primary" : "ghost"}" data-credit-add="${a}" ${c.amounts.includes(a) ? "" : `disabled title="Past what this account can add today, or hold at once"`}>Add ${money(a)}</button>`).join("")}</div>
+    <div class="actions">${all.map((a) => `<button class="${a === lead ? "primary" : "ghost"}" data-credit-add="${a}" ${c.amounts.includes(a) ? "" : `disabled title="Past what this account can add today, or hold at once"`}>Add ${money(a)}</button>`).join("")}</div>
     <label class="check"><input type="checkbox" id="${prefix}-agree" ${agreed ? "checked" : ""}> <span>I agree to the <a href="/credit" target="_blank" rel="noopener">credit terms</a>: credit is used as a machine runs and for its disk while stopped, and is for renting GPUs here only.</span></label>
     <p class="muted small" data-credit-note>${c.sandbox ? "Stripe is in test mode: paying in is open to you alone, with Stripe's test cards, and no money moves." : "Paid on a page at Stripe; this site never sees the card."}</p>
   </div>`;
