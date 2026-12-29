@@ -77,6 +77,9 @@ test("on the site only the owner's computer, showing the key, is given the comme
   const line = "Users generally find it fast and accurate for coding on a laptop, though some say it loses the thread in long chats.";
   assert.deepEqual(await (await ask(site, "/api/voices/said", { headers, body: { said: { [LLAMA]: line, "no/such-model": "Users like it a great deal, they say.", __proto__: "x" } } })).json(), { saved: 1 });
   assert.deepEqual((await (await ask(site, "/api/voices/unsaid", { headers })).json()).models, [], "nothing waits once it is written");
+  // A run over every model is a hundred requests or so, wrong guesses among them or not: the right key opens each one.
+  for (let i = 0; i < 60; i++) await ask(site, "/api/voices/unsaid", { headers: { "X-Writer-Key": `guess-${i}` } });
+  for (let i = 0; i < 60; i++) assert.equal((await ask(site, "/api/voices/unsaid", { headers })).status, 200, `request ${i}`);
   // The card and the model's window carry the sentence, for anyone.
   const found = await (await ask(site, "/api/search?q=llama")).json();
   assert.equal(found.models.find((m) => m.id === LLAMA).said, line);

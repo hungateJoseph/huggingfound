@@ -29,8 +29,8 @@ the comments.
   copy on one's own computer they are open. On the hosted site they
   answer 404 to everyone but the owner signed in, or a request showing
   `X-Writer-Key` equal to the site's `HF_WRITER_KEY`; with no key set
-  the header opens nothing. Wrong keys are held to twenty an hour for
-  an address.
+  the header opens nothing. Requests are not counted: a whole run is
+  some hundred of them, and the key is too long to guess.
 - Where it is kept and shown. `said: { line, sources, at }` on the
   model's entry in the voices file, carried over when its comments are
   gathered afresh. `withVoice` puts the line on every listing

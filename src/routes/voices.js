@@ -9,7 +9,7 @@ import { cleanSummary, collectVoices, SAID_MIN, saidLine, saidMaterial, summariz
 import { gatherVoices, isFresh, readVoices, writeVoices } from "../voices.js";
 
 // What people say about one model, and the settings they recommend for it.
-export function voicesRoutes({ addressOf, adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hosted, hub, isAdmin, lemmy, NOT_HERE, reddit, scanFile, tooMany, voicesFile, writerKey, writtenSummaries, youtube }) {
+export function voicesRoutes({ adultAccess, adultFor, adultListing, civitai, fetchImpl, gatherAll, github, hn, hosted, hub, isAdmin, lemmy, NOT_HERE, reddit, scanFile, voicesFile, writerKey, writtenSummaries, youtube }) {
   // Who may hand in the sentences that sum up a model's reviews: anyone on
   // their own copy; on the hosted site its owner, or the owner's computer
   // showing the writer's key (HF_WRITER_KEY), which the site and that
@@ -17,9 +17,9 @@ export function voicesRoutes({ addressOf, adultAccess, adultFor, adultListing, c
   const sameKey = (given) => Boolean(writerKey) && crypto.timingSafeEqual(crypto.createHash("sha256").update(String(given)).digest(), crypto.createHash("sha256").update(writerKey).digest());
   function writer(req, ctx) {
     if (!hosted || isAdmin(ctx)) return true;
-    const given = String(req.headers["x-writer-key"] ?? "");
-    if (!given || tooMany(addressOf(req), "writer", 20)) return false;
-    return sameKey(given);
+    // The key is long and random, so guessing at it is not held back by a
+    // count: a count here once shut out the right key partway through a run.
+    return sameKey(String(req.headers["x-writer-key"] ?? ""));
   }
   const webOf = (entry) => (isFresh(entry.web) ? entry.web.data : null);
 
