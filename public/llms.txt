@@ -23,10 +23,10 @@ Facts worth knowing:
 ## Pages
 
 - [Home and search](https://huggingfound.com/): The search box, the results, and Browse by category.
-- [How to use](https://huggingfound.com/how.html): The five steps from a search to a running model, what each part of a card means, and what it costs.
-- [About](https://huggingfound.com/about.html): What the project is, how it works, and who builds it.
-- [Privacy](https://huggingfound.com/privacy.html): Exactly what the site sees, keeps and never receives.
-- [Try a model in your browser](https://huggingfound.com/demo.html): A small model that runs in the browser tab, nothing to install.
+- [How to use](https://huggingfound.com/how): The five steps from a search to a running model, what each part of a card means, and what it costs.
+- [About](https://huggingfound.com/about): What the project is, how it works, and who builds it.
+- [Privacy](https://huggingfound.com/privacy): Exactly what the site sees, keeps and never receives.
+- [Try a model in your browser](https://huggingfound.com/demo): A small model that runs in the browser tab, nothing to install.
 
 ## Source
 

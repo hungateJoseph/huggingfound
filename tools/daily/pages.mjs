@@ -26,9 +26,9 @@ export const PROFILES = [
   { name: "Chrome, Pixel 7", id: "pixel", engine: chromium, options: devices["Pixel 7"], touch: true },
 ];
 
-export const PAGES = ["/", "/how.html", "/about.html", "/privacy.html", "/demo.html"];
+export const PAGES = ["/", "/how", "/about", "/privacy", "/demo"];
 // Pages whose look only changes when someone changes it: compared with yesterday's picture.
-const STILL_PAGES = ["/how.html", "/about.html", "/privacy.html"];
+const STILL_PAGES = ["/how", "/about", "/privacy"];
 
 // Timings the browser keeps to itself unless asked before the page starts.
 const WATCH_PAINT = () => {
@@ -537,7 +537,7 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
       await page.waitForSelector("#settings", { state: "hidden", timeout: 5000 });
     });
     await step("the links at the foot of the page lead somewhere", async () => {
-      for (const [href, heading] of [["/how.html", /./], ["/about.html", /./]]) {
+      for (const [href, heading] of [["/how", /./], ["/about", /./]]) {
         await page.goto(site + "/", { waitUntil: "load" });
         const link = page.locator(`footer a[href="${href}"], .hero-links a[href="${href}"]`).first();
         await link.scrollIntoViewIfNeeded();

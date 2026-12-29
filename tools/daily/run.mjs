@@ -231,7 +231,7 @@ async function checkLinks(found, served, note) {
   const origin = new URL(site).origin;
   const all = new Set(found);
   for (const [p, html] of Object.entries(served)) {
-    if (!p.endsWith(".html") && p !== "/") continue;
+    if (!PAGES.includes(p)) continue;
     for (const m of (html ?? "").matchAll(/<a\b[^>]*\bhref="([^"#][^"]*)"/g)) {
       try {
         const at = new URL(m[1].replace(/&amp;/g, "&"), `${site}${p}`);

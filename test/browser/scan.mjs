@@ -284,7 +284,7 @@ await step("the page opens on a single search box", async () => {
   assert.equal(await page.locator("#why").count(), 0);
   for (const gone of ["#start", "#cost", "#flow", "#runs", ".reasons", ".cost-figure", ".dev"]) assert.equal(await page.locator(gone).count(), 0, `${gone} is gone`);
   assert.equal(await page.locator(".hero-cost").count(), 0, "no cost line");
-  assert.deepEqual(await page.$$eval(".hero-links a", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.textContent, e.getAttribute("href")])), [["How to use", "/how.html"], ["About", "/about.html"]]);
+  assert.deepEqual(await page.$$eval(".hero-links a", (els) => els.filter((e) => getComputedStyle(e).display !== "none").map((e) => [e.textContent, e.getAttribute("href")])), [["How to use", "/how"], ["About", "/about"]]);
   assert.equal(await page.locator(".site-foot").isVisible(), false, "no second footer under the band");
   assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), true, "nothing to scroll to on a laptop screen");
   assert.equal(await page.$eval("body", (e) => getComputedStyle(e).backgroundColor), "rgb(16, 25, 31)", "dark to the bottom");
@@ -1520,7 +1520,7 @@ await step("hosted: a visitor who is not signed in reaches Settings, where a key
   assert.equal(await visitor.locator("#signup .keeps").count(), 0, "no list of what is kept");
   assert.deepEqual(await visitor.$$eval("#signup-form input", (els) => els.map((e) => e.type)), ["email", "text", "password"]);
   assert.equal(await visitor.locator("#google-button-signup").isVisible(), false, "no Google line without a client id");
-  assert.equal(await visitor.$eval("#signup a[href='/privacy.html']", (e) => e.textContent), "How privacy works here");
+  assert.equal(await visitor.$eval("#signup a[href='/privacy']", (e) => e.textContent), "How privacy works here");
   // A short password is refused, a good one makes the account, and the bar shows the first name as a button.
   await visitor.fill("#signup-email", "pat.lee@example.com");
   await visitor.fill("#signup-name", "Pat Lee");
@@ -1559,7 +1559,7 @@ await step("hosted: a visitor who is not signed in reaches Settings, where a key
   await visitor.click("#account");
   await visitor.click("#sign-out");
   await visitor.waitForFunction(() => document.querySelector("#account").hidden);
-  assert.equal(await visitor.locator(".hero-links a[href='/privacy.html']").isVisible(), true, "the site's front page links its privacy page");
+  assert.equal(await visitor.locator(".hero-links a[href='/privacy']").isVisible(), true, "the site's front page links its privacy page");
   // Unknown to the site, the visitor sees no adult or video models and no LoRAs: not in the examples, the search, Browse or a model window.
   assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), true, "no video example for a visitor");
   assert.equal(await visitor.$eval("#home-hint", (e) => e.hidden), true, "nothing about signing in on the front page; it is said in the model window");
@@ -1664,7 +1664,7 @@ await step("hosted: signed in, Settings hold only the account's keys, and the pr
   await visitor.click("#save-runpod");
   await visitor.waitForSelector("#rent-panel .tier");
   await visitor.click("#close-settings");
-  const res = await visitor.request.get(`${hostedBase}/privacy.html`);
+  const res = await visitor.request.get(`${hostedBase}/privacy`);
   assert.equal(res.status(), 200);
   assert.match(await res.text(), /does not pass through this site/);
 });

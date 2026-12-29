@@ -53,7 +53,7 @@ test("the state says it is hosted and describes a typical laptop, not this machi
 });
 
 test("the about page is served, is about the product, and links GitHub and LinkedIn without a personal bio", async () => {
-  const res = await get("/about.html");
+  const res = await get("/about");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
   const page = await res.text();
@@ -62,12 +62,17 @@ test("the about page is served, is about the product, and links GitHub and Linke
   assert.doesNotMatch(page, /mailto:|REPLACE-WITH|huggingfound\.git|oopsiblinked/);
   assert.doesNotMatch(page, /Amazon Web Services|Cyber Officer|software engineer in San Francisco/, "no personal bio, only the two links");
   assert.match(page, /<h1>HuggingFound makes open-source AI models easy to find and easy to run\.<\/h1>/);
+  // The address it had still leads to it.
+  const old = await fetch(`${base}/about.html?from=old`, { redirect: "manual" });
+  assert.equal(old.status, 301);
+  assert.equal(old.headers.get("location"), "/about?from=old");
+  assert.equal((await get("/nothing")).status, 404);
   // The front page and the privacy page both point at it.
-  for (const p of ["/", "/privacy.html"]) assert.match(await (await get(p)).text(), /href="\/about\.html"/, p);
+  for (const p of ["/", "/privacy"]) assert.match(await (await get(p)).text(), /href="\/about"/, p);
 });
 
 test("the demo page is served: three things to try, three models each, and the front page points at it", async () => {
-  const res = await get("/demo.html");
+  const res = await get("/demo");
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type"), /text\/html/);
   const page = await res.text();
@@ -84,7 +89,7 @@ test("the demo page is served: three things to try, three models each, and the f
   }
   for (const f of ["/demo-chat-worker.js", "/demo-image-worker.js", "/demo.css"]) assert.equal((await get(f)).status, 200, f);
   const home = await (await get("/")).text();
-  assert.match(home, /class="try-demo" href="\/demo\.html"/);
+  assert.match(home, /class="try-demo" href="\/demo"/);
   // The demo sends people back with /?q=words, which the page runs as a search.
   assert.match(await (await get("/js/boot.js")).text(), /searchParams\.get\("q"\)|new URLSearchParams\(location\.search\)\.get\("q"\)/);
 });
