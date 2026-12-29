@@ -277,7 +277,7 @@ test("only an address on the list, proven with Google, is allowed: every one on 
   for (const cookie of [who.owner, who.owner2]) {
     const s = await json("/api/state", cookie);
     assert.equal(s.user.admin, true);
-    assert.deepEqual(s.access, { full: true, adult: true });
+    assert.deepEqual(s.access, { adult: true });
     assert.equal((await get("/api/credit/admin", cookie)).status, 200);
   }
   for (const [name, cookie] of SHUT()) {
@@ -485,11 +485,16 @@ test("nobody off the list finds an adult model, LoRA or listing: not by any sear
     assert.ok(state.categories.every((c) => !/nsfw|adult/i.test(`${c.id} ${c.name}`)), `${name}: an adult category is named`);
     assertNoAdult(state, `${name}, the state`);
     for (const q of searches) {
-      const found = await json(`/api/find?q=${encodeURIComponent(q)}`, cookie);
-      assert.ok(Array.isArray(found.models), `${name}, "${q}": the search still answers`);
-      assertNoAdult(found, `${name}, searching "${q}"`);
-      assertNoAdult(await json(`/api/search?q=${encodeURIComponent(q)}`, cookie), `${name}, the plain search "${q}"`);
-      assertNoAdult(await json(`/api/voices/search?q=${encodeURIComponent(q)}`, cookie), `${name}, what people say of "${q}"`);
+      // Words that ask for it outright are refused and not searched; the rest are searched and come back clean.
+      const outright = /\b(nsfw|porn|hentai|naked)\b/.test(q);
+      for (const p of ["/api/find", "/api/search", "/api/voices/search"]) {
+        const res = await get(`${p}?q=${encodeURIComponent(q)}`, cookie);
+        const found = await res.json();
+        if (outright) assert.equal(res.status, 403, `${name}, "${q}" at ${p}: refused`);
+        if (res.status === 403) assert.deepEqual(found, { error: "HuggingFound does not search for adult content." });
+        else if (p === "/api/find") assert.ok(Array.isArray(found.models), `${name}, "${q}": the search still answers`);
+        assertNoAdult(found, `${name}, searching "${q}" at ${p}`);
+      }
     }
     assertNoAdult(await json("/api/models", cookie), `${name}, Browse`);
     assertNoAdult(await json("/api/settings/wanted", cookie), `${name}, the settings people ask for`);

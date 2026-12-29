@@ -1560,25 +1560,28 @@ await step("hosted: a visitor who is not signed in reaches Settings, where a key
   await visitor.click("#sign-out");
   await visitor.waitForFunction(() => document.querySelector("#account").hidden);
   assert.equal(await visitor.locator(".hero-links a[href='/privacy']").isVisible(), true, "the site's front page links its privacy page");
-  // Unknown to the site, the visitor sees no adult or video models and no LoRAs: not in the examples, the search, Browse or a model window.
-  assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), true, "no video example for a visitor");
-  assert.equal(await visitor.$eval("#home-hint", (e) => e.hidden), true, "nothing about signing in on the front page; it is said in the model window");
+  // Unknown to the site, the visitor is shown video models and LoRAs like anyone; adult models are not shown, and a search for adult content is not run.
+  assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), false, "the video example is there for a visitor");
+  assert.equal(await visitor.$eval("#home-hint", (e) => e.hidden), true, "nothing about signing in on the front page");
   await visitor.fill("#trait", "porn roleplay writing");
+  await visitor.click("#trait-go");
+  await visitor.waitForFunction(() => document.querySelector("#notice").textContent === "HuggingFound does not search for adult content.");
+  assert.equal(await visitor.locator("#found .model").count(), 0, "nothing is listed for it");
+  await visitor.fill("#trait", "roleplay writing");
   await visitor.click("#trait-go");
   await visitor.waitForSelector("#found .model");
   assert.equal(await visitor.locator("#found .pill.adult").count(), 0, "no 18+ result for a visitor");
   assert.equal(await visitor.locator("#found .model", { hasText: "Cydonia" }).count(), 0);
   const asVisitor = await (await visitor.request.get(`${hostedBase}/api/find?q=video+clips`)).json();
-  assert.ok(asVisitor.models.every((m) => !/Wan|LTX|video/i.test(`${m.name} ${m.pipeline ?? ""}`) && !m.adult), "a search for clips finds no video model");
-  assert.equal((await visitor.request.get(`${hostedBase}/api/model?id=Wan-AI/Wan2.2-TI2V-5B-Diffusers`)).status(), 403);
-  assert.equal((await visitor.request.get(`${hostedBase}/api/loras?id=Wan-AI/Wan2.2-TI2V-5B-Diffusers`)).status(), 403);
+  assert.ok(asVisitor.models.some((m) => /Wan|LTX|video/i.test(`${m.name} ${m.pipeline ?? ""}`)), "a search for clips finds the video models");
+  assert.ok(asVisitor.models.every((m) => !m.adult));
+  assert.equal((await visitor.request.get(`${hostedBase}/api/model?id=Wan-AI/Wan2.2-TI2V-5B-Diffusers`)).status(), 200);
+  assert.notEqual((await visitor.request.get(`${hostedBase}/api/loras?id=Wan-AI/Wan2.2-TI2V-5B-Diffusers`)).status(), 403);
   await toBrowse(visitor);
   await visitor.click("#home-categories [data-cat=chat]");
   assert.equal(await visitor.locator("#models .model", { hasText: "Cydonia-24B-v2-GGUF" }).count(), 0, "the adult chat model is not in Browse either");
   assert.equal(await visitor.locator("#models .pill.adult").count(), 0);
   await visitor.locator("#models .model", { hasText: "Llama-3.2-3B-Instruct-GGUF" }).first().locator(".name").click();
-  await visitor.waitForSelector("#modal-body .visitor-note");
-  assert.equal(await visitor.locator("#modal-body .visitor-note").innerText(), "Sign in, or add an Anthropic key as a guest, for video models and LoRAs.", "said where a model is about to be used");
   await visitor.waitForSelector(".where");
   await visitor.click('.where-opt[data-where="rented"]');
   await visitor.waitForSelector(".rent-ask");
@@ -1644,7 +1647,7 @@ await step("hosted: signed in, Settings hold only the account's keys, and the pr
   await visitor.reload();
   await visitor.waitForSelector("#account:not([hidden])");
   assert.match(await visitor.locator("#account").innerText(), /Ana/);
-  assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), false, "signed in: video models are on show");
+  assert.equal(await visitor.$eval('#examples [data-example="video generation"]', (e) => e.hidden), false, "the video example stays");
   assert.equal(await visitor.$eval("#home-hint", (e) => e.hidden), true);
   assert.equal(await visitor.locator("#sign-in").isVisible(), false);
   assert.equal(await visitor.locator("#create-account").isVisible(), false, "signed in: no Create account either");

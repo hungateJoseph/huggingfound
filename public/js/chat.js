@@ -839,13 +839,6 @@ function chainText(first, chain) {
   return [`Made by ${first}`, ...chain.map((c) => `${c.verb ?? "revised"} by ${c.by}${c.request ? ` (${c.request})` : ""}`)].join(", ");
 }
 
-// Whether video models, LoRAs and adult models are on show: always on your
-// own copy; on the hosted site once signed in, or a guest with an Anthropic
-// key. The server decides and filters; the page only hides what it offers.
-function fullAccess() {
-  return !state.hosted || Boolean(state.access?.full);
-}
-
 // Whether Claude can be asked right now: a key in Settings, a saved key on
 // the account, or one typed into the hosted checker.
 function claudeAvailable() {

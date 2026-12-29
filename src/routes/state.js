@@ -23,7 +23,7 @@ function tildify(p) {
 }
 
 // What the page starts from, and the settings a person saves.
-export function stateRoutes({ accounts, addressOf, adultAccess, chatServer, claudeReady, creditContact, details, devCode, envFile, fetchImpl, fullAccess, hosted, imageAgent, isAdmin, lastRefreshed, machine, machineFor, managed, payments, refreshHours, rentedChat, scanFile, siteOrigin, voicesFile, writtenSummaries, tooMany }) {
+export function stateRoutes({ accounts, addressOf, adultAccess, chatServer, claudeReady, creditContact, details, devCode, envFile, fetchImpl, hosted, imageAgent, isAdmin, lastRefreshed, machine, machineFor, managed, payments, refreshHours, rentedChat, scanFile, siteOrigin, voicesFile, writtenSummaries, tooMany }) {
   function voicesMeta() {
     const index = readVoices(voicesFile);
     const ids = Object.keys(index);
@@ -64,7 +64,7 @@ export function stateRoutes({ accounts, addressOf, adultAccess, chatServer, clau
         // Who is signed in on the hosted site, and whether anyone can.
         user: ctx.user ? { email: ctx.user.email, name: ctx.user.name, picture: ctx.user.picture, guest: ctx.user.guest, expiresAt: ctx.user.expiresAt ?? null, admin: isAdmin(ctx), password: Boolean(ctx.user.password), setAside: Boolean(ctx.user.setAside) } : null,
         // Whether video models and LoRAs are on show for this visitor, and whether adult models are (the owner only).
-        access: { full: fullAccess(ctx), adult: adultAccess(ctx) },
+        access: { adult: adultAccess(ctx) },
         auth: hosted ? { google: accounts.googleClientId() || "", ready: true, guestHours: GUEST_HOURS } : null,
         refresh: hosted ? { hours: refreshHours, last: lastRefreshed() } : null,
         categories: adultAccess(ctx) ? CATEGORIES : CATEGORIES.filter((c) => !c.id.startsWith("nsfw")),

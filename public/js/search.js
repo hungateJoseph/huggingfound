@@ -169,12 +169,13 @@ $("#trait-form").addEventListener("submit", async (e) => {
     state.carry.q = carried.length ? q : "";
     state.carry.used.clear();
     const result = await api.get(`/api/find?q=${encodeURIComponent(q)}&elsewhere=later${carried.length ? `&with=${carried.join(",")}` : ""}`);
-    state.found = { q, models: result.models, kind: result.kind ?? null, understood: result.understood ?? null, locked: result.locked ?? null, attached: state.carry.files.map((f) => f.name), web: { asking: true }, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
+    state.found = { q, models: result.models, kind: result.kind ?? null, understood: result.understood ?? null, attached: state.carry.files.map((f) => f.name), web: { asking: true }, hubError: result.hubError, gathered: result.gathered, scanned: result.scanned, took: result.took, hiddenRefusing: result.hiddenRefusing, hideRefusing: result.hideRefusing };
     notice(result.hubError ? `Hugging Face did not answer (${result.hubError}); showing what is known locally.` : "", "warn");
     if (state.mode !== "browse") setMode("results");
     askElsewhere(state.found);
   } catch (err) {
-    notice(`The search did not finish: ${err.message}`, "bad");
+    // A search the site will not run says so in its own words.
+    notice(err.status === 403 ? err.message : `The search did not finish: ${err.message}`, err.status === 403 ? "info" : "bad");
   } finally {
     btn.disabled = false;
     btn.textContent = "Search";
@@ -454,8 +455,6 @@ function render() {
     understood.innerHTML = f.understood?.about ? `<b>Looking for</b>${esc(f.understood.about)}${f.attached?.length ? ` <span class="muted">· with ${esc(f.attached.join(", "))}</span>` : ""}` : "";
     // Only what can be acted on: hidden models and the way to see them.
     const bits = [];
-    // Video models are kept for people the site knows; a visitor who asked for one is told how to see them.
-    if (f.locked) bits.push(`<b>${esc(f.locked)}</b> <a href="#" id="found-signin">Sign in</a>`);
     if (foundHidden) bits.push(`<a href="#" id="toggle-hidden">${state.showHidden ? `hide the ${foundHidden} you hid` : `${foundHidden} hidden by you`}</a>`);
     if (!f.gathered && !state.hosted) bits.push("gather what people say in Browse to rank by reviews");
     $("#found-hint").innerHTML = bits.join(" · ");
@@ -464,10 +463,6 @@ function render() {
       e.preventDefault();
       state.showHidden = !state.showHidden;
       render();
-    });
-    $("#found-signin")?.addEventListener("click", (e) => {
-      e.preventDefault();
-      openSignIn();
     });
     $("#found-empty").hidden = found.length > 0;
     $("#found-empty").textContent = f.models.length ? "Every match needs a Python setup; untick the runnable filter in Browse to see them." : `Nothing matches "${f.q}". Try other words, or Browse the categories.`;
