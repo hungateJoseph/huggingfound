@@ -516,6 +516,9 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
       await press("#nav-home");
       await page.waitForSelector("#home:not([hidden])", { timeout: 8000 });
     });
+    // The name is a link home and loads the page afresh: who is visiting is
+    // not known to it for a moment, and until then it shows neither.
+    await page.waitForSelector("#sign-in:not([hidden]), #open-settings:not([hidden])", { timeout: 10000 }).catch(() => {});
     if (await page.locator("#sign-in").isVisible().catch(() => false)) {
       await step("Sign in and Create account open and swap", async () => {
         await press("#sign-in");
