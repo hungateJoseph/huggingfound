@@ -59,7 +59,7 @@ count stand.
 What keeps the site from losing money:
 
 - Credit is for signed-in accounts with a Google-verified address, not
-  guests. A new account adds $10 or $25, up to $50 a day, holds at most
+  guests. A new account adds $5, $10 or $25, up to $50 a day, holds at most
   $75, and rents cards up to $2 an hour with disks up to 200 GB. A
   payment page closes after about half an hour, and pages opened but not
   yet paid count against those limits, so they hold however many pages

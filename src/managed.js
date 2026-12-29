@@ -33,7 +33,8 @@ export const POLICY = {
   // the machines that are never paid for.
   markup: 0.1,
   // What may be paid in at once, in cents.
-  amounts: { fresh: [1000, 2500], trusted: [1000, 2500, 5000, 10000] },
+  // Five dollars is the least: enough for a few hours of a small card.
+  amounts: { fresh: [500, 1000, 2500], trusted: [500, 1000, 2500, 5000, 10000] },
   // The most a day may take, and the most credit an account may hold.
   dayTopup: { fresh: 5000, trusted: 30000 },
   maxBalance: { fresh: 7500, trusted: 50000 },

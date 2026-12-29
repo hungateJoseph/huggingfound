@@ -261,7 +261,7 @@ test("the site's owner rents any card and disk on credit from the first day, wit
   await ask(B, { basePricePerHour: 10.58, diskGb: 2000 });
   managed.for(B, () => verified(B)).guardDisk(3000);
   const mine = managed.summary(verified(B));
-  assert.deepEqual({ owner: mine.owner, trusted: mine.trusted, maxHourly: mine.maxHourly, maxDiskGb: mine.maxDiskGb, allAmounts: mine.allAmounts }, { owner: true, trusted: true, maxHourly: null, maxDiskGb: null, allAmounts: [10, 25, 50, 100] });
+  assert.deepEqual({ owner: mine.owner, trusted: mine.trusted, maxHourly: mine.maxHourly, maxDiskGb: mine.maxDiskGb, allAmounts: mine.allAmounts }, { owner: true, trusted: true, maxHourly: null, maxDiskGb: null, allAmounts: [5, 10, 25, 50, 100] });
   assert.equal(managed.summary(verified(A)).owner, undefined);
   managed.checkTopup(verified(B), 10000);
   // An hour of the card is still to be paid for, as for anyone.
@@ -585,7 +585,7 @@ test("the site says it rents on credit: to a visitor that signing in opens it, t
   assert.equal(mine.eligible, true);
   assert.equal(mine.balance, 0);
   assert.equal(mine.payments, true);
-  assert.deepEqual(mine.amounts, [10, 25]);
+  assert.deepEqual(mine.amounts, [5, 10, 25]);
   assert.equal(mine.maxHourly, 2);
   // No key of her own, and the sizes are on offer all the same, priced with the fee.
   const state = await json("/api/state", ana);
@@ -641,7 +641,7 @@ test("credit is bought on a page at Stripe: an allowed amount, the terms agreed 
   const again = await (await post("/api/credit/checkout", { amount: 10, agree: true, attempt: "click-0002" }, ana)).json();
   assert.equal(again.url, url);
   assert.equal(stripeState.created.length, 1);
-  assert.deepEqual((await json("/api/credit", ana)).amounts, [10, 25]);
+  assert.deepEqual((await json("/api/credit", ana)).amounts, [5, 10, 25]);
   // Nothing is credited for a page that was only opened.
   assert.equal((await json("/api/credit", ana)).balance, 0);
 });
