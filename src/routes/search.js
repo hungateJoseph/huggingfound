@@ -58,7 +58,7 @@ export function searchRoutes({ addressOf, adultAccess, ADULT_ASK, adultListing, 
     const summary = cleanSummary(entry?.summary ?? null, kindOf(m));
     // The Hub's one-line description keeps its own field; `summary` is what people say.
     const blurb = typeof m.summary === "string" ? m.summary : (m.blurb ?? "");
-    return { ...m, blurb, voice: entry ? headline(entry) : null, talked: entry ? entry.discussions.length : null, summary, refusals: entry ? refusalSignals({ ...entry, name: m.name, id: m.id }, summary) : null };
+    return { ...m, blurb, said: entry?.said?.line || null, voice: entry ? headline(entry) : null, talked: entry ? entry.discussions.length : null, summary, refusals: entry ? refusalSignals({ ...entry, name: m.name, id: m.id }, summary) : null };
   }
 
   function readVoicesCached() {

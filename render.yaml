@@ -39,6 +39,10 @@ services:
         value: "10"
       - key: REVIEW_DEV_CODE
         sync: false
+      # The key the owner's computer shows when it hands in the sentences
+      # that sum up reviews (docs/what-people-say.md). Blank: nobody can.
+      - key: HF_WRITER_KEY
+        sync: false
       # Sign in with Google, for accounts that keep a visitor's own keys and
       # their rented GPU. The client id comes from a Google Cloud OAuth
       # client whose authorised JavaScript origins are the site's addresses

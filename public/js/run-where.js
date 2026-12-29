@@ -282,7 +282,8 @@ async function loadVoices(model) {
   const first = reviews.slice(0, 3);
   const rest = reviews.slice(3);
   const item = (l) => `<li>${esc(l)}</li>`;
-  const summary = reviews.length ? `<div class="reviews"><b class="reviews-label">User reviews</b><ul>${first.map(item).join("")}</ul>${rest.length ? `<details class="more-said"><summary>${rest.length} more</summary><ul>${rest.map(item).join("")}</ul></details>` : ""}</div>` : `<p class="muted small">No user reviews yet.</p>`;
+  const summed = v.said ? `<p class="reviews-sum">${esc(v.said)}</p>` : "";
+  const summary = reviews.length || summed ? `<div class="reviews"><b class="reviews-label">User reviews</b>${summed}<ul>${first.map(item).join("")}</ul>${rest.length ? `<details class="more-said"><summary>${rest.length} more</summary><ul>${rest.map(item).join("")}</ul></details>` : ""}</div>` : `<p class="muted small">No user reviews yet.</p>`;
   box.innerHTML = `<h3>What people say</h3>${summary}<details><summary>Sources on Hugging Face</summary>${card}${threads}<p class="muted small">From the community tab on Hugging Face; these are other users' words, not a review.</p></details><details open><summary>Elsewhere</summary><div class="web" id="voices-web"><p class="muted small">Looking on Civitai, GitHub, Hacker News, Lemmy, YouTube and Reddit</p></div></details>`;
   const isImage = state.plan?.runner === "sd" || (model.categories ?? []).includes("images");
   const web = await api.get(`/api/voices/web?id=${encodeURIComponent(model.id)}${isImage ? "&images=1" : ""}`);

@@ -91,6 +91,8 @@ function runsTag(m) {
 // belong. Opening the card shows every line and its sources.
 const userLines = (lines) => (lines ?? []).filter((l) => !/^(Author|In HuggingFound|Not here yet):/.test(l));
 function saidHtml(m) {
+  // One sentence that sums the reviews up, where one has been written; else the lines lifted from them.
+  if (m.said) return `<div class="said"><div class="line sum"><b>Users</b><span>${esc(m.said)}</span></div></div>`;
   const lines = userLines(m.summary?.short).slice(0, 2);
   if (lines.length) return `<div class="said">${lines.map(lineHtml).join("")}</div>`;
   if (m.voiceMatch && m.voiceMatch.from === "discussion") return `<div class="voice match">A discussion titled: ${esc(m.voiceMatch.text)}</div>`;

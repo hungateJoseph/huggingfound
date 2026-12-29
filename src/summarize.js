@@ -134,6 +134,24 @@ export async function modelSummary(model, entry, web, fetchImpl = fetch) {
   return { short: lines.slice(0, 2), long: lines, by: model, sources: users.length, settings: settingsAdvice({ users, author }) };
 }
 
+// One sentence on what users make of a model, the way a map sums up a
+// hotel's reviews. Nothing on the site writes it: the owner's own computer
+// does, with Claude Code, and hands it in (tools/said). Here is what it is
+// given to read, and the check on what comes back.
+export const SAID_MIN = 3;
+export function saidMaterial(entry, web = null) {
+  const { users } = collectVoices(entry, web);
+  const texts = users.map((u) => String(u.text ?? "").replace(/\s+/g, " ").trim()).filter((t) => t.length > 3);
+  return { sources: texts.length, text: texts.slice(0, 40).map((t) => `- ${t.slice(0, 300)}`).join("\n") };
+}
+// The sentence as kept: one line of plain words, or "" when the comments
+// held no verdict to sum up.
+export function saidLine(given) {
+  const line = String(given ?? "").replace(/[\r\n]+/g, " ").replace(/[*_`#]/g, "").replace(/^["'\s]+|["'\s]+$/g, "").replace(/\s+/g, " ");
+  if (!line || /^nothing said yet\.?$/i.test(line) || line.length < 20 || line.length > 260) return "";
+  return /[.!?]$/.test(line) ? line : `${line}.`;
+}
+
 // A line that reads as a review says how the model did. A bug report's
 // title ("Crash in LTXV Base Sampler"), a feature request, a question, an
 // announcement ("V2 has arrived!") and a sentence cut off at a comma do
