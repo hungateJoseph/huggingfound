@@ -4,27 +4,89 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>How to use HuggingFound</title>
-  <meta name="description" content="From a search to a running model: how to find a model, read its card, and run it on your computer or on a rented GPU.">
+  <meta name="description" content="From a simple search to a running open-source model: how to find a model, read its card, and run it on your own computer or on a GPU you rent through the site.">
   <link rel="icon" href="icon.svg">
   <link rel="stylesheet" href="style.css">
   <style>
     .prose { max-width: 720px; margin: 48px auto 64px; font-size: 17px; line-height: 1.6; }
     .prose h1 { margin-bottom: 12px; text-wrap: balance; }
-    .prose h2 { margin: 36px 0 10px; font-size: 22px; }
-    .prose p { margin: 0 0 16px; }
-    .prose ul, .prose ol { margin: 0 0 16px; padding-left: 22px; }
-    .prose li { margin-bottom: 8px; }
-    .prose .lead { font-size: 20px; line-height: 1.5; }
-    .prose code { font-size: 0.9em; }
-    .links { display: flex; flex-wrap: wrap; gap: 8px; }
-    .links a { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; }
-    .links a:hover { border-color: var(--accent); color: var(--accent-ink); }
-    .links a.go { background: var(--accent-ink); border-color: var(--accent-ink); color: #fff; }
-    .links a.go:hover { background: #b23819; border-color: #b23819; color: #fff; }
-    .links svg { width: 16px; height: 16px; fill: currentColor; }
+    .prose h2 { margin: 44px 0 10px; font-size: 22px; }
     .prose h2 span { color: var(--accent-ink); margin-right: 8px; font-variant-numeric: tabular-nums; }
+    .prose h3 { margin: 24px 0 10px; font-size: 18px; }
+    .prose p { margin: 0 0 16px; }
+    .prose .lead { font-size: 20px; line-height: 1.5; }
     .prose pre { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow-x: auto; font-size: 14px; line-height: 1.5; }
-    .prose .aside { color: var(--muted); font-size: 15px; }
+
+    /* The example pictures: pieces of the real page on its dark background. */
+    .shot {
+      --surface: var(--dark-2); --ink: var(--dark-ink); --muted: var(--dark-muted); --line: var(--dark-line); --chip: #232c34;
+      --accent-ink: #ff8a6b; --accent-soft: rgba(255, 91, 54, 0.16); --ok: #3dd68c; --ok-soft: rgba(61, 214, 140, 0.14);
+      margin: 0 0 20px; padding: 22px; border-radius: 16px; background: var(--dark); color: var(--dark-ink); font-size: 14px; line-height: 1.45;
+    }
+    .shot-note { margin: 14px 0 0; min-height: 2.9em; color: var(--dark-muted); font-size: 14px; }
+    .shot-note b { color: var(--dark-ink); }
+    .shot-caret { display: inline-block; width: 1.5px; height: 1.1em; margin-left: 1px; background: currentColor; vertical-align: text-bottom; animation: caret 1s steps(2) infinite; }
+    .shot-file { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #232c34; color: var(--dark-ink); font-size: 12.5px; transition: opacity 0.3s; }
+    .shot-file[hidden] { display: inline-flex; visibility: hidden; opacity: 0; }
+
+    .bar { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: #fff; color: #131a20; }
+    .bar-clip { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--accent); animation: glow 1.8s ease-in-out infinite; }
+    .bar-typed { font-size: 16px; white-space: nowrap; overflow: hidden; }
+    .bar-go { padding: 10px 18px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; font-size: 15px; }
+    .bar-under { display: flex; align-items: center; gap: 12px; margin-top: 10px; min-height: 26px; }
+    .bar-under .clip-says { margin-left: 8px; color: #ff8a6b; font-size: 12.5px; font-weight: 600; }
+    @keyframes glow { 0%, 100% { filter: drop-shadow(0 0 0 rgba(255, 91, 54, 0)); background: transparent; } 50% { filter: drop-shadow(0 0 7px rgba(255, 91, 54, 0.95)); background: rgba(255, 91, 54, 0.14); } }
+
+    .shot .model { cursor: default; max-width: 420px; min-height: 178px; }
+    .shot .model:hover { border-color: var(--line); box-shadow: none; }
+    .shot [data-part] { border-radius: 8px; outline: 2px solid transparent; outline-offset: 4px; transition: opacity 0.3s, outline-color 0.3s; }
+    .shot .model.pointing [data-part] { opacity: 0.4; }
+    .shot .model.pointing [data-part].lit { opacity: 1; outline-color: var(--accent); }
+
+    .use-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .use-tabs span { padding: 5px 12px; border: 1px solid var(--dark-line); border-radius: 999px; color: var(--dark-muted); font-size: 13px; font-weight: 600; transition: background 0.3s, color 0.3s; }
+    .use-tabs span.on { background: var(--dark-ink); border-color: var(--dark-ink); color: var(--dark); }
+    .run-body { min-height: 132px; display: grid; gap: 6px; align-content: start; }
+    #shot-rented .run-body { min-height: 176px; }
+    .run-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px solid var(--dark-line); border-radius: 9px; transition: border-color 0.3s, background 0.3s, opacity 0.4s, transform 0.4s; }
+    .run-row.pick { border-color: var(--accent); background: #1f232a; }
+    .run-row .muted { color: var(--dark-muted); }
+    .run-row.new { opacity: 0; transform: translateY(5px); }
+    .run-row.ok::before { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: #3dd68c; }
+    .run-row.ok { justify-content: flex-start; }
+    .run-track { height: 4px; border-radius: 999px; background: #2a2e35; overflow: hidden; }
+    .run-track i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width 1.6s linear; }
+
+    .use-prompt { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 12px; border: 1px solid var(--dark-line); border-radius: 9px; background: var(--dark-2); }
+    .use-out { margin-top: 12px; min-height: 150px; }
+    .use-out p { margin: 0; max-width: 46ch; }
+    .use-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .use-tiles img, .rate-shot img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #2a2e35; }
+    .use-tiles img { opacity: 0; transition: opacity 0.5s; }
+    .use-tiles img.in { opacity: 1; }
+    .use-clip { position: relative; width: 250px; max-width: 100%; }
+    .use-clip img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; }
+    .use-clip span { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(16, 25, 31, 0.8); font-size: 12px; }
+
+    .rate-shot { display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: start; }
+    .rate-shot .rate { min-height: 150px; align-content: start; }
+    .rate-shot .rate-n { display: grid; place-items: center; cursor: default; transition: background 0.15s, border-color 0.15s; }
+    .rate-shot .rate-n.over { border-color: var(--accent); }
+    .rate-shot .rate-note { min-height: 44px; }
+    .rate-shot .rate-said { opacity: 0; transition: opacity 0.4s; }
+    .rate-shot .rate-said.in { opacity: 1; }
+    @media (max-width: 560px) { .rate-shot { grid-template-columns: 1fr; } .rate-shot img { max-width: 150px; } .bar-go { padding: 10px 12px; } }
+
+    .try-it { position: relative; margin-top: 60px; }
+    .try-it form { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .try-it form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .try-it input { min-width: 0; padding: 10px 12px; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 16px; }
+    .try-it input:focus-visible { outline: none; }
+    .try-it button { padding: 10px 18px; border-radius: 10px; font-size: 15px; }
+    .try-now { position: absolute; left: 14px; top: -40px; display: flex; align-items: flex-end; gap: 4px; color: var(--accent); font: 800 24px/1 var(--display); transform: rotate(-4deg); animation: nudge 1.6s ease-in-out infinite; pointer-events: none; }
+    .try-now svg { width: 38px; height: 34px; margin-bottom: -14px; }
+    @keyframes nudge { 0%, 100% { translate: 0 0; } 50% { translate: 0 4px; } }
+    @media (prefers-reduced-motion: reduce) { .bar-clip, .try-now, .shot-caret { animation: none; } .bar-clip { background: rgba(255, 91, 54, 0.14); filter: drop-shadow(0 0 6px rgba(255, 91, 54, 0.8)); } }
   </style>
 </head>
 <body>
@@ -36,66 +98,88 @@
   </header>
   <main class="wrap prose how">
     <h1>How to use HuggingFound</h1>
-    <p class="lead">From a search to a running model in five steps. Searching and browsing need no account; running a model needs either the app on your computer or a GPU rented with your own key.</p>
+    <p class="lead">From a simple search to a running open-source model in as few as four steps. No account needed to run a model on your own computer.</p>
 
     <h2><span>1</span>Say what you need</h2>
-    <p>Type the job into the search box in your own words: <i>fix the failing tests in my python project</i>, <i>a ten second clip of the first snow</i>, <i>transcribe a meeting</i>. You do not need to know what kind of model does it.</p>
-    <p>If the job is about a file, attach it with the paperclip or drop it on the search bar: a photo to brighten, a clip to change, a recording to transcribe, code to fix. The file stays on your computer. Only what kind of file it is goes with the search, and above the results a line starting <b>Looking for</b> says how the request was understood.</p>
+    <figure class="shot" id="shot-search" role="img" aria-label="The search bar with an example search typed into it, and a paperclip for attaching files.">
+      <div class="bar">
+        <span class="bar-clip"><svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true"><path d="M14.5 9.2l-4.9 4.9a2.6 2.6 0 0 1-3.7-3.7l5.6-5.6a1.7 1.7 0 0 1 2.5 2.5l-5.5 5.5a.8.8 0 0 1-1.2-1.2l4.7-4.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="bar-typed"><span class="typed">fix the failing tests in my python project</span><i class="shot-caret"></i></span>
+        <span class="bar-go">Search</span>
+      </div>
+      <div class="bar-under"><span class="clip-says">Attachments supported</span><span class="shot-file" hidden></span></div>
+    </figure>
+    <p>Type what you want to get done into the search box, in your own words. You don't have to know which kind of model does the job.</p>
 
-    <h2><span>2</span>Read the cards</h2>
-    <p>Each result is a card laid out the same way:</p>
-    <ul>
-      <li><b>What it makes:</b> text, images, video, a transcript.</li>
-      <li><b>Where it runs:</b> <b>Runs on a rented GPU</b> marks a model that only runs there. For the rest, the model's window says whether it fits your computer.</li>
-      <li><b>What users say:</b> up to two lines from the model's discussions on Hugging Face.</li>
-      <li><b>Downloads and likes</b> on Hugging Face.</li>
-      <li><b>A small "!"</b> in the corner, when you have rated something made with that model or LoRA. Click it for your ratings: the number, the note, the effort, and the exact prompt.</li>
-    </ul>
-    <p>The Order menu above the results puts the best match, the most capable or the most liked first. Click a card to open the model.</p>
-    <p>Not sure which one? <b>Compare models</b>, above the results, lets you pick up to five that make pictures or video and give them all the same prompt, and the same starting picture if you like. Each in turn is downloaded onto a rented GPU, asked at every effort you ticked, and removed again; if no GPU is rented, one is rented for the run. Keep the tab open while it works. The results come up side by side, with what made each and how long it took, and stay under <b>Your comparisons</b>.</p>
+    <h2><span>2</span>Read the results</h2>
+    <figure class="shot" id="shot-cards" role="img" aria-label="An example result card. Each part is pointed out in turn: what the model makes, where it runs, what users say, and its downloads, likes and size.">
+      <div class="model">
+        <div class="name">Qwen2.5-Coder-7B-Instruct-GGUF</div>
+        <div class="meta tags"><span class="pill makes" data-part="makes">Text only, no pictures</span><span class="pill reads" data-part="reads">Trained on code</span></div>
+        <div class="said" data-part="said"><div class="line"><b>Users</b><span>Found the failing test and fixed it on the first try.</span></div><div class="line"><b>Users</b><span>Quick on a 16 GB laptop, and the code it writes runs.</span></div></div>
+        <div class="meta stats" data-part="stats"><span>412k downloads</span><span>1.9k likes</span><span>about 4.2 GB</span></div>
+      </div>
+      <p class="shot-note">Every result is a card, and every card is laid out the same way.</p>
+    </figure>
+    <p>Every result is a card, and every card shows user reviews, the model's capabilities, and more. Click a card to open the model.</p>
 
-    <h2><span>3</span>Check the fit</h2>
-    <p>The model's window opens on <b>Fit</b>: how large the model is, whether it fits on a typical 16 GB laptop (or on your own computer, when you run the app there), and roughly how fast it will be. <b>What people say</b> shows every review and where it came from.</p>
-
-    <h2><span>4</span>Run it</h2>
-    <p><b>Try model</b> offers two ways.</p>
-    <p><b>On your computer.</b> HuggingFound's own app is free and open source. Install it once:</p>
+    <h2><span>3</span>Run it</h2>
+    <p>Open a model to try it. There are two ways to run it.</p>
+    <h3>On your computer</h3>
+    <figure class="shot" id="shot-local" role="img" aria-label="Running a model on your computer: the app installs what the model needs, downloads the model and says when it is ready.">
+      <div class="run-body">
+        <div class="run-row ok">Ollama is installed</div>
+        <div class="run-row ok">Qwen2.5-Coder-7B downloaded, 4.2 GB</div>
+        <div class="run-row ok">Ready to use</div>
+      </div>
+    </figure>
+    <p>Small models can run on your own computer with the HuggingFound app, which is free and open source. You install it once:</p>
     <pre>git clone https://github.com/hungateJoseph/huggingfound.git
 cd huggingfound
 npm install
 npm start</pre>
-    <p>It opens this same page from your machine, installs what the model needs (Ollama for chat models, whisper.cpp for speech, stable-diffusion.cpp for pictures), downloads the model and runs each step at a click.</p>
-    <p><b>On a rented GPU.</b> For larger models, and for video. You need an account with <a href="https://www.runpod.io" target="_blank" rel="noopener">RunPod</a> or <a href="https://vast.ai" target="_blank" rel="noopener">Vast.ai</a> and an API key from it, saved in Settings. Sign in to keep the key with your account, or enter it as a guest and it is forgotten after 12 hours. Then:</p>
-    <ol>
-      <li>Pick a GPU size. The price per hour is shown before you rent, and the provider bills your own account.</li>
-      <li>HuggingFound starts the machine, downloads the model onto it and tells you when it is ready.</li>
-      <li>Use the model in the same window.</li>
-    </ol>
-    <p class="aside">The machine stops by itself after 30 minutes without use and when a session reaches its spending cap; both can be changed in Settings. The bar at the top of the page shows what the machine is costing and stops it at a click.</p>
+    <p>The app opens this same page from your own machine. It installs what the model needs, downloads the model and runs it.</p>
+    <h3>On a rented GPU</h3>
+    <figure class="shot" id="shot-rented" role="img" aria-label="Running a model on a rented GPU: you pick a size and see its price per hour, then the site starts the machine and downloads the model onto it.">
+      <div class="run-body">
+        <div class="run-row pick"><span><b>48 GB</b> <span class="muted">example price</span></span><span>$0.69 an hour</span></div>
+        <div class="run-row ok">Machine started</div>
+        <div class="run-row ok">Wan2.2-TI2V-5B downloaded</div>
+        <div class="run-row ok">Ready to use, in this same window</div>
+      </div>
+    </figure>
+    <p>Larger models, and anything that makes video, need a rented GPU. Sign in with Google and add credit by card in Settings, and the site rents the machine for you. You don't need an account or a key anywhere else, and <a href="/credit.html">the credit page</a> has the details. If you already have a RunPod or Vast.ai account, you can save its API key in Settings instead and the provider bills you directly.</p>
+    <p>You see the price per hour before you rent. The machine shuts itself down after 30 minutes without use, and the bar at the top of the page lets you stop it with one click.</p>
 
-    <h2><span>5</span>Use the model</h2>
-    <ul>
-      <li><b>Chat and code:</b> type a message, attach code or text files, and set the model's instructions if you want a persona or rules.</li>
-      <li><b>Pictures:</b> describe the picture and choose Fast, Default or Max. On a rented GPU a model can also be given a photo of yours to change: one made for editing (Qwen-Image-Edit, FLUX Kontext) follows an instruction such as "brighten it", and a photo attached to the search is already in place.</li>
-      <li><b>Video:</b> describe the clip, choose its length and quality, and add a starting picture or reference pictures when the model takes them.</li>
-      <li><b>Speech:</b> choose a recording and get the transcript.</li>
-    </ul>
-    <p>Files you attached to the search are already in the model's window, and your words are in its prompt box.</p>
-    <p>Under each picture or clip, <b>Rate it</b> takes a number from 1 to 10 and a note if you like. The rating counts for the model and for any LoRA that was on, and is kept in your browser with the prompt as you typed it.</p>
-    <p>With an Anthropic API key saved in Settings, <b>Claude</b> can check an answer or a picture and suggest a better prompt. This is optional.</p>
-    <p>With the same key, <b>Test for feature</b> under the chat box has Claude test a chat model you are running. The first test is for cyber: the model is asked to find, fix and defend against known kinds of security flaw, in five levels that get harder, and Claude marks its answers. It takes fifteen minutes at most and needs no watching.</p>
-
-    <h2>What it costs</h2>
-    <ul>
-      <li><b>The site and the app:</b> free.</li>
-      <li><b>A model on your computer:</b> free.</li>
-      <li><b>A rented GPU:</b> the hourly price shown when you rent, paid to RunPod or Vast.ai from your own account.</li>
-      <li><b>Claude's checks and tests:</b> paid from your own Anthropic key, if you use them. A test of a model is about twenty short markings, usually well under a dollar.</li>
-    </ul>
+    <h2><span>4</span>Use the model</h2>
+    <figure class="shot" id="shot-use" role="img" aria-label="Examples of using a model: a chat about code, pictures from a description, a video clip, and a transcript of a recording.">
+      <div class="use-tabs"><span class="on">Chat</span><span>Pictures</span><span>Video</span><span>Speech</span></div>
+      <div class="use-prompt"><span class="shot-file">test_orders.py</span><span><span class="typed">why does this test fail?</span><i class="shot-caret"></i></span></div>
+      <div class="use-out"><p>The test compares 0.1 + 0.2 to 0.3 with ==, and floats don't add up exactly. Allow a small tolerance in the comparison and it passes.</p></div>
+      <p class="shot-note"><b>Chat and code.</b> Type a message, and attach code or text files if you need to.</p>
+    </figure>
+    <p>Anything you attached to the search is already waiting in the model's window, and your words are already in its prompt box.</p>
+    <figure class="shot" id="shot-rate" role="img" aria-label="Rating a picture: a number from 1 to 10 is chosen and a short note is added.">
+      <div class="rate-shot">
+        <img src="demo/winter-1.jpg" alt="" width="256" height="256">
+        <div class="rate">
+          <div class="rate-numbers"><span class="rate-n">1</span><span class="rate-n">2</span><span class="rate-n">3</span><span class="rate-n">4</span><span class="rate-n">5</span><span class="rate-n">6</span><span class="rate-n">7</span><span class="rate-n">8</span><span class="rate-n" aria-checked="true">9</span><span class="rate-n">10</span></div>
+          <div class="rate-note"><span class="typed">Got the light on the snow just right.</span><i class="shot-caret"></i></div>
+          <p class="small rate-said in">You gave this <b>9</b> out of 10.</p>
+        </div>
+      </div>
+    </figure>
+    <p>You can rate anything a model makes for you, whether that is code, writing, a picture or a clip. Give it a number from 1 to 10 and a note if you like. You can also choose to have your ratings show up in your later search results.</p>
 
     <h2>Privacy</h2>
-    <p>What you say to a model on a rented GPU goes from your browser to that machine and does not pass through this site. <a href="/privacy.html">The privacy page</a> lists exactly what the site sees and keeps.</p>
-    <div class="links"><a class="go" href="/">Start with a search</a><a href="/about.html">About HuggingFound</a></div>
+    <p>When you use a model on a rented GPU, your browser talks to that machine directly, and what you say to the model never passes through this site. <a href="/privacy.html">The privacy page</a> lists exactly what the site sees and what it keeps.</p>
+    <div class="try-it">
+      <span class="try-now" aria-hidden="true">Try Now!<svg viewBox="0 0 38 34"><path d="M4 3c16 0 25 8 26 24m-8-7l8 9 6-10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <form action="/" method="get">
+        <input type="search" name="q" placeholder="coding help, photo editing, video production" aria-label="Say what you need" required>
+        <button class="primary" type="submit">Search</button>
+      </form>
+    </div>
   </main>
   <footer class="site-foot">
     <span class="muted small">HuggingFound</span>
@@ -103,5 +187,6 @@ npm start</pre>
     <a class="muted small" href="/how.html">How to use</a>
     <a class="muted small" href="/privacy.html">Privacy</a>
   </footer>
+  <script src="js/how.js"></script>
 </body>
 </html>
