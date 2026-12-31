@@ -538,6 +538,10 @@ export async function checkProfile(profile, { site, dir, note, metrics, account 
     await step("the links at the foot of the page lead somewhere", async () => {
       for (const [href, heading] of [["/how", /./], ["/about", /./]]) {
         await page.goto(site + "/", { waitUntil: "load" });
+        // The foot gains its Privacy link once the page knows where it is,
+        // and the links beside it move over: a click before that lands
+        // between two of them.
+        await page.waitForSelector("#sign-in:not([hidden]), #open-settings:not([hidden])", { timeout: 10000 }).catch(() => {});
         const link = page.locator(`footer a[href="${href}"], .hero-links a[href="${href}"]`).first();
         await link.scrollIntoViewIfNeeded();
         await Promise.all([page.waitForURL(`**${href}`, { timeout: 15000 }), profile.touch ? link.tap() : link.click()]);
